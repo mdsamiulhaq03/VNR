@@ -398,6 +398,7 @@ class MainWindow(QMainWindow):
         self.settings_view.accent_changed.connect(self._accent_changed)
         self.settings_view.theme_changed.connect(self._set_theme)
         self.settings_view.float_style_changed.connect(self._set_float_style)
+        self.settings_view.appearance_changed.connect(self._apply_appearance)
         self.settings_view.names_changed.connect(
             lambda on: (self.cb_names.blockSignals(True), self.cb_names.setChecked(on),
                         self.cb_names.blockSignals(False)))
@@ -458,6 +459,7 @@ class MainWindow(QMainWindow):
         self._build_setup_dialog()
         self._load_game(self.game)
         self._reload_presets()
+        self._apply_reading_size()
         # First launch (nothing set up yet): the setup guide.
         if (not s.setup_done and not s.target_window and not self.ocr.spec.text
                 and not os.environ.get("VNR_NO_SETUP_GUIDE")):
@@ -514,6 +516,25 @@ class MainWindow(QMainWindow):
         theme.set_mode(pref)
         if hasattr(self, "settings_view") and hasattr(self.settings_view, "seg_theme"):
             self.settings_view.seg_theme.set_value(pref)
+
+    def _apply_appearance(self):
+        """Accent colour, reading text size, density, reduce motion: applied at once."""
+        s = self.cfg.settings
+        theme.set_prefs(accent=s.accent_color, read_px=s.read_font_px, density=s.density,
+                        reduce_motion=s.reduce_motion, follow_windows_motion=True)
+        theme.restyle()
+        self._apply_reading_size()
+
+    def _apply_reading_size(self):
+        if not hasattr(self, "lbl_text"):
+            return
+        self.lbl_text.ensurePolished()
+        self.lbl_text.setMaximumWidth(self.lbl_text.measure())
+        px = max(12, round(theme.FS_BASE * theme.FS_READ / 21))
+        for v in (self.transcript, getattr(self.history, "list", None)):
+            if v is not None:
+                v.font_px = px
+                v.doItemsLayout()
 
     def _on_theme_changed(self, _mode: str):
         """Things built from colour values (rich text) are rebuilt in the new theme."""

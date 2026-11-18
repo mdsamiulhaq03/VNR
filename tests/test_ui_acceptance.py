@@ -15,7 +15,7 @@ from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome
 # (sidebar, status bar) is checked from phase 1 on.
-READY: set[str] = {"read", "screenshot", "cast", "voices", "fixups", "history", "games"}
+READY: set[str] = set(PAGES)                  # every page has had its phase
 # Pages still known to scroll sideways until their phase fixes them (must shrink to empty).
 OVERFLOW_PENDING: set[str] = set()
 WIDTHS = (1000, 1280, 1920)
@@ -348,3 +348,46 @@ def test_games_character_click_opens_cast(win, app, tmp_path):  # noqa: F811
     row = next(r for r in range(chars.rowCount()) if chars.item(r, 0).data(0x0100) == "Mila")
     chars.cellClicked.emit(row, 0)
     assert asked == ["Mila"]
+
+
+# --------------------------------------------------------------- Settings page
+def test_appearance_prefs_apply_live(win, app):  # noqa: F811
+    sv = win.settings_view
+    try:
+        sv._accent("#8B5CF6")
+        assert theme.ACCENT == "#8B5CF6" and "#8B5CF6" in app.styleSheet()
+        sv.cb_read_px.setCurrentIndex(sv.cb_read_px.findData(28))
+        assert theme.FS_READ == 28 and win.cfg.settings.read_font_px == 28
+        sv.seg_density.set_value("compact", emit=True)
+        assert theme.DENSITY == "compact" and "padding: 4px 12px" in app.styleSheet()
+    finally:
+        sv._accent("")
+        sv.cb_read_px.setCurrentIndex(sv.cb_read_px.findData(21))
+        sv.seg_density.set_value("comfortable", emit=True)
+    assert theme.ACCENT == "#3B82F6" and theme.FS_READ == 21
+
+
+def test_hotkey_conflicts_are_flagged(win, app):  # noqa: F811
+    from PySide6.QtGui import QKeySequence
+    sv = win.settings_view
+    old = sv.hk_edits["replay"].keySequence()
+    try:
+        sv.hk_edits["replay"].setKeySequence(QKeySequence("F9"))     # same as start / stop
+        warn = sv._check_hotkeys()
+        assert warn["replay"] and warn["toggle"]
+        assert sv.hk_edits["replay"].property("invalid") is True
+    finally:
+        sv.hk_edits["replay"].setKeySequence(old)
+        sv._save_hotkeys()
+    assert not any(sv._check_hotkeys().values())
+
+
+def test_logs_level_filter(win, app):  # noqa: F811
+    from app import applog
+    v = win.settings_view.logs
+    applog.log("voice", "an ordinary line")
+    applog.error("speech", "a broken thing")
+    v.cb_level.setCurrentIndex(v.cb_level.findData("error"))
+    text = v.view.toPlainText()
+    assert "a broken thing" in text and "an ordinary line" not in text
+    v.cb_level.setCurrentIndex(0)

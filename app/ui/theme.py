@@ -85,6 +85,73 @@ SPACE = 8
 HEADER_H = 56       # every page header
 
 
+# Preferences (Settings -> Appearance) layered on the palettes.
+_DEFAULT = {m: dict(p) for m, p in PALETTES.items()}
+DENSITY = "comfortable"            # or "compact": tighter controls and rows
+_motion_pref: bool | None = None   # True: reduce motion; None: follow Windows
+
+
+def _rgb(c: str) -> tuple[int, int, int]:
+    c = c.lstrip("#")
+    return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+
+
+def _shade(c: str, k: float) -> str:
+    """Lighter (k > 0) or darker (k < 0) version of a hex colour."""
+    r, g, b = _rgb(c)
+    if k >= 0:
+        r, g, b = (int(v + (255 - v) * k) for v in (r, g, b))
+    else:
+        r, g, b = (int(v * (1 + k)) for v in (r, g, b))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def set_prefs(accent: str | None = None, read_px: int | None = None,
+              density: str | None = None, reduce_motion: bool | None = None,
+              follow_windows_motion: bool = False) -> None:
+    """Apply Appearance preferences (call restyle() afterwards in a running app).
+    accent: '#RRGGBB' or '' for the default blue."""
+    global FS_READ, DENSITY, _reduced, _motion_pref
+    if accent is not None:
+        for mode, pal in PALETTES.items():
+            base = _DEFAULT[mode]
+            ok = bool(accent) and len(accent.lstrip("#")) == 6
+            if not ok:
+                for k in ("ACCENT", "ACCENT_HOVER", "ACCENT_PRESSED", "ACCENT_SOFT",
+                          "DIALOGUE", "SELECTION"):
+                    pal[k] = base[k]
+                continue
+            a = "#" + accent.lstrip("#").upper()
+            r, g, b = _rgb(a)
+            dark = mode == "dark"
+            pal["ACCENT"] = a
+            pal["ACCENT_HOVER"] = _shade(a, 0.15 if dark else -0.08)
+            pal["ACCENT_PRESSED"] = _shade(a, -0.15)
+            pal["ACCENT_SOFT"] = f"rgba({r}, {g}, {b}, {0.18 if dark else 0.12})"
+            pal["DIALOGUE"] = a
+            pal["SELECTION"] = _shade(a, -0.55) if dark else _shade(a, 0.80)
+    if read_px is not None:
+        FS_READ = max(16, min(32, int(read_px)))
+    if density is not None:
+        DENSITY = density if density in ("compact", "comfortable") else "comfortable"
+    if reduce_motion is not None or follow_windows_motion:
+        _motion_pref = True if reduce_motion else None
+        _reduced = True if reduce_motion else None      # None: ask Windows again
+    _set_tokens(MODE)
+
+
+def restyle() -> None:
+    """Re-apply the stylesheet after set_prefs() (everything follows at once)."""
+    app = QApplication.instance()
+    if app is None:
+        return
+    _restyle(app)
+    for w in app.topLevelWidgets():
+        w.update()
+    if notifier is not None:
+        notifier.changed.emit(MODE)
+
+
 def _set_tokens(mode: str) -> None:
     global MODE, SURFACE, SURFACE_2, MUTED, ACCENT_2, BADGE
     MODE = mode if mode in PALETTES else "dark"
@@ -359,6 +426,11 @@ def build_qss() -> str:
     light = MODE == "light"
     card_border = BORDER                   # hairlines in both themes (no shadows)
     seg_on = PANEL if light else HOVER
+    compact = DENSITY == "compact"
+    btn_pad = "4px 12px" if compact else "6px 14px"
+    in_pad = "3px 8px" if compact else "5px 10px"
+    item_pad = "4px 8px" if compact else "7px 10px"
+    nav_pad = "5px 10px" if compact else "7px 10px"
     warn_soft = "rgba(217, 119, 6, 0.10)" if light else "rgba(245, 158, 11, 0.12)"
     return f"""
 * {{ font-family: "{SANS}"; font-size: {FS_SM}px; color: {TEXT}; outline: none; }}
@@ -385,6 +457,13 @@ QFrame#skeleton {{ background: {HOVER}; border: none; border-radius: 6px; }}
 QFrame#chip {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 13px; }}
 QFrame#chip[on="true"] {{ background: {ACCENT_SOFT}; border-color: {ACCENT}; }}
 QWidget#collapseHead {{ background: transparent; }}
+QWidget#settingRow {{ background: transparent; }}
+QPushButton#swatchBtn {{ background: transparent; border: 2px solid transparent;
+    border-radius: 13px; padding: 0; min-height: 0; }}
+QPushButton#swatchBtn:hover {{ border-color: {BORDER_HOVER}; }}
+QPushButton#swatchBtn:checked {{ border-color: {TEXT}; background: transparent; }}
+QLabel#rowTitle {{ font-size: {FS_SM}px; font-weight: 500; color: {TEXT}; }}
+QLabel#rowWarn {{ font-size: {FS_XS}px; color: {WARN}; }}
 
 QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER_HOVER};
             padding: 6px 8px; border-radius: 8px; font-size: {FS_XS}px; }}
@@ -430,7 +509,7 @@ QFrame#banner[tone="warn"] {{ background: {ELEVATED}; }}
 
 /* ---- buttons: primary > secondary > ghost/link > icon; danger is red ---- */
 QPushButton, QToolButton {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER};
-    border-radius: {RADIUS}px; padding: 6px 14px; min-height: 18px; font-weight: 500; }}
+    border-radius: {RADIUS}px; padding: {btn_pad}; min-height: 18px; font-weight: 500; }}
 QPushButton:hover, QToolButton:hover {{ background: {HOVER}; border-color: {BORDER_HOVER}; }}
 QPushButton:pressed, QToolButton:pressed {{ background: {HOVER}; }}
 QPushButton:disabled, QToolButton:disabled {{ color: {TEXT_3}; background: {CARD};
@@ -473,7 +552,7 @@ QPushButton#seg:hover {{ color: {TEXT}; }}
 QPushButton#seg:checked {{ background: {seg_on}; color: {TEXT}; border: 1px solid {BORDER}; }}
 QWidget#segmented {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: {RADIUS}px; }}
 QPushButton#nav {{ background: transparent; border: none; border-left: 3px solid transparent;
-    border-radius: 8px; text-align: left; padding: 7px 10px; color: {TEXT_2}; font-weight: 500; }}
+    border-radius: 8px; text-align: left; padding: {nav_pad}; color: {TEXT_2}; font-weight: 500; }}
 QPushButton#nav:hover {{ background: {HOVER}; color: {TEXT}; }}
 QPushButton#nav:checked {{ background: {ACCENT_SOFT}; color: {TEXT}; font-weight: 600;
     border-left: 3px solid {ACCENT}; border-top-left-radius: 2px; border-bottom-left-radius: 2px; }}
@@ -496,7 +575,7 @@ QPushButton#statusPill:hover {{ border-color: {BORDER_HOVER}; color: {TEXT}; }}
 /* ---- inputs ---- */
 QLineEdit, QComboBox, QKeySequenceEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
     background: {CARD}; border: 1px solid {BORDER}; border-radius: {RADIUS}px;
-    padding: 5px 10px; selection-background-color: {SELECTION}; selection-color: {TEXT};
+    padding: {in_pad}; selection-background-color: {SELECTION}; selection-color: {TEXT};
     min-height: 18px; }}
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QTextEdit:hover,
 QPlainTextEdit:hover {{ border-color: {BORDER_HOVER}; }}
@@ -535,7 +614,7 @@ QSlider::handle:horizontal:hover {{ border-color: {ACCENT}; }}
 QListWidget, QListView, QTableWidget, QTableView, QTreeWidget {{ background: {CARD};
     border: 1px solid {card_border}; border-radius: {RADIUS_LG}px; padding: 4px;
     gridline-color: {BORDER}; alternate-background-color: {ELEVATED}; }}
-QListWidget::item, QListView::item {{ padding: 7px 10px; border-radius: 8px; }}
+QListWidget::item, QListView::item {{ padding: {item_pad}; border-radius: 8px; }}
 QListWidget::item:hover, QTableWidget::item:hover, QListView::item:hover {{ background: {HOVER}; }}
 QListWidget::item:selected, QTableWidget::item:selected, QTreeWidget::item:selected,
 QListView::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; }}

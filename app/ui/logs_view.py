@@ -21,6 +21,9 @@ FILTERS = [("", "Everything"), ("app", "App"), ("voice", "VoiceStudio"),
            ("timing", "Timing"), ("!", "Warnings and errors")]
 
 
+LEVELS = [("", "All levels"), ("warn", "Warnings and errors"), ("error", "Errors only")]
+
+
 class LogsView(QGroupBox):
     POLL_MS = 300
     SHOWN = 2000                    # lines kept in the view
@@ -34,7 +37,15 @@ class LogsView(QGroupBox):
         for key, text in FILTERS:
             self.cb_source.addItem(text, key)
         self.cb_source.currentIndexChanged.connect(self._rebuild)
+        self.cb_source.setAccessibleName("Show entries from")
         bar.addWidget(self.cb_source)
+        self.cb_level = QComboBox()
+        for key, text in LEVELS:
+            self.cb_level.addItem(text, key)
+        self.cb_level.setAccessibleName("Level")
+        self.cb_level.setToolTip("Show every entry, or only warnings and errors")
+        self.cb_level.currentIndexChanged.connect(self._rebuild)
+        bar.addWidget(self.cb_level)
         self.ed_find = SearchField("Filter lines")
         self.ed_find.textChanged.connect(self._rebuild)
         bar.addWidget(self.ed_find, 1)
@@ -78,6 +89,11 @@ class LogsView(QGroupBox):
 
     # ---- filtering ----
     def _wanted(self, e: applog.Entry) -> bool:
+        lvl = self.cb_level.currentData() if hasattr(self, "cb_level") else ""
+        if lvl == "warn" and e.level == "info":
+            return False
+        if lvl == "error" and e.level != "error":
+            return False
         src = self.cb_source.currentData() or ""
         if src == "!":
             if e.level == "info":

@@ -45,6 +45,11 @@ class Settings:
     vs_quality: str = "best"              # "fast" | "balanced" | "best"
     quick_start: bool = True              # first sentence on fast quality: starts ~1 s sooner
     prepare_ahead: bool = True            # quiet time: next lines + main cast's voices made ahead
+    accent_color: str = ""                # "" = the default blue; "#RRGGBB" = your own
+    read_font_px: int = 21                # the line being read (Read page)
+    density: str = "comfortable"          # or "compact"
+    ui_scale: float = 1.0                 # whole window (applies after a restart)
+    reduce_motion: bool = False           # on: no animations (off: follow Windows)
     volume: float = 1.0                   # 0..1
     speed: float = 1.0                    # 0.5..2.0
     muted: bool = False

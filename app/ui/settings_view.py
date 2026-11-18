@@ -4,11 +4,12 @@ from __future__ import annotations
 from typing import Callable
 
 from PIL import Image
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPixmap
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGroupBox,
                                QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QPushButton,
-                               QScrollArea, QSlider, QStackedWidget, QTextEdit, QVBoxLayout,
+                               QLayout, QScrollArea, QSlider, QStackedWidget, QTextEdit,
+                               QVBoxLayout,
                                QWidget)
 
 from .. import voices
@@ -35,6 +36,141 @@ HOTKEY_LABELS = {"toggle": "Start / stop reading", "replay": "Replay last line",
 ADVANCE_KEYS = [("enter", "Press Enter"), ("space", "Press Space"),
                 ("click", "Click the dialogue box"), ("ctrl", "Press Ctrl")]
 
+
+# Accent colours offered in Settings -> Appearance ("" = the default blue).
+ACCENTS = [("", "Blue (default)"), ("#8B5CF6", "Violet"), ("#EC4899", "Pink"),
+           ("#14B8A6", "Teal"), ("#22C55E", "Green"), ("#F59E0B", "Amber"),
+           ("#EF4444", "Red")]
+
+
+def _swatch_icon(hexv: str) -> QIcon:
+    pm = QPixmap(36, 36)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(hexv))
+    p.drawEllipse(1, 1, 16, 16)
+    p.end()
+    return QIcon(pm)
+
+
+def _first_sentence(tip: str, limit: int = 140) -> str:
+    t = " ".join((tip or "").split())
+    if not t:
+        return ""
+    for end in (". ", "; "):
+        if end in t:
+            t = t[:t.index(end) + 1]
+            break
+    return t if len(t) <= limit else t[:limit].rsplit(" ", 1)[0] + "…"
+
+
+def _setting_row(title: str, desc: str, control) -> QWidget:
+    """A setting: its name (and a one-line description) on the left, the control on the
+    right."""
+    row = QWidget()
+    row.setObjectName("settingRow")
+    h = QHBoxLayout(row)
+    h.setContentsMargins(0, 10, 0, 10)
+    h.setSpacing(24)
+    left = QVBoxLayout()
+    left.setSpacing(2)
+    if title:
+        t = QLabel(title)
+        t.setObjectName("rowTitle")
+        t.setWordWrap(True)
+        left.addWidget(t)
+    if desc:
+        d = QLabel(desc)
+        d.setObjectName("footnote")
+        d.setWordWrap(True)
+        left.addWidget(d)
+    h.addLayout(left, 1)
+    if isinstance(control, QWidget):
+        if isinstance(control, (QComboBox, QLineEdit)):
+            control.setMinimumWidth(220)
+            control.setMaximumWidth(400)
+        if isinstance(control, QComboBox):                 # long options: tooltip too
+            control.setToolTip(control.toolTip() or control.currentText())
+        h.addWidget(control, 0, Qt.AlignRight | Qt.AlignVCenter)
+    elif control is not None:
+        box = QWidget()
+        box.setObjectName("transparent")
+        box.setLayout(control)
+        box.setMaximumWidth(380)
+        h.addWidget(box, 0, Qt.AlignRight | Qt.AlignVCenter)
+    return row
+
+
+def _tip_of(control) -> str:
+    if isinstance(control, QWidget):
+        if control.toolTip():
+            return control.toolTip()
+        kids = control.findChildren(QWidget)
+    else:
+        kids = [control.itemAt(i).widget() for i in range(control.count())]
+    for k in kids:
+        if k is not None and k.toolTip():
+            return k.toolTip()
+    return ""
+
+
+def _rows_from(grp: QGroupBox) -> None:
+    """Rebuild a settings card as rows (name + description left, control right) from its
+    form or list of checkboxes. The widgets themselves (and their signals) are kept."""
+    lay = grp.layout()
+    entries: list[tuple[str, object]] = []          # (title, control)
+    if isinstance(lay, QFormLayout):
+        while lay.rowCount():
+            res = lay.takeRow(0)
+            lab = res.labelItem.widget() if res.labelItem is not None else None
+            fi = res.fieldItem
+            ctl = (fi.widget() or fi.layout()) if fi is not None else None
+            title = lab.text().strip().rstrip(":") if isinstance(lab, QLabel) else ""
+            if lab is not None:
+                lab.hide()
+                lab.deleteLater()
+            entries.append((title, ctl))
+    else:
+        while lay.count():
+            it = lay.takeAt(0)
+            ctl = it.widget() or it.layout()
+            if ctl is None:
+                continue
+            entries.append(("", ctl))
+    new = QVBoxLayout()
+    new.setContentsMargins(20, 6, 20, 6)
+    new.setSpacing(0)
+    first = True
+    for title, ctl in entries:
+        if ctl is None:
+            continue
+        if not title and isinstance(ctl, QLayout) and ctl.count():
+            w0 = ctl.itemAt(0).widget()
+            if isinstance(w0, QLabel) and w0.text().strip().endswith(":"):
+                title = w0.text().strip().rstrip(":")      # "Style:" + control
+                ctl.takeAt(0)
+                w0.hide()
+                w0.deleteLater()
+        if not title and isinstance(ctl, QCheckBox):
+            title = ctl.text()
+            ctl.setAccessibleName(title)
+            ctl.setText("")
+        if not title and isinstance(ctl, QLabel):          # a note: under the last row
+            ctl.setObjectName("footnote")
+            ctl.setContentsMargins(0, 0, 0, 10)
+            new.addWidget(ctl)
+            continue
+        if not first:
+            line = QFrame()
+            line.setObjectName("hline")
+            new.addWidget(line)
+        first = False
+        new.addWidget(_setting_row(title, _first_sentence(_tip_of(ctl)), ctl))
+    QWidget().setLayout(lay)                               # drop the emptied old layout
+    grp.setLayout(new)
 
 def pil_to_pixmap(img: Image.Image) -> QPixmap:
     img = img.convert("RGBA")
@@ -122,7 +258,8 @@ SECTIONS = [  # (nav title, icon, description), in the order the groups are buil
     ("Appearance", "sun", "Light, dark, or the same as Windows."),
     ("General", "app-window", "Window and system tray behaviour."),
     ("Text recognition", "scan-text", "How the game text is read from the screen."),
-    ("Hotkeys", "keyboard", "Global shortcuts. They work while the game has focus."),
+    ("Hotkeys", "keyboard", "Global shortcuts: they work while the game has focus. Click a "
+                            "key, then press the new one."),
     ("Voice", "mic", "VoiceStudio connection, voice quality and what gets spoken."),
     ("Auto-advance", "play", "Hands-free reading: move the game on after each line."),
     ("Text clean-up", "eraser", "Menu words to ignore and automatic OCR fixes."),
@@ -142,6 +279,7 @@ class SettingsView(QWidget):
     theme_changed = Signal(str)          # "system" / "light" / "dark"
     float_style_changed = Signal(str)    # "bubble" / "mini"
     prepare_ahead_changed = Signal(bool)
+    appearance_changed = Signal()        # accent, reading size, density, motion
 
     def __init__(self, cfg, grab_text: Callable[[], Image.Image | None],
                  run_ocr: Callable[[Image.Image], tuple[Image.Image, str]],
@@ -165,8 +303,56 @@ class SettingsView(QWidget):
                                   "Colours) and changes with it.")
         self.seg_theme.changed.connect(self.theme_changed.emit)
         af0.addRow("Theme", self.seg_theme)
-        af0.addRow("", _label("Automatic switches between light and dark when Windows does.",
-                              "footnote", wrap=True))
+        # Accent colour: a few swatches (the default blue first).
+        acc = QHBoxLayout()
+        acc.setSpacing(6)
+        self.accent_btns = {}
+        for hexv, name in ACCENTS:
+            b = QPushButton()
+            b.setObjectName("swatchBtn")
+            b.setCheckable(True)
+            b.setFixedSize(26, 26)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(name)
+            b.setAccessibleName(f"Accent colour: {name}")
+            b.setIcon(_swatch_icon(hexv or "#3B82F6"))
+            b.setIconSize(QSize(18, 18))
+            b.clicked.connect(lambda _=False, v=hexv: self._accent(v))
+            self.accent_btns[hexv] = b
+            acc.addWidget(b)
+        acc.addStretch(1)
+        self._mark_accent(s.accent_color)
+        af0.addRow("Accent colour", acc)
+        self.cb_read_px = QComboBox()
+        for px, text in ((18, "Small"), (21, "Medium (default)"), (24, "Large"),
+                         (28, "Extra large")):
+            self.cb_read_px.addItem(f"{text}, {px} px", px)
+        self.cb_read_px.setCurrentIndex(max(0, self.cb_read_px.findData(s.read_font_px)))
+        self.cb_read_px.setToolTip("The size of the line being read on the Read page (and of "
+                                   "the transcript)")
+        self.cb_read_px.currentIndexChanged.connect(
+            lambda _=0: self._appearance("read_font_px", self.cb_read_px.currentData()))
+        af0.addRow("Reading text size", self.cb_read_px)
+        self.seg_density = SegmentedControl([("comfortable", "Comfortable"),
+                                             ("compact", "Compact")], s.density)
+        self.seg_density.setToolTip("Compact: tighter buttons, fields and rows, more on screen")
+        self.seg_density.changed.connect(lambda v: self._appearance("density", v))
+        af0.addRow("Density", self.seg_density)
+        self.cb_scale = QComboBox()
+        for v in (0.9, 1.0, 1.1, 1.25, 1.5):
+            self.cb_scale.addItem(f"{int(v * 100)} %", v)
+        self.cb_scale.setCurrentIndex(max(0, self.cb_scale.findData(float(s.ui_scale))))
+        self.cb_scale.setToolTip("The size of everything in VN Reader. Applies the next time "
+                                 "VN Reader starts.")
+        self.cb_scale.currentIndexChanged.connect(
+            lambda _=0: self._value("ui_scale", self.cb_scale.currentData()))
+        af0.addRow("Interface size (after a restart)", self.cb_scale)
+        self.cb_motion = QCheckBox("Reduce motion")
+        self.cb_motion.setToolTip("No fades or animations. Off: follows Windows' own "
+                                  "\u201cShow animations\u201d setting.")
+        self.cb_motion.setChecked(s.reduce_motion)
+        self.cb_motion.toggled.connect(lambda on: self._appearance("reduce_motion", on))
+        af0.addRow("", self.cb_motion)
         outer.addWidget(ag0)
 
         # Window & tray
@@ -273,17 +459,26 @@ class SettingsView(QWidget):
         hk = QGroupBox("Hotkeys (work while you're in the game)")
         hf = QFormLayout(hk)
         self.hk_edits: dict[str, QKeySequenceEdit] = {}
+        self.hk_warn: dict[str, QLabel] = {}
         for action, label in HOTKEY_LABELS.items():
             row = QHBoxLayout()
             ed = QKeySequenceEdit(s.hotkeys.get(action, DEFAULT_HOTKEYS[action]))
             ed.setMaximumSequenceLength(1)
             ed.editingFinished.connect(self._save_hotkeys)
+            ed.setAccessibleName(f"{label}: hotkey")
+            ed.setFixedWidth(150)
             clr = QPushButton("Clear")
             clr.setFixedWidth(68)
+            clr.setToolTip(f"No hotkey for {label.lower()}")
             clr.clicked.connect(lambda _=False, e=ed: (e.clear(), self._save_hotkeys()))
+            warn = QLabel("")
+            warn.setObjectName("rowWarn")
+            warn.hide()
+            row.addWidget(warn)
             row.addWidget(ed)
             row.addWidget(clr)
             self.hk_edits[action] = ed
+            self.hk_warn[action] = warn
             hf.addRow(label + ":", row)
         b_reset = QPushButton("Reset to defaults")
         b_reset.clicked.connect(self._reset_hotkeys)
@@ -352,7 +547,7 @@ class SettingsView(QWidget):
         self.cb_vocal.toggled.connect(lambda on: self._flag("vocalize", on))
         vf.addRow("", self.cb_vocal)
         self.cb_strength = QComboBox()
-        for key, text in (("subtle", "Subtle: sounds and pacing only, no emotional voices"),
+        for key, text in (("subtle", "Subtle: sounds and pacing only"),
                           ("normal", "Normal"),
                           ("strong", "Strong: bigger changes in pace")):
             self.cb_strength.addItem(text, key)
@@ -529,12 +724,46 @@ class SettingsView(QWidget):
         self.cfg.settings.hotkeys = {a: e.keySequence().toString() for a, e in
                                      self.hk_edits.items()}
         self.cfg.save()
+        self._check_hotkeys()
         self.hotkeys_changed.emit()
+
+    def _check_hotkeys(self) -> dict[str, str]:
+        """Two actions on the same key: both rows say so. Returns {action: warning}."""
+        keys = {a: e.keySequence().toString() for a, e in self.hk_edits.items()}
+        out = {}
+        for a, k in keys.items():
+            same = [HOTKEY_LABELS[b].lower() for b, kb in keys.items() if b != a and k and kb == k]
+            out[a] = f"Also {same[0]}" if same else ""
+            w = self.hk_warn.get(a)
+            if w is not None:
+                w.setText(out[a])
+                w.setVisible(bool(out[a]))
+                w.setToolTip(f"{k} is used for {' and '.join(same)} too: one of them won't "
+                             "work" if same else "")
+            ed = self.hk_edits[a]
+            ed.setProperty("invalid", bool(out[a]))
+            ed.style().unpolish(ed)
+            ed.style().polish(ed)
+        return out
 
     def _reset_hotkeys(self):
         for a, e in self.hk_edits.items():
             e.setKeySequence(DEFAULT_HOTKEYS[a])
         self._save_hotkeys()
+
+    # ---- appearance ----
+    def _mark_accent(self, value: str):
+        for v, b in self.accent_btns.items():
+            b.setChecked(v == (value or ""))
+
+    def _accent(self, value: str):
+        self._mark_accent(value)
+        self._appearance("accent_color", value)
+
+    def _appearance(self, name: str, value):
+        setattr(self.cfg.settings, name, value)
+        self.cfg.save()
+        self.appearance_changed.emit()
 
     # ---- misc ----
     def _vs_changed(self):
@@ -647,16 +876,10 @@ class SettingsView(QWidget):
             pl.addSpacing(12)
             if grp is not None:
                 grp.setTitle("")
-                grp.setMaximumWidth(760)
+                grp.setMaximumWidth(720)
                 grp.setObjectName("settingsGroup")    # a card of rows
-                lay_ = grp.layout()
-                if lay_ is not None:
-                    lay_.setContentsMargins(18, 14, 18, 16)
-                    lay_.setSpacing(12)
-                    if isinstance(lay_, QFormLayout):
-                        lay_.setHorizontalSpacing(18)
-                        lay_.setVerticalSpacing(12)
-                        lay_.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                if grp is not getattr(self, "logs", None):
+                    _rows_from(grp)
                 pl.addWidget(grp)
             else:
                 self._about(pl)

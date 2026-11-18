@@ -126,6 +126,14 @@ def main() -> int:
 
     from PySide6.QtGui import QIcon
 
+    cfg = Config()
+    # Interface size (Settings -> Appearance): Qt reads it before the app starts.
+    try:
+        scale = float(cfg.settings.ui_scale or 1.0)
+        if abs(scale - 1.0) > 0.01 and not os.environ.get("QT_SCALE_FACTOR"):
+            os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"
+    except (TypeError, ValueError):
+        pass
     # Own taskbar identity, so Windows shows our icon instead of Python's.
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VNReader.App")
@@ -137,8 +145,10 @@ def main() -> int:
     icon = os.path.join(base, "assets", "vnr.ico")
     if os.path.exists(icon):
         app.setWindowIcon(QIcon(icon))
-    cfg = Config()
-    theme.apply(app, cfg.settings.theme)      # before any window: no flash of the other theme
+    s = cfg.settings
+    theme.set_prefs(accent=s.accent_color, read_px=s.read_font_px, density=s.density,
+                    reduce_motion=s.reduce_motion or None)
+    theme.apply(app, s.theme)                 # before any window: no flash of the other theme
     win = MainWindow(cfg)
     win.show()
     return app.exec()
