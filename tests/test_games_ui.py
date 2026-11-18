@@ -1,4 +1,5 @@
 """Games tab, game hook lines, script fix-ups and the play timer in the main window."""
+from PySide6.QtWidgets import QLabel
 import time
 from datetime import date
 
@@ -141,7 +142,7 @@ def test_games_view_shows_a_game(win, app, tmp_path):
     app.processEvents()
     v = win.games_view
     assert v.current == g and v.list.count() >= 1
-    texts = [w.text() for w in v.scroll.widget().findChildren(type(win.lbl_text))]
+    texts = [w.text() for w in v.scroll.widget().findChildren(QLabel)]
     assert any("1 h 01 m" in t for t in texts)                 # play time tile
     assert any(t == "1%" for t in texts)                       # story progress
     assert any("1,000 lines with one character" in t for t in texts)

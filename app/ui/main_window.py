@@ -41,12 +41,13 @@ from ..voice_prep import VoicePrep
 from . import theme
 from .characters_view import CUSTOM, CharactersView
 from .components import info as info_dialog
-from .components import (Avatar, ColorDot, Dialog, ElidedLabel, IconLabel, SegmentedControl,
-                         button, confirm, confirm_destructive, dot_icon, hline, icon_button,
-                         label, prompt, section, set_tone)
-from .dashboard import (AreaPreview, CastList, LevelMeter, ProgressEdge, StatsLabel, Toast,
-                        Transcript, character_menu, fade_in, match_sentence, sentence_html,
-                        stats_chips)
+from .components import (Avatar, CollapsibleSection, ColorDot, Dialog, ElidedLabel,
+                         FlowLayout, IconLabel, SearchField, SegmentedControl, button, chip,
+                         confirm, confirm_destructive, dot_icon, hline, icon_button, label,
+                         prompt, section, set_tone, vline)
+from .dashboard import (AreaPreview, CastList, LevelMeter, ProgressEdge, ReadingLabel,
+                        StatsLabel, Toast, Transcript, character_menu, fade_in, match_sentence,
+                        sentence_html, stats_chips)
 from .shell import FadeStack, Page, Sidebar, StatusSegment, TabsAdapter
 from .fixups_view import FixupsView
 from .history_view import HistoryView
@@ -572,8 +573,6 @@ class MainWindow(QMainWindow):
         want = bool(self.cfg.settings.sidebar_collapsed) or narrow
         if self.sidebar.compact != want:
             self.sidebar.set_compact(want)
-        if hasattr(self, "lbl_stats"):
-            self.lbl_stats.setVisible(w >= 1180)
         self._fit_status_keys()
         if hasattr(self, "toast") and self.toast.isVisible():
             self.toast.move(self.toast.target())
@@ -626,16 +625,25 @@ class MainWindow(QMainWindow):
     def _build_read_page(self) -> QWidget:
         s = self.cfg.settings
         page = Page(self.game)
+        # Header: the full game title; stats and play time on the line under it.
         self.lbl_game = page.header.title
-        self.lbl_game.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        self.lbl_game.setMinimumWidth(60)
+        sub = QWidget()
+        sub.setObjectName("transparent")
+        sl = QHBoxLayout(sub)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(10)
         self.lbl_stats = StatsLabel()
-        page.header.actions.insertWidget(1, self.lbl_stats)
-        self.lbl_timer = label("", "number")
-        page.header.actions.insertWidget(2, self.lbl_timer)
+        self.lbl_timer = label("", "pageSubtitle")
+        sl.addWidget(self.lbl_stats, 1)
+        sl.addWidget(self.lbl_timer)
+        sl.addStretch(1)
+        page.header.set_subtitle_widget(sub)
+        # One toolbar: Start reading (the only primary button), the reading switches, then
+        # the area / setup / inspector icons.
         self.btn_ocr = QPushButton()
+        self.btn_ocr.setObjectName("primary")
         self.btn_ocr.setCursor(Qt.PointingHandCursor)
-        self.btn_ocr.setMinimumWidth(150)
+        self.btn_ocr.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)   # never squeezed
         self.btn_ocr.clicked.connect(self._toggle_ocr)
         self.cb_auto = QCheckBox("Auto-advance")
         self.cb_auto.setToolTip("When a line has been read, go to the next one automatically "
@@ -655,14 +663,13 @@ class MainWindow(QMainWindow):
                                       self._auto_detect_areas)
         self.btn_setup = icon_button("settings", "Game setup: window, profile, language, "
                                      "areas   Ctrl+Shift+S", self._open_setup)
-        self.btn_inspector = icon_button("panel-right", "Show / hide the inspector   Ctrl+I",
+        self.btn_inspector = icon_button("panel-right", "Show / hide the side panel   Ctrl+I",
                                          self._toggle_inspector, checkable=True)
         self.btn_inspector.setChecked(s.inspector_open)
-        page.header.add(self.cb_auto, self.cb_names, None, self.btn_detect, self.btn_areas,
-                        self.btn_setup,
-                        self.btn_inspector, None, self.btn_ocr)
+        page.header.add(self.btn_ocr, self.cb_auto, self.cb_names, self.btn_detect,
+                        self.btn_areas, self.btn_setup, self.btn_inspector)
 
-        # ---- body: workspace | inspector
+        # ---- body: workspace | side panel
         self.read_split = QSplitter(Qt.Horizontal)
         self.read_split.setChildrenCollapsible(False)
         self.read_split.setHandleWidth(1)
@@ -674,25 +681,26 @@ class MainWindow(QMainWindow):
         wl = QVBoxLayout(ws)
         wl.setContentsMargins(0, 0, 0, 0)
         wl.setSpacing(0)
-        # Now playing: who speaks, how (mood), the line with the sentence being spoken
-        # highlighted, and a progress line along the card's bottom edge.
+        # The line being read: who speaks (in their colour), their voice as a chip, the
+        # line in reading type (21 px, 1.6 line-height, ~70 characters wide), a live
+        # waveform while it's spoken and a progress line along the bottom edge.
         now = QWidget()
         now.setObjectName("workspace")
         nl = QVBoxLayout(now)
-        nl.setContentsMargins(24, 20, 24, 12)
+        nl.setContentsMargins(24, 24, 24, 8)
         nl.setSpacing(0)
         card = QFrame()
         card.setObjectName("nowCard")
         card.setAttribute(Qt.WA_StyledBackground, True)
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(20, 18, 20, 0)
-        cl.setSpacing(12)
+        cl.setContentsMargins(24, 20, 24, 0)
+        cl.setSpacing(14)
         who = QHBoxLayout()
         who.setSpacing(14)
         self.av = Avatar(NARRATOR, 48)
         who.addWidget(self.av)
         wv = QVBoxLayout()
-        wv.setSpacing(3)
+        wv.setSpacing(4)
         top = QHBoxLayout()
         top.setSpacing(8)
         self.lbl_speaker = QLabel("Nobody yet")
@@ -704,38 +712,59 @@ class MainWindow(QMainWindow):
         top.addWidget(self.mood_pill)
         top.addStretch(1)
         wv.addLayout(top)
-        self.lbl_voice = QLabel("")
-        self.lbl_voice.setObjectName("footnote")
-        self.lbl_voice.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        wv.addWidget(self.lbl_voice)
+        vr = QHBoxLayout()
+        vr.setSpacing(0)
+        self.lbl_voice = ElidedLabel("", "pill")
+        self.lbl_voice.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.lbl_voice.hide()
+        vr.addWidget(self.lbl_voice)
+        vr.addStretch(1)
+        wv.addLayout(vr)
         who.addLayout(wv, 1)
         self.meter = LevelMeter()
         who.addWidget(self.meter, 0, Qt.AlignVCenter)
         cl.addLayout(who)
-        self.lbl_text = QLabel("Pick your game, press F6 in the game to mark the name and "
-                               "dialogue, then start reading.")
-        self.lbl_text.setObjectName("dialogue")
-        self.lbl_text.setWordWrap(True)
+        self.lbl_text = ReadingLabel("Pick your game, press F6 in the game to mark the name "
+                                     "and dialogue, then start reading.")
         self.lbl_text.setMinimumHeight(64)
         self.lbl_text.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.lbl_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        cl.addWidget(self.lbl_text)
-        cl.addSpacing(6)
+        card.ensurePolished()
+        self.lbl_text.ensurePolished()             # the reading font, then its measure
+        self.lbl_text.setMaximumWidth(self.lbl_text.measure())
+        line_row = QHBoxLayout()                   # keeps the measure left-aligned and lets
+        line_row.setContentsMargins(0, 0, 0, 0)    # the height follow the wrapped width
+        line_row.addWidget(self.lbl_text, 1)
+        line_row.addStretch(0)
+        cl.addLayout(line_row)
+        cl.addSpacing(8)
         self.progress = ProgressEdge()
         cl.addWidget(self.progress)
         nl.addWidget(card)
         wl.addWidget(now)
+        # Transcript: search and a character filter.
         tr_head = QHBoxLayout()
-        tr_head.setContentsMargins(28, 12, 28, 4)
+        tr_head.setContentsMargins(28, 14, 28, 6)
+        tr_head.setSpacing(8)
         tr_head.addWidget(section("Transcript"))
         tr_head.addStretch(1)
-        tr_head.addWidget(label("Click a line to hear it again", "footnote"))
+        self.tr_search = SearchField("Search lines")
+        self.tr_search.setMaximumWidth(220)
+        self.tr_who = QComboBox()
+        self.tr_who.setAccessibleName("Show lines of")
+        self.tr_who.setToolTip("Show only one character's lines")
+        self.tr_who.addItem("Everyone", "")
+        self.tr_who.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        tr_head.addWidget(self.tr_search)
+        tr_head.addWidget(self.tr_who)
         wl.addLayout(tr_head)
         self.transcript = Transcript()
         self.transcript.replay.connect(self._speak)
+        self.tr_search.textChanged.connect(lambda _t: self._filter_transcript())
+        self.tr_who.currentIndexChanged.connect(lambda _i: self._filter_transcript())
         wl.addWidget(self.transcript, 1)
 
-        # Transport bar
+        # Playback bar: [pause | stop | replay]  volume  speed (1x 1.25x 1.5x)
         tb = QWidget()
         tb.setObjectName("transport")
         tl = QHBoxLayout(tb)
@@ -750,53 +779,71 @@ class MainWindow(QMainWindow):
         self.btn_mute.toggled.connect(self._mute)
         for w in (self.btn_pause, b_stop, b_replay):
             tl.addWidget(w)
-        tl.addSpacing(10)
+        tl.addSpacing(8)
+        tl.addWidget(vline())
+        tl.addSpacing(8)
         tl.addWidget(self.btn_mute)
         self.sl_vol = QSlider(Qt.Horizontal, minimum=0, maximum=100, value=int(s.volume * 100))
         self.sl_vol.setToolTip("Volume")
+        self.sl_vol.setAccessibleName("Volume")
         self.sl_vol.setMinimumWidth(60)
-        self.sl_vol.setMaximumWidth(140)
+        self.sl_vol.setMaximumWidth(120)
         self.sl_vol.valueChanged.connect(self._volume)
         tl.addWidget(self.sl_vol)
-        tl.addSpacing(18)
+        tl.addSpacing(8)
+        tl.addWidget(vline())
+        tl.addSpacing(12)
         tl.addWidget(label("Speed", "muted"))
+        tl.addSpacing(4)
         self.sl_speed = QSlider(Qt.Horizontal, minimum=50, maximum=200, value=int(s.speed * 100))
+        self.sl_speed.setAccessibleName("Speed")
         self.sl_speed.setMinimumWidth(60)
-        self.sl_speed.setMaximumWidth(140)
+        self.sl_speed.setMaximumWidth(120)
         self.sl_speed.valueChanged.connect(self._speed)
         tl.addWidget(self.sl_speed)
         self.lbl_speed = QLabel(f"{s.speed:.2f}×")
         self.lbl_speed.setObjectName("number")
         self.lbl_speed.setFixedWidth(44)
         tl.addWidget(self.lbl_speed)
+        self.speed_chips = {}
+        for v in (1.0, 1.25, 1.5):
+            c = chip(f"{v:g}×", checkable=True, tip=f"Speak at {v:g}× speed",
+                     slot=lambda _=False, v=v: self.sl_speed.setValue(int(v * 100)))
+            self.speed_chips[v] = c
+            tl.addWidget(c)
+        self.sl_speed.valueChanged.connect(lambda _v: self._sync_speed_chips())
+        self._sync_speed_chips()
         tl.addStretch(1)
         wl.addWidget(tb)
         self.read_split.addWidget(ws)
 
-        # ---- inspector
+        # ---- side panel: Live area, Areas, Cast (each folds away)
         insp = QWidget()
         insp.setObjectName("inspector")
         insp.setAttribute(Qt.WA_StyledBackground, True)
         il = QVBoxLayout(insp)
         il.setContentsMargins(16, 16, 16, 12)
-        il.setSpacing(10)
-        lh = QHBoxLayout()
-        lh.addWidget(section("Live area"))
-        lh.addStretch(1)
-        for role, text in (("NAME", "Name"), ("DIALOGUE", "Dialogue")):
-            lh.addWidget(ColorDot(role, 8))
-            lh.addWidget(label(text, "footnote"))
-            lh.addSpacing(6)
-        il.addLayout(lh)
+        il.setSpacing(14)
         self.preview = AreaPreview()
-        self.preview.setMinimumHeight(110)
-        il.addWidget(self.preview, 2)
+        self.preview.setMinimumHeight(72)
+        self.preview.setMaximumHeight(170)         # compact: the Cast below gets the room
+        sec_live = CollapsibleSection("Live area", self.preview)
+        for role, text in (("NAME", "Name"), ("DIALOGUE", "Dialogue")):
+            sec_live.extra.addWidget(ColorDot(role, 8))
+            sec_live.extra.addWidget(label(text, "footnote"))
+        il.addWidget(sec_live)
 
-        il.addWidget(section("Areas"))
-        self.lbl_name_area = QLabel()
-        self.lbl_name_area.setObjectName("footnote")
-        self.lbl_region = QLabel()
-        self.lbl_region.setObjectName("footnote")
+        areas = QWidget()
+        areas.setObjectName("transparent")
+        al = QVBoxLayout(areas)
+        al.setContentsMargins(0, 0, 0, 0)
+        al.setSpacing(6)
+        self.check_row = QWidget()
+        self.check_row.setObjectName("transparent")
+        self.check_flow = FlowLayout(self.check_row, spacing=10)
+        al.addWidget(self.check_row)
+        self.lbl_name_area = ElidedLabel("", "footnote")
+        self.lbl_region = ElidedLabel("", "footnote")
         for lbl, which, tip in ((self.lbl_name_area, "name", "name"),
                                 (self.lbl_region, "text", "dialogue")):
             r = QHBoxLayout()
@@ -814,20 +861,18 @@ class MainWindow(QMainWindow):
             else:
                 r.addWidget(icon_button("eye", "Show both areas on the screen",
                                         self._flash_region, size=14))
-            il.addLayout(r)
-        self.lbl_check = QLabel()
-        self.lbl_check.setObjectName("checklist")
-        self.lbl_check.setWordWrap(True)
-        il.addWidget(self.lbl_check)
-        il.addWidget(button("Setup guide", "sparkles", "ghost",
+            al.addLayout(r)
+        self.lbl_check = QLabel()                 # (the setup dialog shows the full list)
+        self.lbl_check.hide()
+        al.addWidget(self.lbl_check)
+        al.addWidget(button("Setup guide", "sparkles", "ghost",
                             tip="Step by step: game window, text areas, VoiceStudio, a test "
                                 "line", slot=self._open_setup_guide), 0, Qt.AlignLeft)
-        il.addWidget(hline())
-        il.addWidget(section("Cast"))
+        il.addWidget(CollapsibleSection("Areas", areas))
         self.cast = CastList()
         self.cast.preview.connect(self._preview)
         self.cast.menu.connect(self._char_menu)
-        il.addWidget(self.cast, 3)
+        il.addWidget(CollapsibleSection("Cast", self.cast), 3)
         self.inspector = insp
         self.read_split.addWidget(insp)
         self.read_split.setStretchFactor(0, 1)
@@ -838,6 +883,21 @@ class MainWindow(QMainWindow):
         insp.setVisible(bool(s.inspector_open))
 
         return page
+
+    def _sync_speed_chips(self):
+        v = self.sl_speed.value() / 100
+        for k, c in self.speed_chips.items():
+            c.setChecked(abs(k - v) < 0.01)
+
+    def _filter_transcript(self):
+        self.transcript.set_filter(self.tr_search.text(), self.tr_who.currentData() or "")
+
+    def _transcript_speakers(self):
+        """Keep the character filter in step with who's in the transcript."""
+        have = {self.tr_who.itemData(i) for i in range(self.tr_who.count())}
+        for sp in self.transcript.speakers():
+            if sp not in have:
+                self.tr_who.addItem("Narrator" if sp == NARRATOR else sp, sp)
 
     def _toggle_inspector(self):
         on = not self.inspector.isVisible()
@@ -1080,6 +1140,18 @@ class MainWindow(QMainWindow):
             (f"<span style='color:{theme.TEXT_2}'>: {h}</span>" if h else "")
             for b, t, h in rows)
         self.lbl_check.setText(html)
+        if hasattr(self, "check_flow"):            # side panel: one row of status dots
+            self.check_flow.clear()
+            for b, t, h in rows:
+                item = QWidget()
+                item.setObjectName("transparent")
+                hl = QHBoxLayout(item)
+                hl.setContentsMargins(0, 0, 0, 0)
+                hl.setSpacing(5)
+                hl.addWidget(ColorDot("OK" if b else "TEXT_3", 8))
+                hl.addWidget(label(t, "footnote" if b else "faint"))
+                item.setToolTip(f"{t}: " + ("ready" if b else h or "not set"))
+                self.check_flow.addWidget(item)
         if hasattr(self, "lbl_setup_areas"):
             self.lbl_setup_areas.setText(html)
         if hasattr(self, "st_ocr"):
@@ -1335,15 +1407,14 @@ class MainWindow(QMainWindow):
             return
         running = self.ocr.running
         key = self.cfg.settings.hotkeys.get("toggle", "")
-        self.btn_ocr.setText(("Stop reading" if running else "Start reading") +
-                             (f"   {key}" if key else ""))
-        name = "" if running else "primary"
-        if self.btn_ocr.objectName() != name:
-            self.btn_ocr.setObjectName(name)
-            self.btn_ocr.style().unpolish(self.btn_ocr)
-            self.btn_ocr.style().polish(self.btn_ocr)
-        self.btn_ocr.setIcon(theme.icon("square" if running else "play",
-                                        "TEXT" if running else "ON_ACCENT", 15))
+        # The page's one primary button: "Start reading (F9)", a red "Stop (F9)" while
+        # reading.
+        self.btn_ocr.setText(("Stop" if running else "Start reading") +
+                             (f"  ({key})" if key else ""))
+        self.btn_ocr.setAccessibleName("Stop reading" if running else "Start reading")
+        if self.btn_ocr.property("tone") != ("danger" if running else ""):
+            set_tone(self.btn_ocr, "danger" if running else "")
+        self.btn_ocr.setIcon(theme.icon("square" if running else "play", "ON_ACCENT", 15))
         self._update_reading_state()
         if hasattr(self, "tray"):
             self.tray.update_state()
@@ -2284,7 +2355,9 @@ class MainWindow(QMainWindow):
             mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
                                  hint=mood_hint).mood
         self.history.add(name, text, mood)
-        self.transcript.add(name, text)
+        col = "" if name == NARRATOR else theme.char_colour(rec)
+        self.transcript.add(name, text, theme.role_of(col) or col)
+        self._transcript_speakers()
         if skip:
             self._schedule_advance()         # not spoken: still move on
 
@@ -2351,6 +2424,7 @@ class MainWindow(QMainWindow):
         else:
             label = design.get("label") if rec.get("preset") else "Custom voice"
             self.lbl_voice.setText(f"{label}: {voices.instruct(design)}")
+        self.lbl_voice.setVisible(bool(self.lbl_voice.text()))
         mood = ""
         if self.cfg.settings.expressive:
             mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
@@ -2423,6 +2497,8 @@ class MainWindow(QMainWindow):
                     effect or rec.get("effect", ""), self._line_uid)
 
     def _speak(self, name: str, text: str, mood_hint: str = ""):
+        if hasattr(self, "transcript"):
+            self.transcript.set_playing(name, text)   # the line being spoken is highlighted
         line = self._make_line(name, text, mood_hint)
         self._speaking_uid = line.uid             # the now-playing card follows this line
         latency.speak(line.text)

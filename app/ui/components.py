@@ -210,8 +210,15 @@ class SearchField(QLineEdit):
     def __init__(self, placeholder: str = "Search"):
         super().__init__()
         self.setPlaceholderText(placeholder)
-        self.addAction(theme.icon("search", "TEXT_2", 14), QLineEdit.LeadingPosition)
+        self.setAccessibleName(placeholder)
+        a = self.addAction(theme.icon("search", "TEXT_2", 14), QLineEdit.LeadingPosition)
+        a.setToolTip(placeholder)
         self.setClearButtonEnabled(True)
+        # Qt's own icon buttons inside the field get names too (screen readers, tooltips).
+        for b in self.findChildren(QToolButton):
+            is_clear = b.defaultAction() is not None and b.defaultAction() is not a
+            b.setToolTip("Clear search" if is_clear else placeholder)
+            b.setAccessibleName("Clear search" if is_clear else placeholder)
 
 
 class EmptyState(QWidget):
@@ -642,7 +649,9 @@ class FlowLayout(QLayout):
         while self._items:
             it = self._items.pop()
             if it.widget():
+                it.widget().hide()          # gone now, not when Qt gets round to it
                 it.widget().deleteLater()
+        self.invalidate()
 
     def _place(self, r, dry: bool) -> int:
         m = self.contentsMargins()

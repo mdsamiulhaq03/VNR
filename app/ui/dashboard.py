@@ -5,16 +5,17 @@ import time
 from collections import deque
 
 from PIL import Image
-from PySide6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRectF, QSize, Qt,
+from PySide6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt,
                             QTimer, Signal)
-from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea,
-                               QSizePolicy, QVBoxLayout, QWidget)
+                               QSizePolicy, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from ..config import NARRATOR
 from . import theme
-from .components import Avatar, EmptyState, IconLabel, SearchField, fade_in, icon_button
+from .components import (Avatar, ElidedLabel, EmptyState, IconLabel, SearchField, fade_in,
+                         icon_button)
 from .settings_view import pil_to_pixmap
 
 
@@ -46,27 +47,36 @@ def character_menu(parent: QWidget, name: str, others: list[str], on_edit=None,
 
 # ------------------------------------------------------------- level meter
 class LevelMeter(QWidget):
-    """Thin white bars that move with the voice."""
+    """A live waveform of the voice (accent bars around a centre line). Nothing at all
+    while it's quiet: no placeholder dots."""
 
-    def __init__(self, bars: int = 16):
+    def __init__(self, bars: int = 22):
         super().__init__()
-        self.setFixedSize(bars * 5, 20)
+        self.setFixedSize(bars * 5, 24)
         self.hist = deque([0.0] * bars, maxlen=bars)
+        self.setAccessibleName("Voice level")
 
     def push(self, level: float):
+        was = self.speaking()
         self.hist.append(min(1.0, level * 6))
-        self.update()
+        if was or self.speaking():
+            self.update()
+
+    def speaking(self) -> bool:
+        return max(self.hist) > 0.02
 
     def paintEvent(self, _e):
+        if not self.speaking():
+            return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         h = self.height()
+        on, off = QColor(theme.ACCENT), QColor(theme.BORDER_HOVER)
         for i, v in enumerate(self.hist):
             bh = max(2.0, v * h)
-            c = QColor(theme.ACCENT if v > 0.02 else theme.BORDER_HOVER)
-            p.setBrush(c)
-            p.drawRoundedRect(QRectF(i * 5, (h - bh) / 2, 2, bh), 1, 1)
+            p.setBrush(on if v > 0.02 else off)
+            p.drawRoundedRect(QRectF(i * 5, (h - bh) / 2, 2.5, bh), 1.25, 1.25)
 
 
 # --------------------------------------------------------- now-playing bits
@@ -96,6 +106,40 @@ class ProgressEdge(QWidget):
         p.setBrush(QColor(theme.ACCENT))
         h = self.height()
         p.drawRoundedRect(QRectF(0, 0, self.width() * self._v, h), h / 2, h / 2)
+
+
+class ReadingLabel(QLabel):
+    """The line being read: large, 1.6 line-height, a comfortable measure (~70
+    characters). text() is the plain line (what was set), whatever is painted."""
+    MEASURE = 70
+
+    def __init__(self, text: str = ""):
+        super().__init__()
+        self.setObjectName("dialogue")
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.RichText)
+        self._plain = ""
+        self.setText(text)
+
+    def setText(self, text: str):                     # noqa: N802
+        import html as _h
+        rich = text.lstrip().startswith("<span") or "<span " in text
+        self._plain = _plain_of(text) if rich else text
+        body = text if rich else _h.escape(text)
+        QLabel.setText(self, f"<div style='line-height:160%'>{body}</div>")
+
+    def text(self) -> str:                            # noqa: D401
+        return self._plain
+
+    def measure(self) -> int:
+        """Max width for ~70 characters of the reading font."""
+        return int(self.fontMetrics().averageCharWidth() * self.MEASURE * 1.05)
+
+
+def _plain_of(html_text: str) -> str:
+    import html as _h
+    import re
+    return _h.unescape(re.sub(r"<[^>]+>", "", html_text))
 
 
 def sentence_html(parts: list[str], current: int) -> str:
@@ -199,34 +243,195 @@ class AreaPreview(QLabel):
 
 
 # --------------------------------------------------------------- transcript
+_SPEAKER, _COLOUR, _TIME = Qt.UserRole, Qt.UserRole + 1, Qt.UserRole + 2
+
+
+class _LineDelegate(QStyledItemDelegate):
+    """Chat-style transcript rows: the speaker's name in bold, in their colour, the line
+    under it; narration in muted italic; the line being spoken highlighted with an accent
+    bar; a ▶ on hover (click to hear it again)."""
+    PAD_X, PAD_Y, GAP = 12, 8, 2
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+        self.playing: tuple | None = None
+        self.hover_row = -1
+
+    def _fonts(self, option):
+        body = QFont(option.font)
+        body.setPixelSize(getattr(self.view, "font_px", theme.FS_BASE))
+        name = QFont(option.font)
+        name.setPixelSize(theme.FS_SM)
+        name.setWeight(QFont.DemiBold)
+        narr = QFont(body)
+        narr.setItalic(True)
+        return body, name, narr
+
+    def _text_width(self) -> int:
+        return max(80, self.view.viewport().width() - 2 * self.PAD_X - 34)
+
+    def sizeHint(self, option, index):                 # noqa: N802
+        data = index.data(_SPEAKER)
+        if not data:
+            return QSize(10, 40)
+        speaker, text = data
+        body, name, narr = self._fonts(option)
+        fm = QFontMetrics(narr if speaker == NARRATOR else body)
+        r = fm.boundingRect(QRect(0, 0, self._text_width(), 10000), Qt.TextWordWrap, text)
+        h = r.height() + 2 * self.PAD_Y
+        if speaker != NARRATOR:
+            h += QFontMetrics(name).height() + self.GAP
+        return QSize(self._text_width(), h + 2)
+
+    def paint(self, p, option, index):
+        data = index.data(_SPEAKER)
+        if not data:
+            p.save()
+            p.setPen(QColor(theme.TEXT_3))
+            p.drawText(option.rect.adjusted(self.PAD_X, 0, 0, 0), Qt.AlignVCenter,
+                       index.data(Qt.DisplayRole) or "")
+            p.restore()
+            return
+        speaker, text = data
+        body, name, narr = self._fonts(option)
+        r = option.rect.adjusted(0, 1, 0, -1)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        playing = self.playing == (speaker, text)
+        hover = bool(option.state & QStyle.State_MouseOver)
+        if playing or hover or option.state & QStyle.State_Selected:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(theme.HOVER))
+            p.drawRoundedRect(QRectF(r), 8, 8)
+        if playing:
+            p.setBrush(QColor(theme.ACCENT))
+            p.drawRoundedRect(QRectF(r.left(), r.top() + 6, 3, r.height() - 12), 1.5, 1.5)
+        x, y = r.left() + self.PAD_X, r.top() + self.PAD_Y
+        w = self._text_width()
+        if speaker != NARRATOR:
+            p.setFont(name)
+            p.setPen(QColor(theme.resolve(index.data(_COLOUR) or "") or theme.TEXT))
+            nh = QFontMetrics(name).height()
+            p.drawText(QRect(x, y, w, nh), Qt.AlignLeft | Qt.AlignVCenter, speaker)
+            y += nh + self.GAP
+            p.setFont(body)
+            p.setPen(QColor(theme.TEXT))
+        else:
+            p.setFont(narr)
+            p.setPen(QColor(theme.TEXT_2))
+        p.drawText(QRect(x, y, w, r.bottom() - y), Qt.TextWordWrap | Qt.AlignLeft, text)
+        if hover or playing:
+            ic = theme.pixmap("volume-2" if playing else "play",
+                              "ACCENT" if playing else "TEXT_2", 16)
+            p.drawPixmap(r.right() - 26, r.top() + (r.height() - 16) // 2, ic)
+        p.restore()
+
+
 class Transcript(QListWidget):
-    """The last lines read, newest at the top. Click a line to hear it again."""
+    """The lines read this session, oldest first, like a chat. Follows new lines unless
+    the user has scrolled up (then a "Jump to latest" pill appears). Click a line to
+    hear it again; filter by text or character."""
     replay = Signal(str, str)
-    MAX = 40
+    MAX = 500
 
     def __init__(self):
         super().__init__()
         self.setObjectName("transcriptList")
         self.setFrameShape(QFrame.NoFrame)
         self.setWordWrap(True)
+        self.setUniformItemSizes(False)
+        self.setResizeMode(QListWidget.Adjust)
         self.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.itemClicked.connect(lambda it: self.replay.emit(*it.data(Qt.UserRole)))
+        self.font_px = theme.FS_BASE
+        self.delegate = _LineDelegate(self)
+        self.setItemDelegate(self.delegate)
+        self.itemClicked.connect(self._clicked)
+        self._q, self._who = "", ""
         self._empty = QListWidgetItem("Lines you hear appear here.")
         self._empty.setFlags(Qt.NoItemFlags)
         self.addItem(self._empty)
+        self.jump = QPushButton("Jump to latest", self.viewport())
+        self.jump.setObjectName("statusPill")
+        self.jump.setIcon(theme.icon("chevron-down", "TEXT_2", 14))
+        self.jump.setCursor(Qt.PointingHandCursor)
+        self.jump.clicked.connect(self.to_latest)
+        self.jump.hide()
+        self.verticalScrollBar().valueChanged.connect(lambda _v: self._at_end()
+                                                      and self.jump.hide())
 
-    def add(self, speaker: str, text: str):
+    def _clicked(self, it):
+        d = it.data(_SPEAKER)
+        if d:
+            self.replay.emit(*d)
+
+    def _at_end(self) -> bool:
+        sb = self.verticalScrollBar()
+        return sb.value() >= sb.maximum() - 8
+
+    def add(self, speaker: str, text: str, colour: str = ""):
         if self._empty is not None:
             self.takeItem(self.row(self._empty))
             self._empty = None
-        who = "Narrator" if speaker == NARRATOR else speaker
-        it = QListWidgetItem(f"{who}:  {text}")
-        it.setData(Qt.UserRole, (speaker, text))
-        it.setToolTip("Click to hear it again")
-        self.insertItem(0, it)
+        follow = self._at_end()
+        it = QListWidgetItem()
+        it.setData(_SPEAKER, (speaker, text))
+        it.setData(_COLOUR, colour)
+        it.setData(_TIME, time.time())
+        it.setToolTip(time.strftime("%H:%M", time.localtime()) + "  ·  click to hear it again")
+        self.addItem(it)
         while self.count() > self.MAX:
-            self.takeItem(self.count() - 1)
+            self.takeItem(0)
+        self._apply_filter(it)
+        if follow:
+            QTimer.singleShot(0, self.to_latest)
+        else:
+            self._place_jump()
+            self.jump.show()
+
+    def set_playing(self, speaker: str, text: str):
+        key = (speaker, text)
+        if self.delegate.playing != key:
+            self.delegate.playing = key
+            self.viewport().update()
+
+    def to_latest(self):
+        self.scrollToBottom()
+        self.jump.hide()
+
+    def speakers(self) -> list[str]:
+        out = []
+        for i in range(self.count()):
+            d = self.item(i).data(_SPEAKER)
+            if d and d[0] not in out:
+                out.append(d[0])
+        return out
+
+    def set_filter(self, query: str = "", who: str = ""):
+        self._q, self._who = query.strip().lower(), who
+        for i in range(self.count()):
+            self._apply_filter(self.item(i))
+
+    def _apply_filter(self, it):
+        d = it.data(_SPEAKER)
+        if not d:
+            return
+        hide = bool(self._who and d[0] != self._who) or bool(
+            self._q and self._q not in d[1].lower() and self._q not in d[0].lower())
+        it.setHidden(hide)
+
+    def _place_jump(self):
+        self.jump.adjustSize()
+        vp = self.viewport()
+        self.jump.move((vp.width() - self.jump.width()) // 2, vp.height() - self.jump.height() - 12)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_jump()
+        self.doItemsLayout()
 
 
 # ---------------------------------------------------------------- cast list
@@ -234,7 +439,7 @@ class CastRow(QFrame):
     preview = Signal(str)
     menu = Signal(str, object)       # name, global position
 
-    def __init__(self, name: str, rec: dict, voice_label: str):
+    def __init__(self, name: str, rec: dict, voice_label: str, max_lines: int = 0):
         super().__init__()
         self.name = name
         self.setObjectName("castRow")
@@ -243,30 +448,81 @@ class CastRow(QFrame):
         lay.setContentsMargins(6, 5, 2, 5)
         lay.setSpacing(10)
         av = Avatar(name, 30)
-        av.set_name(name, 30, ring="" if name == NARRATOR else theme.char_colour(rec))
+        ring = "" if name == NARRATOR else theme.char_colour(rec)
+        av.set_name(name, 30, ring=ring)
         lay.addWidget(av)
         col = QVBoxLayout()
-        col.setSpacing(1)
-        nm = QLabel("Narrator" if name == NARRATOR else name)
-        nm.setObjectName("strong")
-        nm.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        v = QLabel(voice_label)
-        v.setObjectName("footnote")
-        v.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        col.addWidget(nm)
-        col.addWidget(v)
-        lay.addLayout(col, 1)
+        col.setSpacing(2)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        nm = ElidedLabel("Narrator" if name == NARRATOR else name, "strong")
+        top.addWidget(nm, 1)
         cnt = int(rec.get("lines", 0))
-        n = QLabel(str(cnt))
+        n = QLabel(f"{cnt:,}")
         n.setObjectName("number")
-        n.setToolTip(f"{cnt} line{'s' if cnt != 1 else ''}")
-        lay.addWidget(n)
-        lay.addWidget(icon_button("play", "Preview voice", lambda: self.preview.emit(self.name),
-                                  size=14))
-        b_more = icon_button("ellipsis", "Edit voice, rename, merge or delete", size=14)
-        b_more.clicked.connect(lambda: self.menu.emit(
-            self.name, b_more.mapToGlobal(b_more.rect().bottomLeft())))
-        lay.addWidget(b_more)
+        n.setToolTip(f"{cnt:,} line{'s' if cnt != 1 else ''}")
+        top.addWidget(n)
+        col.addLayout(top)
+        col.addWidget(ElidedLabel(voice_label, "footnote"))
+        # How much this character speaks, next to the others (a quiet bar).
+        self.bar = _ShareBar(cnt / max_lines if max_lines else 0.0, ring or theme.TEXT_3)
+        col.addWidget(self.bar)
+        lay.addLayout(col, 1)
+        self.b_play = icon_button("play", f"Preview {nm.text()}'s voice",
+                                  lambda: self.preview.emit(self.name), size=14)
+        self.b_more = icon_button("ellipsis", f"{nm.text()}: edit voice, rename, merge or "
+                                  "delete", size=14)
+        self.b_more.clicked.connect(lambda: self.menu.emit(
+            self.name, self.b_more.mapToGlobal(self.b_more.rect().bottomLeft())))
+        # Actions show on hover or keyboard focus. Hidden = no icon (the space stays, so
+        # nothing jumps; no graphics effects, which misbehave inside scroll areas).
+        self._icons = {self.b_play: self.b_play.icon(), self.b_more: self.b_more.icon()}
+        for b in (self.b_play, self.b_more):
+            b.installEventFilter(self)
+            lay.addWidget(b)
+        self._show_actions(False)
+
+    def _show_actions(self, on: bool):
+        for b, ic in self._icons.items():
+            b.setIcon(ic if on else QIcon())
+
+    def enterEvent(self, e):
+        self._show_actions(True)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        if not any(b.hasFocus() for b in (self.b_play, self.b_more)):
+            self._show_actions(False)
+        super().leaveEvent(e)
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        if e.type() == QEvent.FocusIn:
+            self._show_actions(True)
+        elif e.type() == QEvent.FocusOut and not self.underMouse():
+            self._show_actions(False)
+        return False
+
+
+class _ShareBar(QWidget):
+    """A 3 px bar: this character's share of the most-speaking character's lines."""
+
+    def __init__(self, frac: float, colour: str):
+        super().__init__()
+        self.setFixedHeight(3)
+        self._f, self._c = max(0.0, min(1.0, frac)), colour
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.HOVER))
+        p.drawRoundedRect(QRectF(0, 0, self.width(), 3), 1.5, 1.5)
+        if self._f > 0:
+            c = QColor(theme.resolve(self._c))
+            c.setAlpha(170)
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(0, 0, max(3.0, self.width() * self._f), 3), 1.5, 1.5)
 
 
 class CastList(QWidget):
@@ -332,8 +588,9 @@ class CastList(QWidget):
                 "users", "No characters yet" if not q else "No match",
                 "They appear when they first speak." if not q else ""))
             return
+        top = max((int(self._chars[n].get("lines", 0)) for n in names), default=0)
         for i, n in enumerate(names):
-            row = CastRow(n, self._chars[n], self._labels.get(n, ""))
+            row = CastRow(n, self._chars[n], self._labels.get(n, ""), top)
             row.preview.connect(self.preview.emit)
             row.menu.connect(self.menu.emit)
             self.rows.insertWidget(i, row)
@@ -351,12 +608,12 @@ def stats_chips(n_chars: int, n_lines: int, reading: bool, last: float = 0
     return chips
 
 
-class StatsLabel(QLabel):
-    """Mono metadata next to the page title: '5 characters · 342 lines read'."""
+class StatsLabel(ElidedLabel):
+    """The line under the page title: '45 characters, 18,135 lines read, last 18 Nov'
+    (ends on a whole word, with the rest in the tooltip, when narrow)."""
 
     def __init__(self):
-        super().__init__()
-        self.setObjectName("footnote")
+        super().__init__("", "pageSubtitle")
 
     def set_chips(self, chips: list[tuple[str, bool]]):
         self.setText(",  ".join(t for t, live in chips if not live))

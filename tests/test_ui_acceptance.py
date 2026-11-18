@@ -15,7 +15,7 @@ from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome
 # (sidebar, status bar) is checked from phase 1 on.
-READY: set[str] = set()
+READY: set[str] = {"read"}
 # Pages still known to scroll sideways until their phase fixes them (must shrink to empty).
 OVERFLOW_PENDING: set[str] = {"games"}
 WIDTHS = (1000, 1280, 1920)
@@ -119,3 +119,45 @@ def test_reading_state_pill_and_dot(win, app):  # noqa: F811
     assert win._reading_state()[1] == "DANGER"
     win._clear_status()
     assert win._reading_state() == ("Stopped", "TEXT_3", False)
+
+
+# ------------------------------------------------------------------ Read page
+def test_read_start_button_is_the_one_primary_and_turns_red(win, app):  # noqa: F811
+    from app.ui.shell import PageHeader
+    win._update_ocr_button()
+    assert PageHeader.kind_of(win.btn_ocr) == "primary"
+    assert win.btn_ocr.text().startswith("Start reading")
+    win.ocr._running = True
+    try:
+        win._update_ocr_button()
+        assert win.btn_ocr.text().startswith("Stop") and win.btn_ocr.property("tone") == "danger"
+    finally:
+        win.ocr._running = False
+        win._update_ocr_button()
+    prim = [b for b in win.read_page.header.findChildren(type(win.btn_ocr))
+            if PageHeader.kind_of(b) == "primary" and b.isVisibleTo(win.read_page)]
+    assert prim == [win.btn_ocr]
+
+
+def test_transcript_is_chat_order_filters_and_highlights(win, app):  # noqa: F811
+    from app.config import NARRATOR
+    t = win.transcript
+    t.add("Mila", "First line.", "FEMALE")
+    t.add(NARRATOR, "The rain stops.")
+    t.add("Aida", "Second line.", "")
+    rows = [t.item(i).data(0x0100) for i in range(t.count())]
+    assert rows == [("Mila", "First line."), (NARRATOR, "The rain stops."), ("Aida", "Second line.")]
+    t.set_filter(who="Mila")
+    assert [t.item(i).isHidden() for i in range(t.count())] == [False, True, True]
+    t.set_filter(query="rain")
+    assert [t.item(i).isHidden() for i in range(t.count())] == [True, False, True]
+    t.set_filter()
+    win._speak("Aida", "Second line.")
+    assert t.delegate.playing == ("Aida", "Second line.")
+    win.queue.stop()
+
+
+def test_reading_text_keeps_its_plain_value(win, app):  # noqa: F811
+    win.lbl_text.setText("It is <quiet> & calm.")
+    assert win.lbl_text.text() == "It is <quiet> & calm."
+    assert win.lbl_text.maximumWidth() < 2000            # a reading measure, not the full card

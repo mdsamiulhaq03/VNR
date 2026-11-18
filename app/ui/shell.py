@@ -134,6 +134,7 @@ class PageHeader(QWidget):
         self.subtitle = ElidedLabel(subtitle, "pageSubtitle")
         head.addWidget(self.subtitle)
         head.addStretch(1)
+        self.head = head
         if not subtitle:
             self.subtitle.hide()
         lay.addLayout(head, 1)
@@ -165,6 +166,11 @@ class PageHeader(QWidget):
     def set_subtitle(self, text: str):
         self.subtitle.setText(text)
         self.subtitle.setVisible(bool(text))
+
+    def set_subtitle_widget(self, w: QWidget):
+        """A richer subtitle line (e.g. stats + a live timer) in place of the text one."""
+        self.subtitle.hide()
+        self.head.insertWidget(self.head.indexOf(self.subtitle) + 1, w)
 
 
 class Page(QWidget):
