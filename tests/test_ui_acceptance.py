@@ -15,7 +15,7 @@ from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome
 # (sidebar, status bar) is checked from phase 1 on.
-READY: set[str] = {"read", "screenshot", "cast", "voices"}
+READY: set[str] = {"read", "screenshot", "cast", "voices", "fixups"}
 # Pages still known to scroll sideways until their phase fixes them (must shrink to empty).
 OVERFLOW_PENDING: set[str] = {"games"}
 WIDTHS = (1000, 1280, 1920)
@@ -255,3 +255,41 @@ def test_voice_status_badges_and_destructive_confirms(win, app, monkeypatch):  #
     win._preset_delete(pid)
     win._preset_reset()
     assert len(asked) == 2 and len(win.cfg.settings.presets) == n   # nothing changed
+
+
+# ---------------------------------------------------------------- Fix-ups page
+def test_fixups_inline_add_switches_and_test_box(win, app, monkeypatch):  # noqa: F811
+    from app.ui import fixups_view as fv
+    v = win.fixups
+    v.rb_game.setChecked(True)
+    v.table.setRowCount(0)
+    v._save()
+    assert v.stack.currentWidget() is v.empty                    # the empty state
+    v.ed_find.setText("Eldoria")
+    v.ed_repl.setText("El-dor-ia")
+    v._add_new()
+    assert v.stack.currentWidget() is v.table and v.table.rowCount() == 1
+    rules = win.cfg.game_fixups(win.game)
+    assert rules[-1]["find"] == "Eldoria" and rules[-1]["whole_word"] is True
+    v._switch(0, 3).setChecked(True)                              # Match case switch
+    assert win.cfg.game_fixups(win.game)[-1]["case_sensitive"] is True
+    v.ed_test.setText("Welcome to Eldoria")
+    assert "El-dor-ia" in v.lbl_test.text()
+    asked = []
+    monkeypatch.setattr(fv, "confirm_destructive", lambda *a, **k: asked.append(a) or False)
+    v._clear_all()
+    assert asked and v.table.rowCount() == 1                      # asked; kept
+    monkeypatch.setattr(fv, "confirm_destructive", lambda *a, **k: True)
+    v._clear_all()
+    assert v.table.rowCount() == 0 and win.cfg.game_fixups(win.game) == []
+
+
+def test_fixups_game_words_are_removable_chips(win, app):  # noqa: F811
+    v = win.fixups
+    win.cfg.add_game_word(win.game, "Kharzovya")
+    v._reload_words()
+    chips = [v.words_flow.itemAt(i).widget() for i in range(v.words_flow.count())]
+    hit = [c for c in chips if c.text().startswith("Kharzovya")]
+    assert hit
+    hit[0].click()
+    assert "Kharzovya" not in [w for w, _ in win.cfg.word_entries(win.game)]

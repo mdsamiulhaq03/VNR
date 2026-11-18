@@ -482,6 +482,7 @@ QPushButton#chipBtn {{ background: {ELEVATED}; border: 1px solid {BORDER}; borde
     padding: 3px 10px; font-size: {FS_XS}px; color: {TEXT_2}; min-height: 16px; }}
 QPushButton#chipBtn:hover {{ color: {TEXT}; border-color: {BORDER_HOVER}; }}
 QPushButton#chipBtn:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT}; color: {ACCENT}; }}
+QPushButton#chipBtn[dim="true"] {{ color: {TEXT_3}; border-style: dashed; }}
 QPushButton#statusPill {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 12px;
     padding: 4px 10px; font-size: {FS_XS}px; color: {TEXT_2}; text-align: left; }}
 QPushButton#statusPill:hover {{ border-color: {BORDER_HOVER}; color: {TEXT}; }}

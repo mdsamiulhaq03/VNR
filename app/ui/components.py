@@ -236,7 +236,7 @@ class EmptyState(QWidget):
         t.setAlignment(Qt.AlignCenter)
         h = label(hint, "muted", wrap=True)
         h.setAlignment(Qt.AlignCenter)
-        h.setMaximumWidth(340)
+        h.setMaximumWidth(440)
         lay.addWidget(ic, 0, Qt.AlignHCenter)
         lay.addSpacing(4)
         for w in (t, h):
