@@ -689,10 +689,12 @@ class GridFlow(QWidget):
     minmax(min_w, 1fr))): as many equal columns as fit, cards stretch to fill them,
     never a horizontal scroll."""
 
-    def __init__(self, min_w: int = 240, spacing: int = 12):
+    def __init__(self, min_w: int = 240, spacing: int = 12, fit: bool = False):
+        """fit: like CSS auto-fit, never more columns than cards (a few cards stretch to
+        fill the row); else like auto-fill (empty columns keep cards at their width)."""
         super().__init__()
         self.setObjectName("transparent")
-        self._min, self._sp = min_w, spacing
+        self._min, self._sp, self._fit = min_w, spacing, fit
         self.cards: list[QWidget] = []
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
@@ -739,6 +741,8 @@ class GridFlow(QWidget):
         if not vis or width <= 0:
             return 0
         cols = self.columns(width)
+        if self._fit:
+            cols = max(1, min(cols, len(vis)))
         cw = (width - self._sp * (cols - 1)) / cols
         y = 0
         for r in range(0, len(vis), cols):

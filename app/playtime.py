@@ -214,6 +214,24 @@ def milestones(lines: int, hours: float, top_char_lines: int, streak: int) -> li
     return out
 
 
+def milestone_states(lines: int, hours: float, top_char_lines: int,
+                     streak: int) -> list[tuple[str, bool]]:
+    """Every milestone earned (True), plus the next one of each kind (False)."""
+    families = [
+        [(f"{n:,} lines", lines >= n) for n in (100, 1000, 5000, 10000, 50000)],
+        [(f"{h} hour{'s' if h != 1 else ''}", hours >= h) for h in (1, 10, 50, 100, 500)],
+        [(f"{n:,} lines with one character", top_char_lines >= n) for n in (500, 1000, 5000)],
+        [(f"{n} days in a row", streak >= n) for n in (3, 7, 30)],
+    ]
+    out: list[tuple[str, bool]] = []
+    for fam in families:
+        out += [m for m in fam if m[1]]
+        nxt = next((m for m in fam if not m[1]), None)
+        if nxt:
+            out.append(nxt)
+    return out
+
+
 def fmt_duration(seconds: float, short: bool = False) -> str:
     s = int(seconds)
     h, m = s // 3600, (s % 3600) // 60

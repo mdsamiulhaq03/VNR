@@ -411,6 +411,12 @@ QLabel#badge, QLabel#pill {{ font-size: {FS_XS}px; font-weight: 500; color: {TEX
                 background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 10px;
                 padding: 1px 8px; max-height: 20px; }}
 QLabel#pill[tone="accent"] {{ color: {ACCENT}; background: {ACCENT_SOFT}; border-color: transparent; }}
+QLabel#badge[dim="true"] {{ color: {TEXT_3}; background: transparent; border: 1px dashed {BORDER_HOVER}; }}
+QListWidget#gameList {{ background: transparent; border: none; padding: 0; }}
+QListWidget#gameList::item {{ padding: 0; border-radius: 8px; border-left: 3px solid transparent; }}
+QListWidget#gameList::item:hover {{ background: {HOVER}; }}
+QListWidget#gameList::item:selected {{ background: {ACCENT_SOFT}; border-left: 3px solid {ACCENT};
+    border-top-left-radius: 2px; border-bottom-left-radius: 2px; }}
 QLabel#pill[tone="ok"] {{ color: {OK}; }}
 QLabel#pill[tone="warn"] {{ color: {WARN}; }}
 QLabel#pill[tone="danger"] {{ color: {DANGER}; background: {DANGER_SOFT}; border-color: transparent; }}

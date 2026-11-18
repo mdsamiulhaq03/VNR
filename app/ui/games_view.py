@@ -10,19 +10,20 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QFileInfo, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog,
                                QFileIconProvider, QFrame, QGridLayout, QHBoxLayout,
-                               QHeaderView, QLabel, QListWidget, QListWidgetItem,
-                               QPlainTextEdit, QScrollArea, QTableWidget, QTableWidgetItem,
-                               QToolTip, QVBoxLayout, QWidget)
+                               QHeaderView, QLabel, QListWidget, QListWidgetItem, QMenu,
+                               QPlainTextEdit, QProgressBar, QScrollArea, QTableWidget,
+                               QTableWidgetItem, QToolTip, QVBoxLayout, QWidget)
 
 from ..config import NARRATOR
 from ..game_scripts import renpy_hook
 from ..game_scripts.detect import ENGINE_LABEL
-from ..playtime import PlayLog, fmt_duration, milestones
+from ..playtime import PlayLog, fmt_duration, milestone_states, milestones
 from . import theme
-from .components import EmptyState, button, label, section
+from .components import (ElidedLabel, EmptyState, FlowLayout, GridFlow, button, icon_button,
+                         label, section)
 
 SOURCE_LABEL = {"auto": "Automatic", "hook": "Game hook (live)", "files": "Script + OCR",
                 "ocr": "OCR"}
@@ -35,13 +36,17 @@ def _day(ts: float) -> str:
 
 # ------------------------------------------------------------------ widgets
 class DayBars(QWidget):
-    """Play time per day as bars; hover a bar for its minutes."""
+    """Play time per day as real bars, one per day (a thin baseline on days not played),
+    the day under each bar, today in the accent colour; hover a bar for its exact time."""
+
+    LABEL_H = 18
 
     def __init__(self):
         super().__init__()
         self.days: list[tuple[str, float]] = []
-        self.setMinimumHeight(110)
+        self.setMinimumHeight(130)
         self.setMouseTracking(True)
+        self.setAccessibleName("Play time per day, last 14 days")
 
     def set_days(self, days: list[tuple[str, float]]):
         self.days = days
@@ -49,36 +54,39 @@ class DayBars(QWidget):
 
     def _bar_rects(self):
         n = max(1, len(self.days))
-        w, h = self.width(), self.height() - 18
-        gap = 6
+        w, h = self.width(), self.height() - self.LABEL_H - 4
+        gap = 8 if w / n > 30 else 4
         bw = max(4.0, (w - gap * (n - 1)) / n)
         top = max((s for _, s in self.days), default=0) or 1
         for i, (_d, s) in enumerate(self.days):
-            bh = max(2.0, (h - 4) * s / top) if s > 0 else 2.0
+            bh = max(3.0, (h - 6) * s / top) if s > 0 else 2.0
             yield i, QRectF(i * (bw + gap), h - bh, bw, bh)
 
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
         today = date.today().isoformat()
-        for i, r in self._bar_rects():
+        f = QFont(theme.SANS)
+        f.setPixelSize(theme.FS_XS)
+        p.setFont(f)
+        rects = list(self._bar_rects())
+        narrow = rects and rects[0][1].width() < 22
+        for i, r in rects:
             d, s = self.days[i]
-            col = QColor(theme.ACCENT if d == today else theme.TEXT_3)
+            is_today = d == today
+            p.setPen(Qt.NoPen)
+            col = QColor(theme.ACCENT if is_today else theme.TEXT_3)
             if s <= 0:
-                col = QColor(theme.BORDER)
+                col = QColor(theme.BORDER_HOVER)       # a thin baseline: not played
             p.setBrush(col)
             p.drawRoundedRect(r, 3, 3)
-        p.setPen(QColor(theme.TEXT_2))
-        f = QFont(theme.SANS)
-        f.setPointSizeF(8)
-        p.setFont(f)
-        if self.days:
-            p.drawText(0, self.height() - 2, datetime.fromisoformat(self.days[0][0])
-                       .strftime("%d %b"))
-            last = "Today" if self.days[-1][0] == today else self.days[-1][0]
-            p.drawText(QRectF(0, self.height() - 14, self.width(), 14),
-                       Qt.AlignRight | Qt.AlignBottom, last)
+            if narrow and i % 2 and not is_today:
+                continue                               # every other label when tight
+            day = datetime.fromisoformat(d)
+            text = "Today" if is_today and not narrow else str(day.day)
+            p.setPen(QColor(theme.ACCENT if is_today else theme.TEXT_2))
+            p.drawText(QRectF(r.left() - 8, self.height() - self.LABEL_H, r.width() + 16,
+                              self.LABEL_H), Qt.AlignHCenter | Qt.AlignBottom, text)
 
     def mouseMoveEvent(self, e):
         for i, r in self._bar_rects():
@@ -86,19 +94,27 @@ class DayBars(QWidget):
                 d, s = self.days[i]
                 QToolTip.showText(e.globalPosition().toPoint(),
                                   f"{datetime.fromisoformat(d).strftime('%a %d %b')}: "
-                                  f"{fmt_duration(s, short=True) if s else 'not played'}", self)
+                                  f"{fmt_duration(s, short=False) if s else 'not played'}", self)
                 return
         QToolTip.hideText()
 
 
-def _tile(value: str, caption: str) -> QWidget:
+def _tile(value: str, caption: str, progress: float | None = None) -> QWidget:
     w = QFrame()
     w.setObjectName("card")
     lay = QVBoxLayout(w)
-    lay.setContentsMargins(16, 12, 16, 12)
-    lay.setSpacing(2)
-    lay.addWidget(label(caption[:1].upper() + caption[1:], "footnote"))
+    lay.setContentsMargins(16, 12, 16, 14)
+    lay.setSpacing(4)
+    cap = label(caption[:1].upper() + caption[1:], "footnote", wrap=True)
+    lay.addWidget(cap)
     lay.addWidget(label(value, "stat"))
+    if progress is not None:
+        bar = QProgressBar()
+        bar.setRange(0, 1000)
+        bar.setValue(int(max(0.0, min(1.0, progress)) * 1000))
+        bar.setTextVisible(False)
+        bar.setAccessibleName(f"Story progress {value}")
+        lay.addWidget(bar)
     return w
 
 
@@ -110,30 +126,73 @@ def _table(headers: list[str]) -> QTableWidget:
     t.setSelectionBehavior(QAbstractItemView.SelectRows)
     t.setShowGrid(False)
     t.setAlternatingRowColors(False)
+    t.setWordWrap(False)
+    t.setTextElideMode(Qt.ElideRight)
+    t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)      # fits the pane's width
     h = t.horizontalHeader()
     h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
     h.setHighlightSections(False)
-    t.verticalHeader().setDefaultSectionSize(32)
+    h.setMinimumSectionSize(60)
+    t.verticalHeader().setDefaultSectionSize(34)
     for i in range(len(headers)):
-        h.setSectionResizeMode(i, QHeaderView.ResizeToContents)
+        h.setSectionResizeMode(i, QHeaderView.Interactive)
     h.setSectionResizeMode(0, QHeaderView.Stretch)
     t.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     return t
 
 
+def _fit_columns(t: QTableWidget, widths: dict[int, int]):
+    """Fixed, modest widths for the secondary columns; the first column stretches."""
+    for c, w in widths.items():
+        t.horizontalHeader().setSectionResizeMode(c, QHeaderView.Fixed)
+        t.setColumnWidth(c, w)
+
+
 def _fit(t: QTableWidget, max_rows: int = 12):
+    """As tall as its rows up to max_rows; then it scrolls inside (its header stays)."""
     rows = min(t.rowCount(), max_rows)
-    t.setFixedHeight(t.horizontalHeader().height() + 4 +
+    t.setFixedHeight(t.horizontalHeader().height() + 6 +
                      sum(t.rowHeight(i) for i in range(rows)))
     t.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if t.rowCount() > max_rows
                                  else Qt.ScrollBarAlwaysOff)
 
 
+class _SortItem(QTableWidgetItem):
+    """Sorts by a hidden value (numbers, dates) instead of the shown text."""
+
+    def __lt__(self, other):
+        a, b = self.data(Qt.UserRole + 1), other.data(Qt.UserRole + 1)
+        if a is not None and b is not None:
+            return a < b
+        return super().__lt__(other)
+
+
 def _item(text, sort_value=None) -> QTableWidgetItem:
-    it = QTableWidgetItem(str(text))
+    it = _SortItem(str(text))
     if sort_value is not None:
-        it.setData(Qt.UserRole, sort_value)
+        it.setData(Qt.UserRole + 1, sort_value)
+    it.setToolTip(str(text))
     return it
+
+
+class _GameRow(QWidget):
+    """A game in the list: its cover, name, play time and when it was last played."""
+
+    def __init__(self, icon, name: str, sub: str, hidden: bool):
+        super().__init__()
+        self.setObjectName("transparent")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 6, 8, 6)
+        lay.setSpacing(12)
+        cover = QLabel()
+        cover.setPixmap(icon.pixmap(QSize(48, 48)))
+        cover.setFixedSize(48, 48)
+        lay.addWidget(cover)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addWidget(ElidedLabel(name + ("  (hidden)" if hidden else ""), "strong"))
+        col.addWidget(ElidedLabel(sub, "footnote"))
+        lay.addLayout(col, 1)
 
 
 # --------------------------------------------------------------------- view
@@ -159,26 +218,32 @@ class GamesView(QWidget):
         lay.setSpacing(0)
 
         left = QWidget()
-        left.setFixedWidth(270)
+        left.setObjectName("listPane")
+        left.setAttribute(Qt.WA_StyledBackground, True)
+        left.setFixedWidth(290)
         ll = QVBoxLayout(left)
-        ll.setContentsMargins(16, 14, 12, 14)
-        ll.setSpacing(8)
+        ll.setContentsMargins(12, 14, 12, 14)
+        ll.setSpacing(10)
         self.lbl_totals = label("", "footnote")
         self.lbl_totals.setWordWrap(True)
         ll.addWidget(self.lbl_totals)
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.cb_sort = QComboBox()
         for key, text in (("recent", "Last played"), ("most", "Most played"), ("az", "Name")):
             self.cb_sort.addItem(text, key)
+        self.cb_sort.setAccessibleName("Sort games")
         self.cb_sort.currentIndexChanged.connect(lambda _i: self.refresh())
         row.addWidget(self.cb_sort, 1)
-        self.cb_hidden = QCheckBox("Hidden")
-        self.cb_hidden.setToolTip("Also show the games you hid")
+        self.cb_hidden = QCheckBox("Show hidden")
+        self.cb_hidden.setToolTip("Also list the games you hid")
         self.cb_hidden.toggled.connect(lambda _on: self.refresh())
         row.addWidget(self.cb_hidden)
         ll.addLayout(row)
         self.list = QListWidget()
-        self.list.setIconSize(QSize(28, 28))
+        self.list.setObjectName("gameList")
+        self.list.setFrameShape(QFrame.NoFrame)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.currentItemChanged.connect(self._picked)
         ll.addWidget(self.list, 1)
         lay.addWidget(left)
@@ -189,6 +254,7 @@ class GamesView(QWidget):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # everything fits
         lay.addWidget(self.scroll, 1)
         self._icons = QFileIconProvider()
 
@@ -221,7 +287,7 @@ class GamesView(QWidget):
             ic = self._icons.icon(QFileInfo(exe))
             if not ic.isNull():
                 return ic
-        return theme.icon("gamepad-2", theme.TEXT_2, 28)
+        return theme.icon("gamepad-2", theme.TEXT_2, 48)
 
     # ---------------------------------------------------------- list
     def refresh(self):
@@ -245,13 +311,14 @@ class GamesView(QWidget):
         for n in names:
             last = self._last_played(n)
             hidden = self.log.game(n).get("hidden")
-            it = QListWidgetItem(self._icon(n),
-                                 f"{n}{'  (hidden)' if hidden else ''}\n"
-                                 f"{fmt_duration(self.log.total_seconds(n), short=True)}  ·  "
-                                 f"{_day(last) if last else 'not played yet'}")
+            sub = (f"{fmt_duration(self.log.total_seconds(n), short=True)}  ·  "
+                   f"{_day(last) if last else 'not played yet'}")
+            it = QListWidgetItem()
             it.setData(Qt.UserRole, n)
-            it.setSizeHint(QSize(0, 46))
+            it.setSizeHint(QSize(0, 64))
+            it.setToolTip(n)
             self.list.addItem(it)
+            self.list.setItemWidget(it, _GameRow(self._icon(n), n, sub, bool(hidden)))
         self.list.blockSignals(False)
         if not names:
             self.current = None
@@ -281,64 +348,70 @@ class GamesView(QWidget):
         body = QWidget()
         body.setObjectName("page")
         v = QVBoxLayout(body)
-        v.setContentsMargins(22, 16, 22, 22)
-        v.setSpacing(12)
+        v.setContentsMargins(24, 18, 24, 24)
+        v.setSpacing(14)
 
-        # header
-        v.addWidget(label(g, "pageTitle"))
+        # header: cover, title, engine + text-source badges, the folder (copyable)
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        cover = QLabel()
+        cover.setPixmap(self._icon(g).pixmap(QSize(56, 56)))
+        cover.setFixedSize(56, 56)
+        head.addWidget(cover, 0, Qt.AlignTop)
+        hv = QVBoxLayout()
+        hv.setSpacing(6)
+        hv.addWidget(ElidedLabel(g, "pageTitle"))
+        badges = QHBoxLayout()
+        badges.setSpacing(6)
         engine = ENGINE_LABEL.get(info.get("engine", ""), "Engine not checked yet")
         src = SOURCE_LABEL.get(info.get("text_source", "auto"), "Automatic")
-        folder = info.get("path") or "Game folder not set"
-        v.addWidget(label(f"{engine}. Text from: {src}.\n{folder}", "footnote", wrap=True))
+        eb = label(engine, "badge")
+        eb.setToolTip("Game engine")
+        sb = label(f"Text: {src}", "badge")
+        sb.setToolTip("Where the lines come from (game hook, script, screen)")
+        badges.addWidget(eb)
+        badges.addWidget(sb)
+        badges.addStretch(1)
+        hv.addLayout(badges)
+        pr = QHBoxLayout()
+        pr.setSpacing(4)
+        folder = info.get("path") or ""
+        path = ElidedLabel(folder or "Game folder not set", "path", Qt.ElideMiddle)
+        pr.addWidget(path, 1)
+        if folder:
+            pr.addWidget(icon_button("copy", "Copy the folder path",
+                                     lambda: QGuiApplication.clipboard().setText(folder), size=14))
+        hv.addLayout(pr)
+        head.addLayout(hv, 1)
+        v.addLayout(head)
 
-        # buttons
+        # actions: Play, Continue reading, everything else in ⋯
         b = QHBoxLayout()
-        b.setSpacing(6)
+        b.setSpacing(8)
         b.addWidget(button("Play", "play", "primary", tip="Start the game",
                            slot=lambda: self.play_requested.emit(g)))
         b.addWidget(button("Continue reading", "book-open",
                            tip="Switch to this game and start reading",
                            slot=lambda: self.continue_requested.emit(g)))
-        b.addWidget(button("Game folder…", "folder-open",
-                           slot=lambda: self.folder_requested.emit(g)))
-        if info.get("engine") == "renpy" and info.get("path"):
-            on = renpy_hook.installed(info["path"])
-            b.addWidget(button("Remove game hook" if on else "Install game hook",
-                               "x" if on else "zap",
-                               tip="The hook sends each line straight from the game "
-                                   "(exact text, no OCR). Restart the game after changing it.",
-                               slot=lambda: self.hook_requested.emit(g)))
-        if info.get("path"):
-            b.addWidget(button("", "external-link", "ghost", tip="Open the game folder",
-                               slot=lambda: QDesktopServices.openUrl(
-                                   QUrl.fromLocalFile(info["path"]))))
-        b.addWidget(button("", "file-down", "ghost", tip="Export history to CSV",
-                           slot=lambda: self._export(g)))
-        hidden = self.log.game(g).get("hidden")
-        b.addWidget(button("", "eye", "ghost",
-                           tip="Show in the list again" if hidden else "Hide from the list",
-                           slot=lambda: self._toggle_hidden(g)))
-        b.addWidget(button("", "square-pen", "ghost", tip="Rename this game",
-                           slot=lambda: self.rename_requested.emit(g)))
+        more = icon_button("ellipsis", "More: game folder, game hook, open, export, hide, "
+                           "rename, delete")
+        more.clicked.connect(lambda: self._more_menu(g, more))
+        b.addWidget(more)
         b.addStretch(1)
-        b.addWidget(button("Delete game…", "trash-2", "danger",
-                           tip="Remove this game, its characters, voices and stats from "
-                               "VN Reader (the game itself isn't touched)",
-                           slot=lambda: self.delete_requested.emit(g)))
         v.addLayout(b)
 
-        # four numbers
+        # numbers: as many cards per row as fit
         total_script = int(self.log.game(g).get("script_lines") or 0)
         seen = self.log.seen_count(g)
-        tiles = QHBoxLayout()
-        tiles.setSpacing(10)
-        tiles.addWidget(_tile(fmt_duration(rec["total"], short=True), "play time"))
-        tiles.addWidget(_tile(str(rec["sessions"]), "sessions"))
-        tiles.addWidget(_tile(f"{lines:,}", "lines read"))
-        tiles.addWidget(_tile(f"{100 * seen / total_script:.0f}%" if total_script else "–",
-                              f"story ({seen:,} / {total_script:,} lines)" if total_script
-                              else "story progress (needs the script)"))
-        v.addLayout(tiles)
+        tiles = GridFlow(160, 10, fit=True)
+        tiles.add(_tile(fmt_duration(rec["total"], short=True), "play time"))
+        tiles.add(_tile(str(rec["sessions"]), "sessions"))
+        tiles.add(_tile(f"{lines:,}", "lines read"))
+        tiles.add(_tile(f"{100 * seen / total_script:.0f}%" if total_script else "–",
+                        f"story ({seen:,} / {total_script:,} lines)" if total_script
+                        else "story progress (needs the script)",
+                        seen / total_script if total_script else None))
+        v.addWidget(tiles)
 
         # chart
         v.addWidget(section("Play time, last 14 days"))
@@ -346,39 +419,53 @@ class GamesView(QWidget):
         bars.set_days(self.log.last_days(g, 14))
         v.addWidget(bars)
 
-        # milestones
+        # milestones: earned (filled, ✓) and the next ones (outlined, dimmed)
         top = max((int(r.get("lines", 0)) for r in chars.values()), default=0)
-        badges = milestones(lines, rec["total"] / 3600, top, rec["streak"])
-        if badges:
+        states = milestone_states(lines, rec["total"] / 3600, top, rec["streak"])
+        if states:
             v.addWidget(section("Milestones"))
-            row = QHBoxLayout()
-            row.setSpacing(6)
-            for x in badges:
-                pill = label(x, "pill")
-                pill.setProperty("tone", "accent")
-                row.addWidget(pill)
-            row.addStretch(1)
-            v.addLayout(row)
+            box = QWidget()
+            box.setObjectName("transparent")
+            fl = FlowLayout(box, spacing=6)
+            for text, done in states:
+                pill = label(("✓ " if done else "") + text, "pill" if done else "badge")
+                if done:
+                    pill.setProperty("tone", "accent")
+                    pill.setToolTip("Reached")
+                else:
+                    pill.setProperty("dim", True)
+                    pill.setToolTip("Not reached yet")
+                fl.addWidget(pill)
+            v.addWidget(box)
 
-        # characters
+        # characters: sortable, a click opens the character in Cast
         v.addWidget(section(f"Characters ({len(chars)})"))
         ct = _table(["Name", "Lines", "Voice", "First seen", "Last seen"])
         order = sorted(chars, key=lambda n: -int(chars[n].get("lines", 0)))
         for i, n in enumerate(order):
             r = chars[n]
             ct.insertRow(i)
-            name = _item(("★ " if i < 3 and int(r.get("lines", 0)) else "") + n)
+            main = i < 3 and int(r.get("lines", 0))
+            name = _item(("★ " if main else "") + n, n.lower())
+            if main:
+                name.setToolTip(f"{n}: a main character (one of the three who speak most)")
             if r.get("name_colour"):
                 name.setForeground(QColor(*r["name_colour"][:3]))
             name.setData(Qt.UserRole, n)
             ct.setItem(i, 0, name)
-            ct.setItem(i, 1, _item(f"{int(r.get('lines', 0)):,}"))
-            ct.setItem(i, 2, _item(self.voice_label(g, n)))
-            ct.setItem(i, 3, _item(_day(r.get("first_seen", 0))))
-            ct.setItem(i, 4, _item(_day(r.get("last_seen", 0))))
-        ct.cellDoubleClicked.connect(
+            n_lines = int(r.get("lines", 0))
+            ct.setItem(i, 1, _item(f"{n_lines:,}", n_lines))
+            ct.setItem(i, 2, _item(self.voice_label(g, n), self.voice_label(g, n).lower()))
+            ct.setItem(i, 3, _item(_day(r.get("first_seen", 0)), r.get("first_seen", 0)))
+            ct.setItem(i, 4, _item(_day(r.get("last_seen", 0)), r.get("last_seen", 0)))
+        _fit_columns(ct, {1: 80, 2: 150, 3: 116, 4: 116})
+        ct.setSortingEnabled(True)
+        ct.horizontalHeader().setSortIndicatorShown(True)
+        ct.sortItems(1, Qt.DescendingOrder)          # most lines first
+        ct.cellClicked.connect(
             lambda row, _c: self.character_requested.emit(g, ct.item(row, 0).data(Qt.UserRole)))
-        ct.setToolTip("Double-click a character to open it in Cast")
+        ct.setCursor(Qt.PointingHandCursor)
+        ct.setToolTip("Click a character to open it in Cast; click a column to sort")
         _fit(ct)
         v.addWidget(ct)
 
@@ -394,14 +481,12 @@ class GamesView(QWidget):
             st.setItem(i, 3, _item(f"{s.words:,}"))
             st.setItem(i, 4, _item(f"{s.avg_delay:.2f} s" if s.avg_delay is not None else "–"))
             st.setItem(i, 5, _item(_mix(s.sources)))
+        _fit_columns(st, {1: 80, 2: 64, 3: 72, 4: 96, 5: 160})
         _fit(st, 10)
         v.addWidget(st)
 
-        # records
+        # records: two columns on wide panes, one on narrow ones
         v.addWidget(section("Records"))
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(24)
-        grid.setVerticalSpacing(6)
         best = rec["best_day"]
         voice_h = rec["words"] / WORDS_PER_MIN / 60
         rows = [
@@ -417,12 +502,19 @@ class GamesView(QWidget):
             ("Average voice delay", f"{rec['avg_delay']:.2f} s"
              if rec["avg_delay"] is not None else "–"),
         ]
-        for i, (k, val) in enumerate(rows):
-            grid.addWidget(label(k, "muted"), i // 2, (i % 2) * 2)
-            grid.addWidget(label(val), i // 2, (i % 2) * 2 + 1)
-        grid.setColumnStretch(1, 1)
-        grid.setColumnStretch(3, 1)
-        v.addLayout(grid)
+        recs = GridFlow(280, 8)
+        for k, val in rows:
+            cell = QWidget()
+            cell.setObjectName("transparent")
+            cl = QHBoxLayout(cell)
+            cl.setContentsMargins(0, 0, 0, 0)
+            cl.setSpacing(12)
+            k_l = label(k, "muted")
+            k_l.setFixedWidth(150)
+            cl.addWidget(k_l)
+            cl.addWidget(ElidedLabel(val), 1)
+            recs.add(cell)
+        v.addWidget(recs)
 
         # notes
         v.addWidget(section("Notes"))
@@ -433,6 +525,32 @@ class GamesView(QWidget):
         v.addWidget(self.notes)
         v.addStretch(1)
         self.scroll.setWidget(body)
+
+    def _more_menu(self, g: str, anchor):
+        info = self._info(g)
+        m = QMenu(self)
+        m.addAction(theme.icon("folder-open", "TEXT_2"), "Game folder…",
+                    lambda: self.folder_requested.emit(g))
+        if info.get("engine") == "renpy" and info.get("path"):
+            on = renpy_hook.installed(info["path"])
+            m.addAction(theme.icon("x" if on else "zap", "TEXT_2"),
+                        "Remove game hook" if on else "Install game hook (exact text, no OCR)",
+                        lambda: self.hook_requested.emit(g))
+        if info.get("path"):
+            m.addAction(theme.icon("external-link", "TEXT_2"), "Open the game folder",
+                        lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(info["path"])))
+        m.addAction(theme.icon("file-down", "TEXT_2"), "Export history to CSV…",
+                    lambda: self._export(g))
+        hidden = self.log.game(g).get("hidden")
+        m.addAction(theme.icon("eye", "TEXT_2"),
+                    "Show in the list again" if hidden else "Hide from the list",
+                    lambda: self._toggle_hidden(g))
+        m.addAction(theme.icon("square-pen", "TEXT_2"), "Rename…",
+                    lambda: self.rename_requested.emit(g))
+        m.addSeparator()
+        m.addAction(theme.icon("trash-2", "DANGER"), "Delete game…",
+                    lambda: self.delete_requested.emit(g))
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     # ---------------------------------------------------------- actions
     def _save_notes(self):

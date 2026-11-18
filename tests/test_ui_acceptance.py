@@ -15,9 +15,9 @@ from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome
 # (sidebar, status bar) is checked from phase 1 on.
-READY: set[str] = {"read", "screenshot", "cast", "voices", "fixups", "history"}
+READY: set[str] = {"read", "screenshot", "cast", "voices", "fixups", "history", "games"}
 # Pages still known to scroll sideways until their phase fixes them (must shrink to empty).
-OVERFLOW_PENDING: set[str] = {"games"}
+OVERFLOW_PENDING: set[str] = set()
 WIDTHS = (1000, 1280, 1920)
 
 
@@ -321,3 +321,30 @@ def test_history_sessions_filter_play_all_and_clear(win, app, monkeypatch):  # n
     monkeypatch.setattr(hv, "confirm_destructive", lambda *a, **k: asked.append(a) or False)
     h._clear()
     assert asked and h.count() == 3                # asked first; kept
+
+
+# ------------------------------------------------------------------ Games page
+def test_milestones_show_earned_and_next():
+    from app.playtime import milestone_states
+    st = dict(milestone_states(1200, 2.0, 600, 4))
+    assert st["100 lines"] and st["1,000 lines"] and st["5,000 lines"] is False
+    assert "10,000 lines" not in st                      # only the next one is shown
+    assert st["1 hour"] and st["10 hours"] is False
+    assert st["500 lines with one character"] and st["3 days in a row"]
+
+
+def test_games_character_click_opens_cast(win, app, tmp_path):  # noqa: F811
+    g = win.game
+    win.cfg.character(g, "Mila")["lines"] = 3
+    win.tabs.setCurrentWidget(win.games_view)
+    app.processEvents()
+    v = win.games_view
+    v.show_game(g)
+    from PySide6.QtWidgets import QTableWidget
+    tables = v.scroll.widget().findChildren(QTableWidget)
+    chars = tables[0]
+    asked = []
+    v.character_requested.connect(lambda game, n: asked.append(n))
+    row = next(r for r in range(chars.rowCount()) if chars.item(r, 0).data(0x0100) == "Mila")
+    chars.cellClicked.emit(row, 0)
+    assert asked == ["Mila"]
