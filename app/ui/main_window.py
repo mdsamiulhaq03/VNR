@@ -202,6 +202,7 @@ class MainWindow(QMainWindow):
                                  on_status=self.bridge.status.emit, bank=self.bank)
         self.queue.expressive = lambda: self.cfg.settings.expressive
         self.queue.emotion_voices = lambda: self.cfg.settings.emotion_voices
+        self.queue.emotion_on = lambda line: self.cfg.emotion_on(line.game, line.speaker)
         self.queue.vocalize = lambda: self.cfg.settings.vocalize
         self.queue.strength = lambda: self.cfg.settings.emotion_strength
         self.queue.quick_steps = self._quick_steps
@@ -251,6 +252,8 @@ class MainWindow(QMainWindow):
         self.settings_view.prepare_ahead_changed.connect(self._prepare_ahead_changed)
         self._build_chat_head()
         self.settings_view.chat_head_changed.connect(self._apply_chat_head)
+        self.settings_view.emotion_changed.connect(self._emotion_changed)
+        self.chars.set_emotion_master(self.cfg.emotion_on(self.game))
         self.hotkeys = HotkeyManager(int(self.winId()))
         self._apply_hotkeys()
 
@@ -649,9 +652,40 @@ class MainWindow(QMainWindow):
             a = src.addAction(text, lambda k=key: self._set_text_source(self.game, k))
             a.setCheckable(True)
             a.setChecked(cur == key)
+        emo = m.addMenu(theme.icon("sparkles", "TEXT_2", active="ON_ACCENT"), "Emotion")
+        cur_e = info.get("emotion")
+        for key, text in ((None, "Use the setting (Settings > Voices)"),
+                          (True, "On for this game"), (False, "Off for this game")):
+            a = emo.addAction(text, lambda k=key: self._set_game_emotion(self.game, k))
+            a.setCheckable(True)
+            a.setChecked(cur_e is key)
         m.addSeparator()
         m.addAction(theme.icon("trash-2", "DANGER", active="ON_ACCENT"), "Delete this game…", self._delete_game)
         m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
+    def _set_game_emotion(self, game: str, value):
+        """Per-game Emotion override (None = Settings decides). Next line on."""
+        g = self.cfg.settings.games.setdefault(game, {})
+        if value is None:
+            g.pop("emotion", None)
+        else:
+            g["emotion"] = bool(value)
+        self.cfg.save()
+        self._emotion_changed()
+
+    def _toggle_emotion(self):
+        """Command palette "Toggle emotion": flips what applies to this game."""
+        on = not self.cfg.emotion_on(self.game)
+        if "emotion" in (self.cfg.settings.games.get(self.game) or {}):
+            self._set_game_emotion(self.game, on)
+        else:
+            self.settings_view.set_emotion(on)          # emits emotion_changed
+
+    def _emotion_changed(self, _on=None):
+        on = self.cfg.emotion_on(self.game)
+        self.chars.set_emotion_master(on)
+        self._toast("Emotion on: moods change the voice" if on else
+                    "Emotion off: every line uses the neutral voice (from the next line)")
 
     # ------------------------------------------------------------ Read page
     def _build_read_page(self) -> QWidget:
@@ -1679,6 +1713,8 @@ class MainWindow(QMainWindow):
             self._apply_ocr_options()            # this game's learned text colour
         if hasattr(self, "shots"):
             self.shots.refresh_game()
+        if hasattr(self, "chars"):
+            self.chars.set_emotion_master(self.cfg.emotion_on(game))   # per-game override
         self._reload_characters()
         if hasattr(self, "fixups"):
             self.fixups.reload()
@@ -1788,7 +1824,7 @@ class MainWindow(QMainWindow):
             name, text, _m = self._script_fix(name, text)
         if not text or name not in self.cfg.characters(self.game):
             return                       # never create characters from an unconfirmed read
-        if name == NARRATOR and not self.cfg.settings.read_narrator:
+        if self._not_read(name, text):
             return
         if self.skip.skipping and self.cfg.settings.quiet_skip:
             return                       # skipping: nothing is made ahead
@@ -1929,7 +1965,7 @@ class MainWindow(QMainWindow):
         if name == NARRATOR and not self.cfg.settings.read_narrator:
             return None
         name, hint = self._speaker_tag(name)
-        if name not in self.cfg.characters(self.game):
+        if name not in self.cfg.characters(self.game) or self._not_read(name, nxt.text):
             return None
         return self._make_line(name, nxt.text, hint)
 
@@ -1980,7 +2016,8 @@ class MainWindow(QMainWindow):
                 continue                                   # their own / a Windows voice
             design = self.cfg.design(game, p.name)
             jobs.append((p.name, design, ""))
-            moods += [(p.name, design, m) for m in p.moods]
+            if self.cfg.emotion_on(game, p.name):           # Emotion off: no mood voices
+                moods += [(p.name, design, m) for m in p.moods]
         if added:
             self.cfg.save()
             self._reload_cast()
@@ -2408,7 +2445,7 @@ class MainWindow(QMainWindow):
         rec = self.cfg.character(self.game, name)
         design = self.cfg.design(self.game, name)
         self._advance_ok = auto_advance      # screenshots never move the game on
-        skip = name == NARRATOR and not self.cfg.settings.read_narrator
+        skip = self._not_read(name, text, rec)
         gap = self._line_gap_ms()
         # Lines from the game go through skip detection (screenshots never skip).
         verdict = self._skip_verdict((name, text, mood_hint)) if auto_advance else "speak"
@@ -2417,7 +2454,7 @@ class MainWindow(QMainWindow):
         if spoken:
             self._speak(name, text, mood_hint)   # first: the voice must not wait for the UI
             uid = getattr(self, "_speaking_uid", 0)
-        how = "spoken" if spoken else ("skipped" if verdict != "speak" else "narrator off")
+        how = "spoken" if spoken else ("skipped" if verdict != "speak" else "not read (rule)")
         skipping = self.skip.skipping
         self.cfg.count_line(self.game, name)
         if self.clock is not None and auto_advance:
@@ -2439,7 +2476,7 @@ class MainWindow(QMainWindow):
         self.preview.set_name_on_top(name != NARRATOR)
         self._show_line(name, text, rec, design, mood_hint)
         mood = ""
-        if self.cfg.settings.expressive and not skipping:
+        if self.cfg.settings.expressive and not skipping and                 self.cfg.emotion_on(self.game, name):
             mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
                                  hint=mood_hint).mood
         col = "" if name == NARRATOR else theme.char_colour(rec)
@@ -2450,13 +2487,25 @@ class MainWindow(QMainWindow):
             self._perf_uid = getattr(self, "_perf_uid", 0) - 1
         fields = {"how": how, "ui": (time.perf_counter() - t0) * 1000,
                   "queue": self.vs.queued, "prefetch": self.queue.prefetching,
-                  "dropped": self.queue.dropped, "emotion": self.cfg.settings.expressive}
+                  "dropped": self.queue.dropped,
+                  "emotion": self.cfg.emotion_on(self.game, name), "moods": emotion.runs}
         if gap is not None:
             fields["gap"] = gap
         ocr_ms = getattr(self, "_last_ocr_ms", None)
         if ocr_ms is not None and self._line_source_was == "ocr":
             fields["ocr"] = ocr_ms
         perf.line(uid or self._perf_uid, **fields)
+
+    def _not_read(self, name: str, text: str, rec: dict | None = None) -> bool:
+        """Skip rules: the narrator off, a muted character, a line too short."""
+        s = self.cfg.settings
+        if name == NARRATOR and not s.read_narrator:
+            return True
+        rec = rec if rec is not None else self.cfg.characters(self.game).get(name) or {}
+        if rec.get("muted"):
+            return True
+        n = int(s.skip_short or 0)
+        return bool(n and len(text.strip()) < n)
 
     # ======================================================== skipping
     def _init_skip_and_perf(self):
@@ -2511,13 +2560,13 @@ class MainWindow(QMainWindow):
         if not self.cfg.settings.quiet_skip or not self.ocr.running:
             return                               # it was spoken already / stopped
         name, text, hint = held
-        if name == NARRATOR and not self.cfg.settings.read_narrator:
+        if self._not_read(name, text):
             self._schedule_advance()
             return
         self._speak(name, text, hint)
         perf.line(self._speaking_uid, how="spoken", queue=self.vs.queued,
                   prefetch=self.queue.prefetching, dropped=self.queue.dropped,
-                  emotion=self.cfg.settings.expressive)
+                  emotion=self.cfg.emotion_on(self.game, name), moods=emotion.runs)
 
     def _set_skipping(self, on: bool):
         if hasattr(self, "skip_pill"):
@@ -2726,6 +2775,10 @@ class MainWindow(QMainWindow):
         if rec.get("voice_override"):
             self._set_status("Moods need a preset or custom voice (not your own or a "
                              "Windows voice)")
+            return
+        if not self.cfg.emotion_on(self.game, name):
+            self._toast("Emotion is off in Settings (or for this character): "
+                        "every line uses the neutral voice", color=theme.WARN)
             return
         self._mood_demo.clear()
         design = self.cfg.design(self.game, name)
@@ -3501,11 +3554,12 @@ class MainWindow(QMainWindow):
             return "working"
         return ""
 
-    def _toast(self, msg: str, color: str = ""):
-        """A short pop-up message (also in the status bar; a tray balloon when hidden)."""
+    def _toast(self, msg: str, color: str = "", action=None):
+        """A short pop-up message (also in the status bar; a tray balloon when hidden).
+        action: (label, callback), e.g. ("Undo", fn)."""
         self._status_msg(msg)
         if self.isVisible() and not self.isMinimized():
-            self.toast.show_message(msg, color=color)
+            self.toast.show_message(msg, color=color, action=action)
         elif hasattr(self, "tray"):
             self.tray.notify(msg)
 

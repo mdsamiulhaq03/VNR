@@ -280,6 +280,7 @@ class SettingsView(QWidget):
     float_style_changed = Signal(str)    # "bubble" / "mini"
     prepare_ahead_changed = Signal(bool)
     appearance_changed = Signal()        # accent, reading size, density, motion
+    emotion_changed = Signal(bool)       # Voice > Emotion master switch
 
     def __init__(self, cfg, grab_text: Callable[[], Image.Image | None],
                  run_ocr: Callable[[Image.Image], tuple[Image.Image, str]],
@@ -527,6 +528,17 @@ class SettingsView(QWidget):
         self.cb_names.setChecked(s.read_names)
         self.cb_names.toggled.connect(self._names)
         vf.addRow("", self.cb_names)
+        self.cb_emotion = QComboBox()
+        self.cb_emotion.addItem("On: moods change the voice", True)
+        self.cb_emotion.addItem("Off: always the neutral voice", False)
+        self.cb_emotion.setCurrentIndex(0 if s.emotion else 1)
+        self.cb_emotion.setAccessibleName("Emotion")
+        self.cb_emotion.setToolTip("Off: every line uses the neutral voice. No mood is "
+                                   "detected and no mood voice is made, so no CPU/GPU time "
+                                   "goes to emotion. Takes effect on the next line.")
+        self.cb_emotion.currentIndexChanged.connect(
+            lambda _=0: self.set_emotion(bool(self.cb_emotion.currentData())))
+        vf.addRow("Emotion:", self.cb_emotion)
         self.cb_expr = QCheckBox("Act out emotions: *stage directions*, hearts, laughs, sighs")
         self.cb_expr.setToolTip("'*Seductively* Hello' is spoken as a seductive 'Hello'. "
                                 "Stage directions are never read aloud, even with this off.")
@@ -556,7 +568,8 @@ class SettingsView(QWidget):
             lambda _=0: self._value("emotion_strength", self.cb_strength.currentData()))
         vf.addRow("Emotion strength:", self.cb_strength)
         for cb in (self.cb_moodv, self.cb_vocal, self.cb_strength):
-            cb.setEnabled(s.expressive)
+            cb.setEnabled(s.expressive and s.emotion)
+        self.cb_expr.setEnabled(s.emotion)
         self.cb_quality = QComboBox()
         for key, label in QUALITY:
             self.cb_quality.addItem(label, key)
@@ -636,6 +649,15 @@ class SettingsView(QWidget):
                                       "still interrupts the last one.")
         self.cb_quiet_skip.toggled.connect(self._quiet_skip)
         af.addRow(self.cb_quiet_skip)
+        self.sp_short = QSpinBox(minimum=0, maximum=40, value=int(s.skip_short or 0),
+                                 suffix=" characters")
+        self.sp_short.setSpecialValueText("Off: read every line")
+        self.sp_short.setAccessibleName("Skip lines shorter than")
+        self.sp_short.setToolTip("Lines shorter than this (\"…\", \"Hm.\") are shown but "
+                                 "not read aloud. Mute the narrator or a character on the "
+                                 "Cast page.")
+        self.sp_short.valueChanged.connect(lambda v: self._value("skip_short", int(v)))
+        af.addRow("Skip lines shorter than:", self.sp_short)
         note = QLabel("Turn it on with the Auto-advance switch on the Read tab or F7. "
                       "It stops by itself at choice menus (the text stops changing).")
         note.setObjectName("muted")
@@ -832,7 +854,20 @@ class SettingsView(QWidget):
         self.cfg.settings.expressive = on
         self.cfg.save()
         for cb in (self.cb_moodv, self.cb_vocal, self.cb_strength):
-            cb.setEnabled(on)
+            cb.setEnabled(on and self.cfg.settings.emotion)
+
+    def set_emotion(self, on: bool):
+        """Voice > Emotion (also the command palette's "Toggle emotion")."""
+        if self.cfg.settings.emotion != on:
+            self.cfg.settings.emotion = on
+            self.cfg.save()
+        self.cb_emotion.blockSignals(True)
+        self.cb_emotion.setCurrentIndex(0 if on else 1)
+        self.cb_emotion.blockSignals(False)
+        self.cb_expr.setEnabled(on)
+        for cb in (self.cb_moodv, self.cb_vocal, self.cb_strength):
+            cb.setEnabled(on and self.cfg.settings.expressive)
+        self.emotion_changed.emit(on)
 
     def _value(self, name: str, value):
         setattr(self.cfg.settings, name, value)

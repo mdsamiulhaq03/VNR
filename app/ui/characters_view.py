@@ -8,7 +8,7 @@ voice type, or sorted by name or by lines.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
                                QSizePolicy, QVBoxLayout, QWidget)
 
 from .. import voices
@@ -34,6 +34,7 @@ __all__ = ["Avatar", "CharactersView", "CharacterCard", "CUSTOM", "voice_value"]
 
 
 SPEEDS = (0.8, 0.9, 1.0, 1.1, 1.2, 1.3)
+VOLUMES = (0.5, 0.7, 0.85, 1.0, 1.15, 1.3, 1.5)
 
 
 def _day(ts: float) -> str:
@@ -203,6 +204,28 @@ class CharacterCard(QWidget):
             lambda _=0: self._field("pitch_override", self.cb_pitch_ov.currentData()))
         self.pitch_label = form_label("Pitch")
         form.addRow(self.pitch_label, self.cb_pitch_ov)
+        # Volume, mute and emotion, per character.
+        self.cb_volume = QComboBox()
+        for v in VOLUMES:
+            self.cb_volume.addItem("Normal" if v == 1.0 else f"{int(v * 100)}%", v)
+        self.cb_volume.setMaximumWidth(420)
+        self.cb_volume.setToolTip("Louder or quieter than the other characters")
+        self.cb_volume.currentIndexChanged.connect(
+            lambda _=0: self._field("volume", self.cb_volume.currentData()))
+        form.addRow(form_label("Volume"), self.cb_volume)
+        self.cb_mute = QCheckBox("Mute: show this character's lines, don't read them")
+        self.cb_mute.toggled.connect(lambda on: self._field("muted", on))
+        form.addRow(form_label("Mute"), self.cb_mute)
+        self.cb_emotion = QCheckBox("Act out moods (angry, sad, whisper, excited…)")
+        self.cb_emotion.setToolTip("Off: this character always uses the neutral voice")
+        self.cb_emotion.toggled.connect(lambda on: self._field("emotion", on))
+        self.emotion_note = label("Emotion is off in Settings", "footnote")
+        self.emotion_note.hide()
+        ecol = QVBoxLayout()
+        ecol.setSpacing(2)
+        ecol.addWidget(self.cb_emotion)
+        ecol.addWidget(self.emotion_note)
+        form.addRow(form_label("Emotion"), ecol)
         lay.addLayout(form)
 
         self.custom_row = QWidget()
@@ -228,6 +251,11 @@ class CharacterCard(QWidget):
         self._loading = False
         self.update_rec(rec, {})
 
+    def set_emotion_master(self, on: bool):
+        """Settings > Voice > Emotion: off disables the per-character switch."""
+        self.cb_emotion.setEnabled(on)
+        self.emotion_note.setVisible(not on)
+
     def _field(self, key: str, value):
         if not self._loading:
             self.changed.emit(self.name, {key: value})
@@ -246,6 +274,10 @@ class CharacterCard(QWidget):
         self.cb_role.setCurrentIndex(max(0, j))
         k = self.cb_speed.findData(float(rec.get("speed") or 1.0))
         self.cb_speed.setCurrentIndex(k if k >= 0 else self.cb_speed.findData(1.0))
+        k = self.cb_volume.findData(float(rec.get("volume") or 1.0))
+        self.cb_volume.setCurrentIndex(k if k >= 0 else self.cb_volume.findData(1.0))
+        self.cb_mute.setChecked(bool(rec.get("muted")))
+        self.cb_emotion.setChecked(rec.get("emotion", True) is not False)
         for cb, key in ((self.cb_accent, "accent"), (self.cb_age, "age_override"),
                         (self.cb_pitch, "pitch"), (self.cb_style, "style"),
                         (self.cb_pitch_ov, "pitch_override")):
@@ -484,9 +516,17 @@ class CharactersView(QWidget):
         card.preview.connect(self.preview.emit)
         card.preview_moods.connect(self.preview_moods.emit)
         card.menu.connect(self.menu.emit)
+        card.set_emotion_master(self.emotion_master)
         self.md.add(name, self._row(name, rec, design), card,
                     f"{name} {rec.get('role', '')} {self.group_of(name, rec)}")
         self.cards[name] = card
+
+    emotion_master = True          # Settings > Voice > Emotion
+
+    def set_emotion_master(self, on: bool):
+        self.emotion_master = on
+        for card in self.cards.values():
+            card.set_emotion_master(on)
 
     def ensure(self, name: str, rec: dict, design: dict):
         self._chars.setdefault(name, rec)

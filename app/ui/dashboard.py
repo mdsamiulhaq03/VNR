@@ -677,6 +677,14 @@ class Toast(QFrame):
         self.lbl.setWordWrap(True)
         self.lbl.setMaximumWidth(420)
         lay.addWidget(self.lbl)
+        # "Undo" (destructive actions undo from the toast instead of asking first).
+        self.act = QPushButton("Undo")
+        self.act.setObjectName("link")
+        self.act.setCursor(Qt.PointingHandCursor)
+        self.act.clicked.connect(self._acted)
+        self.act.hide()
+        lay.addWidget(self.act, 0, Qt.AlignVCenter)
+        self._on_act = None
         self.hide()
         self._fx = QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self._fx)
@@ -690,7 +698,22 @@ class Toast(QFrame):
     def text(self) -> str:
         return self.lbl.text()
 
-    def show_message(self, text: str, ms: int = 3200, color: str = ""):
+    def _acted(self):
+        fn, self._on_act = self._on_act, None
+        self.act.hide()
+        self._fade_out()
+        if fn is not None:
+            fn()
+
+    def show_message(self, text: str, ms: int = 3200, color: str = "",
+                     action: tuple[str, object] | None = None):
+        """action: (label, callback), e.g. ("Undo", restore): a button in the toast,
+        which then stays a little longer (6 s)."""
+        self._on_act = action[1] if action else None
+        self.act.setText(action[0] if action else "")
+        self.act.setVisible(action is not None)
+        if action:
+            ms = max(ms, 6000)
         role = theme.role_of(color) if color else ""
         warn = role in ("WARN", "DANGER")
         self.ic.set_icon("triangle-alert" if warn else "circle-check",

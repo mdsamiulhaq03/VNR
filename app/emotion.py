@@ -321,6 +321,30 @@ def split_speaker_tag(name: str) -> tuple[str, str]:
 STRENGTHS = ("subtle", "normal", "strong")
 
 
+runs = 0          # parse() calls (mood detection) since start: see app/perf.py
+
+
+def plain(text: str) -> Directed:
+    """Emotion Off: the line without stage directions, hearts and the like, in the
+    neutral voice at normal speed. No mood is detected and no sound or tag is added."""
+    if not text:
+        return Directed("")
+    raw, dirs = _extract(text)
+    spoken = re.sub(_PH + r"\d+" + _PH, " ", raw)
+    spoken = _TILDE.sub("", _NOTES.sub("", _HEARTS.sub("", spoken)))
+    thought = re.fullmatch(r"\s*\(\s*(.+?)\s*\)\s*", spoken)
+    if thought:
+        spoken = thought.group(1)
+    if len(_CAPS.findall(spoken)) >= 2:               # don't spell "WHAT" out
+        spoken = _capitalize(_CAPS.sub(lambda m: m.group(0).lower(), spoken))
+    spoken = _tidy(spoken)
+    if not _WORD.search(_TAG.sub("", spoken)):
+        spoken = ""
+    if dirs and spoken:
+        spoken = _capitalize(spoken)
+    return Directed(spoken, "", "", 1.0, tuple(dirs))
+
+
 def parse(text: str, *, act: bool = True, vocalize: bool = True,
           tags: set[str] | list[str] | None = None, strength: str = "normal",
           hint: str = "") -> Directed:
@@ -335,6 +359,8 @@ def parse(text: str, *, act: bool = True, vocalize: bool = True,
     """
     if not text:
         return Directed("")
+    global runs
+    runs += 1                                  # perf log: proves Emotion Off runs none
     tags = set(tags or ())
     raw, dirs = _extract(text)
 

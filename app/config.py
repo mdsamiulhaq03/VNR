@@ -104,6 +104,8 @@ class Settings:
     advance_delay: float = 0.8            # seconds to wait after the voice finishes
     skip_threshold_ms: int = 700          # lines faster than this: the player is skipping
     quiet_skip: bool = True               # don't speak (or prepare) lines while skipping
+    skip_short: int = 0                   # don't read lines shorter than this (0 = all)
+    emotion: bool = True                  # master switch: Off = neutral voice, no moods
     expressive: bool = True               # act out *stage directions*, laughs, sighs
     emotion_voices: bool = True           # emotional clone variants (seductive, sad, …)
     vocalize: bool = True                 # *moans* / *kisses* become sounds, not silence
@@ -325,6 +327,16 @@ class Config:
             g["exe"], g["title"] = exe, title
         g["last_played"] = time.time()
         self.save()
+
+    def emotion_on(self, game: str, speaker: str | None = None) -> bool:
+        """Settings > Voice > Emotion, unless this game overrides it; then the
+        character's own switch (Cast), which only matters while emotion is on."""
+        g = (self.settings.games.get(game) or {}).get("emotion")
+        on = bool(self.settings.emotion) if g is None else bool(g)
+        if on and speaker:
+            rec = self.characters(game).get(speaker) or {}
+            on = rec.get("emotion", True) is not False
+        return on
 
     def count_line(self, game: str, speaker: str) -> None:
         import time
