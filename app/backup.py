@@ -1,0 +1,50 @@
+"""Backup and restore everything (Settings > Data & performance): one .zip with
+settings.json (games, cast, voices, fix-up rules, bookmarks, every setting) and
+playlog.json (play time, sessions, lines seen).
+
+Restoring keeps a copy of the current files (*.before-restore) and needs a restart.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import time
+import zipfile
+from pathlib import Path
+
+FILES = ("settings.json", "playlog.json")
+MARK = "vn_reader_backup.json"
+
+
+def backup(folder: Path, dest: Path) -> list[str]:
+    """Zip the data files in folder into dest. Returns the files saved."""
+    saved = []
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in FILES:
+            p = folder / name
+            if p.exists():
+                z.write(p, name)
+                saved.append(name)
+        z.writestr(MARK, json.dumps({"version": 1, "made": time.time(), "files": saved}))
+    return saved
+
+
+def restore(src: Path, folder: Path) -> list[str]:
+    """Put a backup's files back into folder (old ones kept as *.before-restore).
+    Raises ValueError for a file that isn't a VN Reader backup."""
+    with zipfile.ZipFile(src) as z:
+        names = set(z.namelist())
+        if MARK not in names:
+            raise ValueError("not a VN Reader backup")
+        data = {n: z.read(n) for n in FILES if n in names}
+    if "settings.json" in data:
+        json.loads(data["settings.json"].decode("utf-8"))       # must be valid
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, raw in data.items():
+        p = folder / name
+        if p.exists():
+            shutil.copy2(p, p.with_suffix(p.suffix + ".before-restore"))
+        tmp = p.with_suffix(".restore-tmp")
+        tmp.write_bytes(raw)
+        tmp.replace(p)
+    return sorted(data)

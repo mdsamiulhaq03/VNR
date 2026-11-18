@@ -1,0 +1,89 @@
+"""Cast filter chips, colours, volume; Games status/tags, heatmap, streak, milestones."""
+from datetime import date
+
+from app.config import NARRATOR
+from app.playtime import current_streak, lines_per_hour
+from app.ui import theme
+from app.ui.characters_view import matches_filter
+from app.ui.games_view import Heatmap
+from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
+
+
+def test_filter_predicates():
+    assert matches_filter("female", "A", {"gender": "female"})
+    assert not matches_filter("male", "A", {"gender": "female"})
+    assert matches_filter("unassigned", "A", {"gender": "unknown", "preset": "x"})
+    assert not matches_filter("unassigned", "A", {"gender": "male", "preset": "x"})
+    assert matches_filter("main", "A", {"lines": 25})
+    assert not matches_filter("main", NARRATOR, {"lines": 999})
+
+
+def test_cast_chips_filter_the_list(win):
+    for n, g, lines in (("Ann", "female", 30), ("Bob", "male", 2)):
+        win.cfg.character(win.game, n)
+        win.cfg.update_character(win.game, n, gender=g, lines=lines)
+    win._reload_characters()
+    md = win.chars.md
+    shown = lambda: {md.list.item(i).data(0x0100) for i in range(md.list.count())  # noqa
+                     if not md.list.item(i).isHidden() and md.list.item(i).data(0x0100)}
+    win.chars.set_filter("female")
+    assert "Ann" in shown() and "Bob" not in shown()
+    win.chars.set_filter("main")
+    assert shown() == {"Ann"}
+    win.chars.set_filter("all")
+    assert {"Ann", "Bob"} <= shown()
+
+
+def test_custom_colour_wins():
+    assert theme.char_colour({"colour": "#12ab34", "gender": "male"}) == "#12AB34"
+    assert theme.char_colour({"colour": "nope", "gender": "male"}) == theme.gender_color("male")
+
+
+def test_character_volume_scales_audio():
+    import numpy as np
+
+    from app.speech_queue import Line, _char_volume, _with_volume
+    line = Line("g", "A", "x", char={"volume": 0.5})
+    fx = _with_volume(None, _char_volume(line))
+    out = fx(np.full(4, 0.8, dtype=np.float32), 24000)
+    assert np.allclose(out, 0.4)
+    assert _with_volume(None, 1.0) is None
+
+
+def test_streak_and_speed():
+    today = date(2026, 11, 18)
+    per = {"2026-11-16": 60, "2026-11-17": 30, "2026-11-14": 99}
+    assert current_streak(per, today) == 2           # today not played yet: still counts
+    per["2026-11-18"] = 10
+    assert current_streak(per, today) == 3
+    assert lines_per_hour(600, 3600) == 600
+    assert lines_per_hour(5, 60) is None
+
+
+def test_heatmap_levels():
+    assert [Heatmap.level(s) for s in (0, 60, 1800, 5000, 9000)] == [0, 1, 2, 3, 4]
+
+
+def test_game_status_tags_and_filter(win):
+    gv = win.games_view
+    win.cfg.settings.games.setdefault("Alpha", {"lines": 3})
+    win.cfg.settings.games.setdefault("Beta", {"lines": 1})
+    gv.set_status("Alpha", "finished")
+    gv.set_tags("Alpha", "romance, #favourite, romance")
+    assert win.cfg.settings.games["Alpha"]["tags"] == ["romance", "favourite"]
+    gv.refresh()
+    gv.cb_status.setCurrentIndex(gv.cb_status.findData("finished"))
+    names = [gv.list.item(i).data(0x0100) for i in range(gv.list.count())]
+    assert names == ["Alpha"]
+    gv.cb_status.setCurrentIndex(0)
+    gv.cb_tag.setCurrentIndex(gv.cb_tag.findData("favourite"))
+    assert [gv.list.item(i).data(0x0100) for i in range(gv.list.count())] == ["Alpha"]
+    gv.cb_tag.setCurrentIndex(0)
+
+
+def test_milestone_toast_once(win):
+    info = win.cfg.settings.games.setdefault(win.game, {})
+    info["lines"] = 100
+    info["milestones_seen"] = []
+    assert "100 lines" in win._check_milestones()
+    assert win._check_milestones() == []                 # only once

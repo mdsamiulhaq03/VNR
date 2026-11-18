@@ -205,6 +205,24 @@ def _streak(days: list[str]) -> int:
     return best
 
 
+def current_streak(per_day: dict[str, float], today: date | None = None) -> int:
+    """Days in a row played, up to today (or up to yesterday, if today isn't played
+    yet: the streak isn't lost until the day is over)."""
+    today = today or date.today()
+    played = {d for d, s in per_day.items() if s > 0}
+    day = today if today.isoformat() in played else today - timedelta(days=1)
+    n = 0
+    while day.isoformat() in played:
+        n += 1
+        day -= timedelta(days=1)
+    return n
+
+
+def lines_per_hour(lines: int, seconds: float) -> float | None:
+    """Reading speed; None until there's at least 5 minutes of play."""
+    return lines / (seconds / 3600) if seconds >= 300 and lines else None
+
+
 def milestones(lines: int, hours: float, top_char_lines: int, streak: int) -> list[str]:
     """Badges earned, e.g. "1,000 lines"."""
     out = [f"{n:,} lines" for n in (100, 1000, 5000, 10000, 50000) if lines >= n]

@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame
 from ..config import NARRATOR
 from . import theme
 from .components import EmptyState, SearchField, button, confirm_destructive, icon_button
-from .dashboard import _COLOUR, _HEADER, _MOOD, _SPEAKER, _TIME, _LineDelegate
+from .dashboard import _COLOUR, _HEADER, _MOOD, _SPEAKER, _TIME, _LineDelegate, line_menu
 
 MAX_ENTRIES = 2000
 SESSION_GAP = 10 * 60          # a new session heading after this long without a line
@@ -27,6 +27,9 @@ SESSION_GAP = 10 * 60          # a new session heading after this long without a
 class HistoryView(QWidget):
     _headers = 0                    # session headings in the list
     replay_requested = Signal(str, str)      # speaker, text
+    line_action = Signal(str, str, str)      # quick action (see dashboard.LINE_ACTIONS)
+    quote_note = Signal(int, str)            # Quotes: bookmark index, its new note
+    quote_delete = Signal(int)               # Quotes: remove that bookmark
 
     def __init__(self):
         super().__init__()
@@ -55,6 +58,23 @@ class HistoryView(QWidget):
                                 "Double-click one to hear it again.")
         self.stack.addWidget(self.empty)
         self.stack.addWidget(self.list)
+        # Quotes: the bookmarked lines (⭐ on a line), with notes.
+        self.quotes = QListWidget()
+        self.quotes.setObjectName("transcriptList")
+        self.quotes.setFrameShape(QFrame.NoFrame)
+        self.quotes.setWordWrap(True)
+        self.quotes.setAccessibleName("Quotes")
+        self.quotes.itemDoubleClicked.connect(self._quote_replay)
+        self.quotes.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.quotes.customContextMenuRequested.connect(self._quote_menu)
+        self.quotes_empty = EmptyState("sparkles", "No quotes yet",
+                                       "Right-click a line (or press the Menu key) and "
+                                       "choose Bookmark ⭐ to keep it here.")
+        self.stack.addWidget(self.quotes)
+        self.stack.addWidget(self.quotes_empty)
+        self._bookmarks: list[dict] = []
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._line_menu)
         lay.addWidget(self.stack)
         self.sticky = QLabel(self.list.viewport())
         self.sticky.setObjectName("stickyHead")
@@ -82,6 +102,72 @@ class HistoryView(QWidget):
                    icon_button("file-down", "Export the lines shown to a text file…",
                                self._export),
                    icon_button("eraser", "Clear the history", self._clear, danger=True))
+        self.bt_quotes = button("Quotes", "sparkles", tip="Bookmarked lines, with notes",
+                                checkable=True)
+        self.bt_quotes.toggled.connect(self.show_quotes)
+        header.add(self.bt_quotes)
+
+    # ---- quotes
+    def set_bookmarks(self, marks: list[dict]):
+        self._bookmarks = marks
+        self.quotes.clear()
+        for i, b in enumerate(marks):
+            sp = b.get("speaker", "")
+            who = "" if sp == NARRATOR else f"{sp}: "
+            stamp = time.strftime("%d %b %H:%M", time.localtime(b.get("t") or 0))
+            note = b.get("note", "")
+            text = f"⭐ {who}{b.get('text', '')}\n    {b.get('game', '')} · {stamp}"
+            if note:
+                text += f"\n    Note: {note}"
+            it = QListWidgetItem(text)
+            it.setData(Qt.UserRole, i)
+            it.setToolTip("Double-click to hear it · right-click to add a note or remove it")
+            self.quotes.addItem(it)
+        if self.bt_quotes.isChecked() if hasattr(self, "bt_quotes") else False:
+            self.show_quotes(True)
+
+    def show_quotes(self, on: bool):
+        if on:
+            self.stack.setCurrentWidget(self.quotes if self.quotes.count()
+                                        else self.quotes_empty)
+        else:
+            self.stack.setCurrentWidget(self.list if self.list.count() else self.empty)
+
+    def _quote_replay(self, it):
+        b = self._bookmarks[it.data(Qt.UserRole)]
+        self.replay_requested.emit(b.get("speaker", NARRATOR), b.get("text", ""))
+
+    def _quote_menu(self, pos):
+        it = self.quotes.itemAt(pos)
+        if it is None:
+            return
+        from PySide6.QtWidgets import QInputDialog, QMenu
+        i = it.data(Qt.UserRole)
+        m = QMenu(self)
+        m.addAction("Hear it again", lambda: self._quote_replay(it))
+
+        def note():
+            text, ok = QInputDialog.getText(self, "Note", "A note for this quote:",
+                                            text=self._bookmarks[i].get("note", ""))
+            if ok:
+                self.quote_note.emit(i, text.strip())
+        m.addAction("Edit note…", note)
+        m.addAction("Remove", lambda: self.quote_delete.emit(i))
+        m.exec(self.quotes.viewport().mapToGlobal(pos))
+
+    def _line_menu(self, pos):
+        it = self.list.itemAt(pos)
+        d = it.data(_SPEAKER) if it is not None else None
+        if d:
+            line_menu(self, self.list.viewport().mapToGlobal(pos), d[0], d[1],
+                      self.line_action.emit)
+
+    def rename_speaker(self, text: str, old: str, new: str) -> None:
+        for i in range(self.list.count() - 1, -1, -1):
+            it = self.list.item(i)
+            if it.data(_SPEAKER) == (old, text):
+                it.setData(_SPEAKER, (new, text))
+                break
 
     # ---- adding
     def new_session(self):
@@ -112,7 +198,8 @@ class HistoryView(QWidget):
                     self.list.item(1).data(_HEADER):
                 self.list.takeItem(0)              # a heading left with no lines
                 self._headers -= 1
-        self.stack.setCurrentWidget(self.list)
+        if not (hasattr(self, "bt_quotes") and self.bt_quotes.isChecked()):
+            self.stack.setCurrentWidget(self.list)
         if hasattr(self, "who") and self.who.findData(speaker) < 0:
             self.who.addItem("Narrator" if speaker == NARRATOR else speaker, speaker)
         self._apply_filter(it)
@@ -189,25 +276,70 @@ class HistoryView(QWidget):
     def _copy(self):
         QGuiApplication.clipboard().setText("\n".join(self._text_of(it) for it in self._chosen()))
 
+    def rows(self, items=None) -> list[tuple]:
+        """[(time, speaker, text, mood)] of the chosen (or given) lines."""
+        out = []
+        for it in (items if items is not None else self._chosen()):
+            sp, text = it.data(_SPEAKER)
+            out.append((it.data(_TIME) or 0, sp, text, it.data(_MOOD) or ""))
+        return out
+
     def _export(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Export history", "vn_history.txt",
-                                              "Text files (*.txt)")
-        if path:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("\n".join(self._text_of(it) for it in self._chosen()) + "\n")
+        from ..export import FORMATS, export
+        path, chosen = QFileDialog.getSaveFileName(self, "Export history", "vn_history.txt",
+                                                   ";;".join(FORMATS.values()))
+        if not path:
+            return
+        fmt = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+        if fmt not in FORMATS:
+            fmt = next((k for k, v in FORMATS.items() if v == chosen), "txt")
+            path += "." + fmt
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(export(self.rows(), fmt))
+
+    # Set by the window: notify(message, undo) shows a toast with Undo, so Clear
+    # doesn't ask first.
+    notify = None
 
     def _clear(self, confirmed: bool = False):
         n = self.count()
         if not n:
             return
-        if not confirmed and not confirm_destructive(
+        undoable = self.notify is not None
+        if not confirmed and not undoable and not confirm_destructive(
                 self, "Clear the history?", f"All {n} lines of this session are removed from "
                 "the list (nothing else is deleted).", ok="Clear history"):
             return
+        saved = [(it.data(_HEADER), it.data(_SPEAKER), it.data(_COLOUR), it.data(_TIME),
+                  it.data(_MOOD)) for it in (self.list.item(i)
+                                             for i in range(self.list.count()))]
         self.list.clear()
         self._headers = 0
         self._new_session = True
         self.stack.setCurrentWidget(self.empty)
+        if undoable and not confirmed:
+            self.notify(f"History cleared ({n} lines)", lambda: self._restore(saved))
+
+    def _restore(self, saved: list):
+        """Undo Clear."""
+        self.list.clear()
+        self._headers = 0
+        for header, sp, colour, t, mood in saved:
+            it = QListWidgetItem()
+            if header:
+                it.setData(_HEADER, header)
+                it.setFlags(Qt.NoItemFlags)
+                self._headers += 1
+            else:
+                it.setData(_SPEAKER, sp)
+                it.setData(_COLOUR, colour)
+                it.setData(_TIME, t)
+                it.setData(_MOOD, mood)
+            self.list.addItem(it)
+        self._new_session = False
+        self.stack.setCurrentWidget(self.list if self.list.count() else self.empty)
+        self._apply_filter()
+        self.list.scrollToBottom()
 
     # ---- filtering
     def _filter(self, q: str):

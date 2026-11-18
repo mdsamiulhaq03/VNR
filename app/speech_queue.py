@@ -173,6 +173,12 @@ class SpeechQueue:
         self.player.stop()
         self.cancel_prefetch()
 
+    def clear_cache(self) -> None:
+        """Forget every voice clip kept in memory (Settings > Data & performance)."""
+        with self._cache_lock:
+            self._cache.clear()
+            self._cache_bytes = 0
+
     def cancel_prefetch(self) -> None:
         """Drop every prefetch request not sent yet (the line it guessed is gone)."""
         with self._pf_lock:
@@ -318,7 +324,7 @@ class SpeechQueue:
     # ---- emotion ----
     def direct(self, line: Line) -> emotion.Directed:
         """The line with stage directions removed, and the mood to perform it in."""
-        if not self.emotion_on(line):
+        if not getattr(self, "emotion_on", lambda _l: True)(line):
             return emotion.plain(line.text)
         act = self.expressive()
         return emotion.parse(line.text, act=act, vocalize=self.vocalize(),

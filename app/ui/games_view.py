@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
 from ..config import NARRATOR
 from ..game_scripts import renpy_hook
 from ..game_scripts.detect import ENGINE_LABEL
-from ..playtime import PlayLog, fmt_duration, milestone_states, milestones
+from ..playtime import (PlayLog, current_streak, fmt_duration, lines_per_hour,
+                        milestone_states, milestones)
 from . import theme
 from .components import (ElidedLabel, EmptyState, FlowLayout, GridFlow, button, icon_button,
                          label, section)
@@ -97,6 +98,111 @@ class DayBars(QWidget):
                                   f"{fmt_duration(s, short=False) if s else 'not played'}", self)
                 return
         QToolTip.hideText()
+
+
+class Heatmap(QWidget):
+    """A year of play, GitHub style: one square per day (weeks as columns, Monday on
+    top), darker = more play time. Hover a square for the day and time."""
+
+    CELL, GAP = 11, 3
+
+    def __init__(self):
+        super().__init__()
+        self.per: dict[str, float] = {}
+        self.weeks = 53
+        self.setMouseTracking(True)
+        self.setAccessibleName("Play time per day, last year")
+        self.setMinimumHeight(7 * (self.CELL + self.GAP) + 2)
+
+    def set_days(self, per_day: dict[str, float], today: date | None = None):
+        self.per = per_day
+        self.today = today or date.today()
+        self.update()
+
+    def _cells(self):
+        step = self.CELL + self.GAP
+        weeks = max(8, min(self.weeks, (self.width() + self.GAP) // step))
+        start = getattr(self, "today", date.today())
+        start = start - timedelta(days=start.weekday()) - timedelta(weeks=weeks - 1)
+        today = getattr(self, "today", date.today())
+        for w in range(weeks):
+            for d in range(7):
+                day = start + timedelta(weeks=w, days=d)
+                if day > today:
+                    return
+                yield day, QRectF(w * step, d * step, self.CELL, self.CELL)
+
+    @staticmethod
+    def level(seconds: float) -> int:
+        """0 (not played) .. 4 (2 h or more)."""
+        if seconds <= 0:
+            return 0
+        return 1 if seconds < 900 else 2 if seconds < 3600 else 3 if seconds < 7200 else 4
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        accent = QColor(theme.ACCENT)
+        for day, r in self._cells():
+            lv = self.level(self.per.get(day.isoformat(), 0.0))
+            if lv == 0:
+                c = QColor(theme.BORDER)
+            else:
+                c = QColor(accent)
+                c.setAlphaF((0.3, 0.55, 0.8, 1.0)[lv - 1])
+            p.setBrush(c)
+            p.drawRoundedRect(r, 2, 2)
+
+    def mouseMoveEvent(self, e):
+        pos = e.position()
+        for day, r in self._cells():
+            if r.contains(pos):
+                s = self.per.get(day.isoformat(), 0.0)
+                QToolTip.showText(e.globalPosition().toPoint(),
+                                  f"{day.strftime('%a %d %b %Y')}: "
+                                  f"{fmt_duration(s) if s else 'not played'}", self)
+                return
+        QToolTip.hideText()
+
+
+class TopBars(QWidget):
+    """Horizontal bars: the top characters by lines (name, bar, count)."""
+
+    ROW = 22
+
+    def __init__(self, rows: list[tuple[str, int, str]]):
+        super().__init__()
+        self.rows = rows                      # (name, lines, colour)
+        self.setMinimumHeight(max(1, len(rows)) * self.ROW)
+        self.setAccessibleName("Lines per character, top 10")
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        f = QFont(theme.SANS)
+        f.setPixelSize(theme.FS_XS + 1)
+        p.setFont(f)
+        top = max((n for _, n, _c in self.rows), default=0) or 1
+        name_w, num_w = 130, 60
+        bar_w = max(20, self.width() - name_w - num_w - 12)
+        for i, (name, n, col) in enumerate(self.rows):
+            y = i * self.ROW
+            p.setPen(QColor(theme.TEXT))
+            p.drawText(QRectF(0, y, name_w - 8, self.ROW), Qt.AlignVCenter | Qt.AlignLeft,
+                       p.fontMetrics().elidedText(name, Qt.ElideRight, name_w - 8))
+            w = max(2.0, bar_w * n / top)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(col or theme.ACCENT))
+            p.drawRoundedRect(QRectF(name_w, y + 5, w, self.ROW - 10), 3, 3)
+            p.setPen(QColor(theme.TEXT_2))
+            p.drawText(QRectF(name_w + w + 6, y, num_w, self.ROW),
+                       Qt.AlignVCenter | Qt.AlignLeft, f"{n:,}")
+
+
+STATUSES = [("playing", "Playing"), ("finished", "Finished"), ("on_hold", "On hold"),
+            ("dropped", "Dropped")]
+STATUS_LABEL = dict(STATUSES)
 
 
 def _tile(value: str, caption: str, progress: float | None = None) -> QWidget:
@@ -240,6 +346,20 @@ class GamesView(QWidget):
         self.cb_hidden.toggled.connect(lambda _on: self.refresh())
         row.addWidget(self.cb_hidden)
         ll.addLayout(row)
+        frow = QHBoxLayout()
+        frow.setSpacing(8)
+        self.cb_status = QComboBox()
+        self.cb_status.addItem("Any status", "")
+        for k, t in STATUSES:
+            self.cb_status.addItem(t, k)
+        self.cb_status.setAccessibleName("Filter by status")
+        self.cb_status.currentIndexChanged.connect(lambda _i: self.refresh())
+        frow.addWidget(self.cb_status, 1)
+        self.cb_tag = QComboBox()
+        self.cb_tag.setAccessibleName("Filter by tag")
+        self.cb_tag.currentIndexChanged.connect(lambda _i: self.refresh())
+        frow.addWidget(self.cb_tag, 1)
+        ll.addLayout(frow)
         self.list = QListWidget()
         self.list.setObjectName("gameList")
         self.list.setFrameShape(QFrame.NoFrame)
@@ -290,9 +410,29 @@ class GamesView(QWidget):
         return theme.icon("gamepad-2", theme.TEXT_2, 48)
 
     # ---------------------------------------------------------- list
+    def all_tags(self) -> list[str]:
+        tags = {t for g in self.cfg.settings.games.values() for t in (g.get("tags") or [])}
+        return sorted(tags, key=str.lower)
+
+    def _refresh_tag_box(self):
+        cur = self.cb_tag.currentData() or ""
+        self.cb_tag.blockSignals(True)
+        self.cb_tag.clear()
+        self.cb_tag.addItem("Any tag", "")
+        for t in self.all_tags():
+            self.cb_tag.addItem(f"#{t}", t)
+        self.cb_tag.setCurrentIndex(max(0, self.cb_tag.findData(cur)))
+        self.cb_tag.blockSignals(False)
+
     def refresh(self):
         keep = self.current
+        self._refresh_tag_box()
         names = self.game_names(self.cb_hidden.isChecked())
+        want_s, want_t = self.cb_status.currentData() or "", self.cb_tag.currentData() or ""
+        if want_s:
+            names = [n for n in names if self._info(n).get("status", "playing") == want_s]
+        if want_t:
+            names = [n for n in names if want_t in (self._info(n).get("tags") or [])]
         key = self.cb_sort.currentData()
         if key == "az":
             names.sort(key=str.lower)
@@ -311,7 +451,8 @@ class GamesView(QWidget):
         for n in names:
             last = self._last_played(n)
             hidden = self.log.game(n).get("hidden")
-            sub = (f"{fmt_duration(self.log.total_seconds(n), short=True)}  ·  "
+            status = STATUS_LABEL.get(self._info(n).get("status", "playing"), "Playing")
+            sub = (f"{status}  ·  {fmt_duration(self.log.total_seconds(n), short=True)}  ·  "
                    f"{_day(last) if last else 'not played yet'}")
             it = QListWidgetItem()
             it.setData(Qt.UserRole, n)
@@ -373,6 +514,24 @@ class GamesView(QWidget):
         badges.addWidget(sb)
         badges.addStretch(1)
         hv.addLayout(badges)
+        srow = QHBoxLayout()
+        srow.setSpacing(8)
+        self.cb_game_status = QComboBox()
+        for k, t in STATUSES:
+            self.cb_game_status.addItem(t, k)
+        self.cb_game_status.setAccessibleName("Status")
+        self.cb_game_status.setCurrentIndex(
+            max(0, self.cb_game_status.findData(info.get("status", "playing"))))
+        self.cb_game_status.currentIndexChanged.connect(
+            lambda _i: self.set_status(g, self.cb_game_status.currentData()))
+        srow.addWidget(self.cb_game_status)
+        from PySide6.QtWidgets import QLineEdit
+        self.ed_tags = QLineEdit(", ".join(info.get("tags") or []))
+        self.ed_tags.setPlaceholderText("Tags, e.g. romance, favourite")
+        self.ed_tags.setAccessibleName("Tags")
+        self.ed_tags.editingFinished.connect(lambda: self.set_tags(g, self.ed_tags.text()))
+        srow.addWidget(self.ed_tags, 1)
+        hv.addLayout(srow)
         pr = QHBoxLayout()
         pr.setSpacing(4)
         folder = info.get("path") or ""
@@ -407,6 +566,10 @@ class GamesView(QWidget):
         tiles.add(_tile(fmt_duration(rec["total"], short=True), "play time"))
         tiles.add(_tile(str(rec["sessions"]), "sessions"))
         tiles.add(_tile(f"{lines:,}", "lines read"))
+        speed = lines_per_hour(rec["lines"], rec["total"])
+        tiles.add(_tile(f"{speed:,.0f}" if speed else "–", "lines per hour"))
+        streak = current_streak(self.log.per_day(g))
+        tiles.add(_tile(f"{streak}", f"day{'s' if streak != 1 else ''} in a row (now)"))
         tiles.add(_tile(f"{100 * seen / total_script:.0f}%" if total_script else "–",
                         f"story ({seen:,} / {total_script:,} lines)" if total_script
                         else "story progress (needs the script)",
@@ -418,6 +581,18 @@ class GamesView(QWidget):
         bars = DayBars()
         bars.set_days(self.log.last_days(g, 14))
         v.addWidget(bars)
+        v.addWidget(section("Activity, last year"))
+        self.heat = Heatmap()
+        self.heat.set_days(self.log.per_day(g))
+        v.addWidget(self.heat)
+
+        # top 10 characters by lines
+        top10 = sorted(chars, key=lambda n: -int(chars[n].get("lines", 0)))[:10]
+        top10 = [n for n in top10 if int(chars[n].get("lines", 0))]
+        if top10:
+            v.addWidget(section("Lines per character (top 10)"))
+            v.addWidget(TopBars([(n, int(chars[n].get("lines", 0)),
+                                  theme.char_colour(chars[n])) for n in top10]))
 
         # milestones: earned (filled, ✓) and the next ones (outlined, dimmed)
         top = max((int(r.get("lines", 0)) for r in chars.values()), default=0)
@@ -525,6 +700,29 @@ class GamesView(QWidget):
         v.addWidget(self.notes)
         v.addStretch(1)
         self.scroll.setWidget(body)
+
+    def set_status(self, g: str, status: str):
+        self.cfg.settings.games.setdefault(g, {})["status"] = status
+        self.cfg.save()
+        self._update_row(g)
+
+    def set_tags(self, g: str, text: str):
+        tags = list(dict.fromkeys(t.strip().lstrip("#") for t in text.split(",")
+                                  if t.strip().lstrip("#")))
+        self.cfg.settings.games.setdefault(g, {})["tags"] = tags
+        self.cfg.save()
+        self._refresh_tag_box()
+
+    def _update_row(self, g: str):
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            if it.data(Qt.UserRole) == g:
+                last = self._last_played(g)
+                status = STATUS_LABEL.get(self._info(g).get("status", "playing"), "Playing")
+                sub = (f"{status}  ·  {fmt_duration(self.log.total_seconds(g), short=True)}"
+                       f"  ·  {_day(last) if last else 'not played yet'}")
+                self.list.setItemWidget(it, _GameRow(self._icon(g), g, sub,
+                                                     bool(self.log.game(g).get("hidden"))))
 
     def _more_menu(self, g: str, anchor):
         info = self._info(g)

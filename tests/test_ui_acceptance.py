@@ -319,8 +319,13 @@ def test_history_sessions_filter_play_all_and_clear(win, app, monkeypatch):  # n
     h.who.setCurrentIndex(0)
     asked = []
     monkeypatch.setattr(hv, "confirm_destructive", lambda *a, **k: asked.append(a) or False)
+    h._clear()                                     # in the window: no question,
+    assert not asked and h.count() == 0            # cleared at once, with Undo
+    win.toast._acted()
+    assert h.count() == 3
+    h.notify = None                                # without a toast: asks first
     h._clear()
-    assert asked and h.count() == 3                # asked first; kept
+    assert asked and h.count() == 3
 
 
 # ------------------------------------------------------------------ Games page

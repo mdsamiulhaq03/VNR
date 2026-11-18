@@ -105,6 +105,9 @@ class Settings:
     skip_threshold_ms: int = 700          # lines faster than this: the player is skipping
     quiet_skip: bool = True               # don't speak (or prepare) lines while skipping
     skip_short: int = 0                   # don't read lines shorter than this (0 = all)
+    audio_cache_mb: int = 24              # voice audio kept in memory (replays, ahead)
+    # Bookmarked lines (History > Quotes): {"game", "speaker", "text", "t", "note"}
+    bookmarks: list[dict] = field(default_factory=list)
     emotion: bool = True                  # master switch: Off = neutral voice, no moods
     expressive: bool = True               # act out *stage directions*, laughs, sighs
     emotion_voices: bool = True           # emotional clone variants (seductive, sad, …)

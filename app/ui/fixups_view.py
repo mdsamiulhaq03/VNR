@@ -9,6 +9,7 @@ chips; the ones learned automatically are dimmed and tagged "learned".
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QRadioButton, QScrollArea, QSplitter,
                                QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
@@ -19,7 +20,8 @@ from . import theme
 from .components import (EmptyState, FlowLayout, SearchField, SegmentedControl, button,
                          chip, confirm_destructive, icon_button, label, section, toggle_switch)
 
-COLS = ["Find", "Replace with", "Whole word", "Match case", ""]
+COLS = ["Find", "Replace with", "Whole word", "Match case", "Regex", "Used", ""]
+C_REGEX, C_USED, C_DEL = 4, 5, 6
 
 
 class FixupsView(QWidget):
@@ -71,7 +73,7 @@ class FixupsView(QWidget):
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(0, QHeaderView.Stretch)
         h.setSectionResizeMode(1, QHeaderView.Stretch)
-        for c in (2, 3, 4):
+        for c in (2, 3, C_REGEX, C_USED, C_DEL):
             h.setSectionResizeMode(c, QHeaderView.ResizeToContents)
         h.setHighlightSections(False)
         h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -118,7 +120,22 @@ class FixupsView(QWidget):
         self.lbl_test = label("", "body", wrap=True)
         self.lbl_test.setTextInteractionFlags(Qt.TextSelectableByMouse)
         test.addWidget(self.lbl_test, 1)
+        # Pronunciation helper: hear the test sentence as it would be spoken.
+        self.bt_hear = button("Hear it", "volume-2", tip="Hear the test sentence with the "
+                              "rules applied", slot=self._hear)
+        test.addWidget(self.bt_hear)
         tl.addLayout(test)
+        # Auto-suggestions: this game's most frequent made-up words without a rule.
+        self.sug_row = QWidget()
+        self.sug_row.setObjectName("transparent")
+        sl = QHBoxLayout(self.sug_row)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.addWidget(label("Often seen, no rule yet:", "footnote"))
+        sbox = QWidget()
+        sbox.setObjectName("transparent")
+        self.sug_flow = FlowLayout(sbox, spacing=6)
+        sl.addWidget(sbox, 1)
+        tl.addWidget(self.sug_row)
         split.addWidget(top)
 
         # ---- game words: never auto-corrected (made-up names, places, slang)
@@ -177,6 +194,12 @@ class FixupsView(QWidget):
                           "Select a word in the line on the Read page, then click this: a "
                           "rule for that word is added, ready to edit",
                           slot=self._add_from_selection),
+                   icon_button("download", "Import rules from a file…", self._import_dialog),
+                   icon_button("file-down", "Export these rules to a file…",
+                               self._export_dialog))
+        self.bt_copy = icon_button("copy", "Copy rules from another game")
+        self.bt_copy.clicked.connect(lambda: self._copy_menu(self.bt_copy))
+        header.add(self.bt_copy,
                    icon_button("trash-2", "Clear all rules", self._clear_all, danger=True))
 
     # ---- game words ----
@@ -229,6 +252,8 @@ class FixupsView(QWidget):
             self._add_row(r, save=False)
         self._loading = False
         self._update_empty()
+        self._validate()
+        self._reload_suggestions()
         self._update_test()
 
     def _update_empty(self):
@@ -263,9 +288,23 @@ class FixupsView(QWidget):
             sw = toggle_switch("", bool(rule.get(key)), tip, lambda _on: self._save())
             sw.setAccessibleName(COLS[col])
             self.table.setCellWidget(row, col, _centered(sw))
+        rx = toggle_switch("", bool(rule.get("regex")), "Regular expression (Python syntax; "
+                           "the replacement may use \\1 for a group)",
+                           lambda _on: self._save())
+        rx.setAccessibleName("Regex")
+        self.table.setCellWidget(row, C_REGEX, _centered(rx))
+        used = QTableWidgetItem(_used_text(rule))
+        used.setFlags(Qt.ItemIsEnabled)
+        used.setData(Qt.UserRole, {k: rule[k] for k in ("hits", "last_used") if k in rule})
+        if rule.get("hits"):
+            used.setToolTip("How often this rule changed a line, and when it last did")
+        else:
+            used.setForeground(QColor(theme.WARN))
+            used.setToolTip("Never used yet: is the spelling right?")
+        self.table.setItem(row, C_USED, used)
         rm = icon_button("trash-2", "Delete this rule", size=14, danger=True)
         rm.clicked.connect(lambda _=False, b=rm: self._remove_row_of(b))
-        self.table.setCellWidget(row, 4, _centered(rm))
+        self.table.setCellWidget(row, C_DEL, _centered(rm))
         self._loading = was
         if save:
             self._save()
@@ -290,7 +329,7 @@ class FixupsView(QWidget):
 
     def _remove_row_of(self, btn):
         for r in range(self.table.rowCount()):
-            w = self.table.cellWidget(r, 4)
+            w = self.table.cellWidget(r, C_DEL)
             if w is not None and btn in w.findChildren(type(btn)):
                 find = self.table.item(r, 0).text() if self.table.item(r, 0) else ""
                 if confirm_destructive(self, "Delete this rule?",
@@ -329,17 +368,137 @@ class FixupsView(QWidget):
         for r in range(self.table.rowCount()):
             get = lambda c: self.table.item(r, c)   # noqa: E731
             whole, case = self._switch(r, 2), self._switch(r, 3)
-            rules.append({
+            rx = self._switch(r, C_REGEX)
+            rule = {
                 "find": get(0).text() if get(0) else "",
                 "replace": get(1).text() if get(1) else "",
                 "whole_word": bool(whole and whole.isChecked()),
                 "case_sensitive": bool(case and case.isChecked()),
-            })
+            }
+            if rx is not None and rx.isChecked():
+                rule["regex"] = True
+            used = self.table.item(r, C_USED)
+            rule.update((used.data(Qt.UserRole) or {}) if used is not None else {})
+            rules.append(rule)
         target = self._rules()
         target[:] = rules
         self.cfg.save()
         self.changed.emit()
+        self._validate()
         self._update_test()
+
+    def _validate(self) -> list[int]:
+        """Regex rules: a bad pattern is shown in red with what's wrong (live).
+        Returns the rows with an error."""
+        bad = []
+        was, self._loading = self._loading, True
+        try:
+            for r in range(self.table.rowCount()):
+                it, rx = self.table.item(r, 0), self._switch(r, C_REGEX)
+                if it is None:
+                    continue
+                err = text_fixes.regex_error(it.text()) \
+                    if rx is not None and rx.isChecked() else ""
+                it.setForeground(QColor(theme.DANGER) if err else QColor(theme.TEXT))
+                it.setToolTip(f"Not a valid regular expression: {err}" if err else "")
+                if err:
+                    bad.append(r)
+        finally:
+            self._loading = was
+        return bad
+
+    speak = None          # set by the window: speak(text) in the narrator's voice
+
+    def _hear(self):
+        text = self.ed_test.text().strip()
+        if text and self.speak is not None:
+            self.speak(text_fixes.apply(text, self.cfg.all_fixups(self.game_getter())))
+
+    # ---- import / export / copy from another game
+    def export_rules(self, path: str) -> int:
+        import json
+        rules = [{k: v for k, v in r.items() if k not in ("hits", "last_used")}
+                 for r in self._rules()]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"vn_reader_fixups": 1, "rules": rules}, f, indent=2,
+                      ensure_ascii=False)
+        return len(rules)
+
+    def import_rules(self, path: str) -> int:
+        """Adds the file's rules (ones already here are skipped). Returns how many."""
+        import json
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        rules = data.get("rules", []) if isinstance(data, dict) else data
+        return self.add_rules(rules if isinstance(rules, list) else [])
+
+    def add_rules(self, rules: list[dict]) -> int:
+        have = {(r.get("find"), r.get("replace")) for r in self._rules()}
+        n = 0
+        for r in rules:
+            if not isinstance(r, dict) or not r.get("find"):
+                continue
+            if (r.get("find"), r.get("replace")) in have:
+                continue
+            self._add_row({k: r[k] for k in ("find", "replace", "whole_word",
+                                             "case_sensitive", "regex") if k in r},
+                          save=False)
+            have.add((r.get("find"), r.get("replace")))
+            n += 1
+        if n:
+            self._save()
+        return n
+
+    def _import_dialog(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(self, "Import fix-up rules", "",
+                                              "Fix-up rules (*.json)")
+        if not path:
+            return
+        try:
+            n = self.import_rules(path)
+            self.lbl_test.setText(f"Imported {n} rule{'s' if n != 1 else ''}")
+        except (OSError, ValueError) as e:
+            self.lbl_test.setText(f"Couldn't import: {e}")
+
+    def _export_dialog(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getSaveFileName(self, "Export fix-up rules", "fixups.json",
+                                              "Fix-up rules (*.json)")
+        if path:
+            n = self.export_rules(path)
+            self.lbl_test.setText(f"Exported {n} rule{'s' if n != 1 else ''}")
+
+    def _copy_menu(self, anchor):
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        here = self.game_getter()
+        for g, rules in sorted(self.cfg.settings.fixups.items()):
+            if g != here and rules:
+                m.addAction(f"{g}  ({len(rules)})", lambda r=rules: self.add_rules(r))
+        if m.isEmpty():
+            m.addAction("No other game has rules").setEnabled(False)
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
+    def suggestions(self, limit: int = 8) -> list[str]:
+        """Words worth a rule: the made-up words this game uses most (learned words)
+        that no rule covers yet."""
+        g = self.cfg.settings.games.get(self.game_getter()) or {}
+        learned = g.get("learned") or {}
+        covered = {(r.get("find") or "").lower()
+                   for r in self.cfg.all_fixups(self.game_getter())}
+        return [w for w, _n in sorted(learned.items(), key=lambda kv: -kv[1])
+                if w.lower() not in covered and len(w) > 3][:limit]
+
+    def _reload_suggestions(self):
+        if not hasattr(self, "sug_flow"):
+            return
+        self.sug_flow.clear()
+        sug = self.suggestions()
+        for w in sug:
+            self.sug_flow.addWidget(chip(f"+ {w}", tip=f"Add a rule for {w}",
+                                         slot=lambda _=False, w=w: self.add_rule_for(w)))
+        self.sug_row.setVisible(bool(sug))
 
     def _update_test(self):
         if not hasattr(self, "ed_test"):
@@ -360,3 +519,13 @@ def _centered(w: QWidget) -> QWidget:
     lay.setContentsMargins(6, 0, 6, 0)
     lay.addWidget(w, 0, Qt.AlignCenter)
     return box
+
+
+def _used_text(rule: dict) -> str:
+    """The Used column: "never", or "132× · 18 Nov"."""
+    n = int(rule.get("hits") or 0)
+    if not n:
+        return "never"
+    import time
+    when = rule.get("last_used")
+    return f"{n}×" + (time.strftime(" · %d %b", time.localtime(when)) if when else "")

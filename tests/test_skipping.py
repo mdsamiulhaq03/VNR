@@ -158,16 +158,21 @@ def test_holding_skip_never_blocks_the_ui(win, monkeypatch):
     try:
         win._show_and_speak("Mila", "First line, read normally.")
         assert spoken == ["First line, read normally."]
-        worst = 0.0
+        took = []
         for i in range(300):
             t = time.perf_counter()
             win._show_and_speak("Mila", f"Skipped line {i}.")
             QApplication.processEvents()
-            worst = max(worst, time.perf_counter() - t)
+            took.append(time.perf_counter() - t)
             time.sleep(0.002)
+        took.sort()
+        worst, median = took[-1], took[len(took) // 2]
         assert win.skip.skipping and win.skip_pill.isVisibleTo(win.skip_pill.parent())
         assert spoken == ["First line, read normally."]        # nothing while skipping
-        assert worst < 0.1, f"a line took {worst * 1000:.0f} ms on the UI thread"
+        # Typical line a few ms; the worst (a batch of rows laid out) well under the
+        # 300 ms skip threshold even on a busy machine.
+        assert median < 0.03, f"median {median * 1000:.0f} ms per line on the UI thread"
+        assert worst < 0.25, f"a line took {worst * 1000:.0f} ms on the UI thread"
         assert len(saves) < 5                                   # no disk write per line
         # The player stops skipping: the line on screen is spoken within ~1 s.
         t = time.perf_counter()

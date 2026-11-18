@@ -300,15 +300,28 @@ class MasterDetail(QSplitter):
         self.stack.setCurrentWidget(w if w is not None else self.empty)
         self.selected.emit(key)
 
+    key_filter = None          # optional fn(key) -> bool: filter chips (Cast page)
+
+    def refilter(self):
+        self._filter(self.search.text())
+
     def _filter(self, q: str):
         q = q.strip().lower()
+        kf = self.key_filter
+        narrowed = bool(q) or kf is not None
         for i in range(self.list.count()):
             it = self.list.item(i)
             key = it.data(Qt.UserRole)
             if key is None:
-                it.setHidden(bool(q))
+                it.setHidden(narrowed)
             else:
-                it.setHidden(bool(q) and q not in (it.data(Qt.UserRole + 1) or ""))
+                hide = bool(q) and q not in (it.data(Qt.UserRole + 1) or "")
+                if not hide and kf is not None:
+                    try:
+                        hide = not kf(key)
+                    except Exception:
+                        hide = False
+                it.setHidden(hide)
 
 
 # ------------------------------------------------------------------ preset editor

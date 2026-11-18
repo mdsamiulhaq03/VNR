@@ -386,12 +386,18 @@ class MainWindow(QMainWindow):
 
         self.fixups = FixupsView(self.cfg, lambda: self.game,
                                  lambda: self.lbl_text.selectedText())
+        self.fixups.speak = lambda text: self._speak(NARRATOR, text)   # "Hear it"
         fix_page = Page("Fix-ups")
         self.fixups.install_toolbar(fix_page.header)
         fix_page.set_body(self.fixups)
 
         self.history = HistoryView()
         self.history.replay_requested.connect(self._speak)
+        self.history.line_action.connect(self._line_action)
+        self.history.quote_note.connect(self._quote_note)
+        self.history.quote_delete.connect(self._quote_delete)
+        self.history.notify = lambda msg, undo: self._toast(msg, action=("Undo", undo))
+        self.history.set_bookmarks(self.cfg.settings.bookmarks)
         self.bridge.line_done.connect(self.history.on_line_done)    # Play all: next line
         hist_page = Page("History")
         self.history.install_toolbar(hist_page.header)
@@ -399,6 +405,15 @@ class MainWindow(QMainWindow):
 
         self.settings_view = SettingsView(self.cfg, self._grab_text_now, self._run_test_ocr,
                                           self._set_status)
+        sv = self.settings_view
+        sv.flush_data = lambda: self.playlog.save(force=True)
+        sv.cache_info = lambda: (self.queue._cache_bytes, len(self.queue._cache))
+        sv.cache_clear = self.queue.clear_cache
+        sv.cache_budget = lambda mb: setattr(self.queue, "cache_budget", mb * 1024 * 1024)
+        sv.diagnostics = self._diagnostics
+        sv.restart = self._restart
+        self.queue.cache_budget = int(self.cfg.settings.audio_cache_mb or 24) * 1024 * 1024
+        sv.refresh_cache_label()
         self.settings_view.ocr_options_changed.connect(self._apply_ocr_options)
         self.settings_view.hotkeys_changed.connect(self._apply_hotkeys)
         self.settings_view.voicestudio_changed.connect(self._vs_changed)
@@ -450,6 +465,9 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self._toggle_ocr)
         QShortcut(QKeySequence("Ctrl+Shift+S"), self, activated=self._open_setup)
         QShortcut(QKeySequence("F1"), self, activated=self._show_shortcuts)
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self._open_palette)
+        QShortcut(QKeySequence("F12"), self, activated=self._toggle_focus_mode)
+        QShortcut(QKeySequence("Ctrl+Shift+M"), self, activated=self._toggle_mini_player)
         self.sidebar.collapse_toggled.connect(self._sidebar_toggled)
         self.sidebar.set_compact(bool(s.sidebar_collapsed))
 
@@ -834,6 +852,7 @@ class MainWindow(QMainWindow):
         wl.addLayout(tr_head)
         self.transcript = Transcript()
         self.transcript.replay.connect(self._speak)
+        self.transcript.line_action.connect(self._line_action)
         self.tr_search.textChanged.connect(lambda _t: self._filter_transcript())
         self.tr_who.currentIndexChanged.connect(lambda _i: self._filter_transcript())
         wl.addWidget(self.transcript, 1)
@@ -1759,8 +1778,8 @@ class MainWindow(QMainWindow):
         self._update_checklist()
 
     def _interpret(self, lines: list, boxes: list | None = None,
-                   name: str | None = None, styled: bool | None = None
-                   ) -> tuple[str, str, list]:
+                   name: str | None = None, styled: bool | None = None,
+                   count: bool = False) -> tuple[str, str, list]:
         """OCR lines -> (speaker, dialogue, corrections). No name -> narrator.
 
         name: the read of the separate name area ('' = nobody), or None when there is
@@ -1770,7 +1789,7 @@ class MainWindow(QMainWindow):
             name, styled = name.get("name"), name.get("styled")
         s = self.cfg.settings
         rules = self.cfg.all_fixups(self.game)
-        pairs = [(text_fixes.apply(clean(ln), rules),
+        pairs = [(text_fixes.apply(clean(ln), rules, count),
                   boxes[i] if boxes and i < len(boxes) else None) for i, ln in enumerate(lines)]
         pairs = [p for p in pairs if p[0]]
         if not pairs:
@@ -1780,7 +1799,7 @@ class MainWindow(QMainWindow):
         known = [k for k in self.cfg.characters(self.game) if k != NARRATOR]
         aliases = self.cfg.alias_map(self.game)          # old names of renamed characters
         if name is not None:          # name area: all of the reading area is dialogue
-            speaker = text_fixes.apply(clean(name), rules) if name else ""
+            speaker = text_fixes.apply(clean(name), rules, count) if name else ""
             text = " ".join(fixed)
         else:
             speaker, text = split_name(fixed, known + list(aliases), s.name_mode, bxs, styled)
@@ -1842,7 +1861,7 @@ class MainWindow(QMainWindow):
                         auto_advance: bool = True) -> tuple[str, str]:
         """A confirmed read (live area or Screenshot tab): learn from it, show it, count
         it, put it in History and speak it. Returns (speaker, text)."""
-        name, text, _fixes = self._interpret(lines, boxes, info)
+        name, text, _fixes = self._interpret(lines, boxes, info, count=True)
         self._last_ocr_ms = info.get("ocr_ms") if isinstance(info, dict) else None
         if not text:
             return name, ""
@@ -2324,7 +2343,9 @@ class MainWindow(QMainWindow):
         if counting is None:
             counting = self.clock.counting
         cur = self.clock.session.seconds
+        n = self.clock.session.lines
         self.lbl_timer.setText(f"{fmt_duration(cur)}" + ("" if counting else ", paused") +
+                               f"  ·  {n} line{'s' if n != 1 else ''} this session"
                                f"  ({fmt_duration(total, short=True)} total)")
         s = self.clock.session
         avg = f"{s.avg_delay:.2f} s" if s.avg_delay is not None else "–"
@@ -2483,6 +2504,10 @@ class MainWindow(QMainWindow):
         self._log_line(name, text, mood, theme.role_of(col) or col, skipping)
         if skip and not skipping:
             self._schedule_advance()         # not spoken: still move on
+        if not skipping and auto_advance:
+            n = int(self.cfg.settings.games.get(self.game, {}).get("lines", 0))
+            if n % 25 == 0:                  # milestones are round numbers: check now
+                self._check_milestones()
         if not uid:
             self._perf_uid = getattr(self, "_perf_uid", 0) - 1
         fields = {"how": how, "ui": (time.perf_counter() - t0) * 1000,
@@ -2506,6 +2531,28 @@ class MainWindow(QMainWindow):
             return True
         n = int(s.skip_short or 0)
         return bool(n and len(text.strip()) < n)
+
+    def _check_milestones(self):
+        """A milestone just reached (1,000 lines, 10 hours, 7 days in a row…): a toast,
+        once per game and milestone."""
+        from ..playtime import current_streak, milestones
+        g = self.game
+        info = self.cfg.settings.games.setdefault(g, {})
+        chars = self.cfg.characters(g)
+        top = max((int(r.get("lines", 0)) for n, r in chars.items() if n != NARRATOR),
+                  default=0)
+        hours = self.playlog.total_seconds(g) / 3600
+        got = milestones(int(info.get("lines", 0)), hours, top,
+                         current_streak(self.playlog.per_day(g)))
+        seen = set(info.get("milestones_seen") or [])
+        new = [m for m in got if m not in seen]
+        if not new:
+            return []
+        info["milestones_seen"] = sorted(seen | set(new))
+        self.cfg.save_soon()
+        if seen or len(new) == 1:             # (not the whole backlog on first run)
+            self._toast(f"🏆 Milestone: {new[-1]}")
+        return new
 
     # ======================================================== skipping
     def _init_skip_and_perf(self):
@@ -3483,6 +3530,178 @@ class MainWindow(QMainWindow):
                         lambda: QApplication.clipboard().setText(self.vs.last_error))
         m.exec(at - QPoint(0, m.sizeHint().height() + 4))
 
+    # ================================================= line quick actions
+    def _line_action(self, action: str, speaker: str, text: str):
+        """Transcript / History: replay, copy, bookmark, fix pronunciation, speaker."""
+        if action == "replay":
+            self._speak(speaker, text)
+        elif action == "copy":
+            who = "" if speaker == NARRATOR else f"{speaker}: "
+            QGuiApplication.clipboard().setText(who + text)
+            self._status_msg("Copied", 1500)
+        elif action == "bookmark":
+            marks = self.cfg.settings.bookmarks
+            mark = {"game": self.game, "speaker": speaker, "text": text,
+                    "t": time.time(), "note": ""}
+            marks.append(mark)
+            self.cfg.save()
+            self.history.set_bookmarks(marks)
+            self._toast("Bookmarked ⭐ (History → Quotes)",
+                        action=("Undo", lambda: self._unbookmark(mark)))
+        elif action == "fix":
+            known = list(self.cfg.characters(self.game)) + [speaker]
+            odd = ocr_filter.unknown_words(text, known)
+            self.tabs.setCurrentWidget(self.fixups)
+            self.fixups.add_rule_for(odd[0] if odd else "")
+        elif action == "speaker":
+            self._wrong_speaker(speaker, text)
+
+    def _unbookmark(self, mark: dict):
+        marks = self.cfg.settings.bookmarks
+        if mark in marks:
+            marks.remove(mark)
+            self.cfg.save()
+            self.history.set_bookmarks(marks)
+
+    def _quote_note(self, i: int, note: str):
+        marks = self.cfg.settings.bookmarks
+        if 0 <= i < len(marks):
+            marks[i]["note"] = note
+            self.cfg.save()
+            self.history.set_bookmarks(marks)
+
+    def _quote_delete(self, i: int):
+        marks = self.cfg.settings.bookmarks
+        if 0 <= i < len(marks):
+            mark = marks.pop(i)
+            self.cfg.save()
+            self.history.set_bookmarks(marks)
+            self._toast("Quote removed", action=("Undo", lambda: (
+                marks.insert(min(i, len(marks)), mark), self.cfg.save(),
+                self.history.set_bookmarks(marks))))
+
+    def _wrong_speaker(self, speaker: str, text: str):
+        """Pick who really said the line: the counts move over and it is spoken again
+        in that voice."""
+        names = [n for n in self.cfg.characters(self.game) if n != speaker]
+        if not names:
+            return
+        m = QMenu(self)
+        m.setTitle("Who said it?")
+        for n in sorted(names, key=lambda n: (n != NARRATOR, n.lower())):
+            m.addAction("Narrator" if n == NARRATOR else n,
+                        lambda n=n: self._reassign_line(speaker, text, n))
+        m.exec(self.cursor().pos())
+
+    def _reassign_line(self, old: str, text: str, new: str):
+        chars = self.cfg.characters(self.game)
+        if old in chars:
+            chars[old]["lines"] = max(0, int(chars[old].get("lines", 0)) - 1)
+        rec = self.cfg.character(self.game, new)
+        rec["lines"] = int(rec.get("lines", 0)) + 1
+        self.cfg.save_soon()
+        self.transcript.rename_speaker(text, old, new)
+        self.history.rename_speaker(text, old, new)
+        self._reload_cast()
+        self._speak(new, text)
+        self._toast(f"Now {('the narrator' if new == NARRATOR else new)}'s line",
+                    action=("Undo", lambda: self._reassign_line(new, text, old)))
+
+    # ===================================================== command palette
+    PAGES = [("Read", "book-open", "Ctrl+1"), ("Screenshot", "image", "Ctrl+2"),
+             ("Cast", "users", "Ctrl+3"), ("Voices", "audio-lines", "Ctrl+4"),
+             ("Fix-ups", "replace", "Ctrl+5"), ("History", "history", "Ctrl+6"),
+             ("Games", "gamepad-2", "Ctrl+7"), ("Settings", "settings", "Ctrl+,")]
+
+    def _commands(self) -> list:
+        from .command_palette import Command
+        out = []
+        reading = self.ocr.running
+        emo = self.cfg.emotion_on(self.game)
+        acts = [
+            ("Stop reading" if reading else "Start reading", self._toggle_ocr, "circle-play",
+             "Ctrl+Enter", "ocr begin"),
+            ("Replay the last line", self.queue.replay, "rotate-ccw", "", "again"),
+            ("Stop the voice", self._stop_voice, "square", "", "silence"),
+            ("Pause / resume the voice", self._toggle_pause, "pause", "", ""),
+            ("Auto-advance on / off", self._toggle_auto, "play", "", "hands-free"),
+            ("Turn emotion off" if emo else "Turn emotion on", self._toggle_emotion,
+             "sparkles", "", "toggle emotion mood neutral"),
+            ("Re-assign voices", lambda: self._reassign_all(), "dices", "",
+             "reassign cast voices"),
+            ("Add fix-up", self._add_fixup, "replace", "", "rule pronunciation word"),
+            ("Focus mode", self._toggle_focus_mode, "maximize-2", "F12",
+             "hide sidebar inspector"),
+            ("Mini player on / off", self._toggle_mini_player, "picture-in-picture-2",
+             "Ctrl+Shift+M", "floating overlay"),
+            ("Pick name + dialogue areas", self._pick_areas_sequence, "crosshair", "F6", ""),
+            ("Game setup", self._open_setup, "settings", "Ctrl+Shift+S", ""),
+            ("Setup guide", self._open_setup_guide, "circle-help", "", "wizard first run"),
+            ("Keyboard shortcuts", self._show_shortcuts, "keyboard", "F1", "hotkeys"),
+        ]
+        for title, fn, ic, keys, words in acts:
+            out.append(Command(title, "Action", fn, ic, keys, words))
+        for i, (title, ic, keys) in enumerate(self.PAGES):
+            out.append(Command(f"Go to {title}", "Page",
+                               lambda i=i: self.tabs.setCurrentIndex(i), ic, keys, title))
+        for i, (title, ic, _d) in enumerate(_SETTINGS_SECTIONS):
+            out.append(Command(f"Settings: {title}", "Setting",
+                               lambda i=i: (self.tabs.setCurrentIndex(7),
+                                            self.settings_view.show_section(i)), ic))
+        for name in self.cfg.characters(self.game):
+            shown = "Narrator" if name == NARRATOR else name
+            out.append(Command(shown, "Character",
+                               lambda n=name: self._show_cast_character(self.game, n), "user"))
+        for p in self.cfg.settings.presets:
+            pid, lab = p.get("id"), p.get("label") or p.get("id")
+            if pid:
+                out.append(Command(lab, "Voice", lambda k=pid: self._show_voice(k),
+                                   "audio-lines", "", p.get("category", "")))
+        for g in self.cfg.settings.games:
+            out.append(Command(g, "Game", lambda g=g: self._continue_game(g), "gamepad-2"))
+        return out
+
+    def _open_palette(self):
+        from .command_palette import CommandPalette
+        self._palette = CommandPalette(self, self._commands())
+        self._palette.popup()
+
+    def _show_voice(self, pid: str):
+        self.tabs.setCurrentIndex(3)
+        try:
+            self.presets_view.md.select(pid)
+        except Exception:
+            pass
+
+    def _add_fixup(self):
+        self.tabs.setCurrentWidget(self.fixups)
+        self.fixups.add_rule_for("")
+
+    # ========================================================== focus mode
+    def _toggle_focus_mode(self):
+        """F12: only the current line and the transcript (no sidebar, no inspector)."""
+        self._focus = not getattr(self, "_focus", False)
+        if self._focus:
+            self._focus_restore = (self.sidebar.isVisible(), self.inspector.isVisible())
+            self.tabs.setCurrentIndex(0)
+            self.sidebar.setVisible(False)
+            self.inspector.setVisible(False)
+            self._status_msg("Focus mode: F12 to leave", 3000)
+        else:
+            side, insp = getattr(self, "_focus_restore", (True, True))
+            self.sidebar.setVisible(side)
+            self.inspector.setVisible(insp)
+
+    def _toggle_mini_player(self):
+        """The always-on-top mini player (Ctrl+Shift+M)."""
+        if self.cfg.settings.float_style != "mini":
+            self.cfg.settings.float_style = "mini"
+            self.cfg.save()
+            self._build_chat_head()
+            self._set_chat_head(True)
+        else:
+            self._set_chat_head(not self.cfg.settings.show_chat_head)
+
     def _show_shortcuts(self):
         from .settings_view import HOTKEY_LABELS
         from .shortcuts import ShortcutsDialog
@@ -3670,6 +3889,42 @@ class MainWindow(QMainWindow):
         self._quitting = True
         self.close()
         QApplication.instance().quit()
+
+    def _restart(self):
+        """Start a fresh VN Reader, then quit this one (after restoring a backup)."""
+        import sys
+        args = [sys.executable] + ([] if getattr(sys, "frozen", False) else sys.argv)
+        try:
+            subprocess.Popen(args, close_fds=True)
+        except OSError as e:
+            self._toast(f"Restart VN Reader to use the restored data ({e})")
+            return
+        self._quitting = True
+        self.close()
+        QApplication.instance().quit()
+
+    def _diagnostics(self) -> str:
+        """Settings > Data & performance > Run check."""
+        from .. import perf
+        c = perf.counters
+        vs = "online" if self.vs.available_nowait() else "offline"   # never blocks
+        info = self.vs.info or {}
+        lines = [
+            f"VoiceStudio: {vs}" + (f" ({info.get('engine', '?')} on "
+                                    f"{info.get('device', '?')})" if vs == "online" else ""),
+            f"Reading: {'on' if self.ocr.running else 'off'}  ·  game hook "
+            f"{'live' if getattr(self, '_hook_live', False) else 'not live'}",
+            f"Lines this run: {c['lines']} ({c['spoken']} spoken, {c['skipped']} skipped "
+            f"while skipping)",
+            f"Requests dropped unsent: {self.queue.dropped}  ·  waiting now: "
+            f"{self.vs.queued}  ·  guesses in flight: {self.queue.prefetching}",
+            f"Window stalls over 250 ms: {c['stalls']}",
+            f"Emotion: {'on' if self.cfg.emotion_on(self.game) else 'off'}  ·  mood "
+            f"detections this run: {emotion.runs}",
+            f"Audio cache: {self.queue._cache_bytes / 1e6:.1f} MB in "
+            f"{len(self.queue._cache)} clips",
+        ]
+        return "\n".join(lines)
 
     def closeEvent(self, e):
         if self._to_tray():

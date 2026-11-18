@@ -1,6 +1,7 @@
 """Settings tab: OCR cleanup, text colour, hotkeys, voices server."""
 from __future__ import annotations
 
+import time
 from typing import Callable
 
 from PIL import Image
@@ -9,7 +10,7 @@ from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGroupBox,
                                QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QPushButton,
                                QLayout, QScrollArea, QSlider, QStackedWidget, QTextEdit,
-                               QVBoxLayout,
+                               QVBoxLayout, QSpinBox, QFileDialog,
                                QWidget)
 
 from .. import voices
@@ -263,6 +264,8 @@ SECTIONS = [  # (nav title, icon, description), in the order the groups are buil
     ("Voice", "mic", "VoiceStudio connection, voice quality and what gets spoken."),
     ("Auto-advance", "play", "Hands-free reading: move the game on after each line."),
     ("Text clean-up", "eraser", "Menu words to ignore and automatic OCR fixes."),
+    ("Data & performance", "gauge", "Back up or restore everything, the audio cache, and "
+                                    "a quick health check."),
     ("Logs", "list", "What VN Reader is doing, live: VoiceStudio requests and their times, "
                      "OCR reads, game hook lines, timings and errors."),
 ]
@@ -680,6 +683,53 @@ class SettingsView(QWidget):
         cf.addRow("", self.cb_autocorrect)
         outer.addWidget(cg)
 
+        # Data & performance
+        dg = QGroupBox("Data && performance")
+        df = QFormLayout(dg)
+        brow = QHBoxLayout()
+        b1 = QPushButton("Back up…")
+        b1.setToolTip("Save games, cast, voices, fix-up rules, quotes and play history to "
+                      "one file")
+        b1.clicked.connect(self._backup)
+        b2 = QPushButton("Restore…")
+        b2.setToolTip("Put a backup back (your current data is kept as a copy). VN Reader "
+                      "restarts to use it.")
+        b2.clicked.connect(self._restore)
+        brow.addWidget(b1)
+        brow.addWidget(b2)
+        brow.addStretch(1)
+        df.addRow("Backup and restore:", brow)
+        self.sp_cache = QSpinBox(minimum=8, maximum=512, singleStep=8,
+                                 value=int(getattr(s, "audio_cache_mb", 24) or 24),
+                                 suffix=" MB")
+        self.sp_cache.setToolTip("Voice audio kept in memory, so replays and lines made "
+                                 "ahead play instantly (about 20 s of speech per MB)")
+        self.sp_cache.valueChanged.connect(self._cache_mb)
+        crow = QHBoxLayout()
+        crow.addWidget(self.sp_cache)
+        self.lbl_cache = QLabel("")
+        self.lbl_cache.setObjectName("muted")
+        crow.addWidget(self.lbl_cache)
+        bc = QPushButton("Clear")
+        bc.setToolTip("Forget the voice audio in memory (it's made again when needed)")
+        bc.clicked.connect(self._cache_clear)
+        crow.addWidget(bc)
+        crow.addStretch(1)
+        df.addRow("Audio cache:", crow)
+        drow = QHBoxLayout()
+        bd = QPushButton("Run check")
+        bd.setToolTip("VoiceStudio, OCR, the speech queue and how responsive the window "
+                      "has been")
+        bd.clicked.connect(self._diagnose)
+        drow.addWidget(bd)
+        drow.addStretch(1)
+        df.addRow("Diagnostics:", drow)
+        self.lbl_diag = QLabel("")
+        self.lbl_diag.setWordWrap(True)
+        self.lbl_diag.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        df.addRow(self.lbl_diag)
+        outer.addWidget(dg)
+
         # Logs
         from .logs_view import LogsView
         self.logs = LogsView()
@@ -837,6 +887,97 @@ class SettingsView(QWidget):
         self.lbl_delay.setText(f"{v / 10:.1f} s")
         self.cfg.save()
 
+    # ---- data & performance (the window sets these hooks)
+    flush_data = staticmethod(lambda: None)            # write play history now
+    cache_info = staticmethod(lambda: (0, 0))          # (bytes, entries) in the cache
+    cache_clear = staticmethod(lambda: None)
+    cache_budget = staticmethod(lambda mb: None)
+    diagnostics = staticmethod(lambda: "")
+    restart = staticmethod(lambda: None)
+
+    def refresh_cache_label(self):
+        used, n = self.cache_info()
+        self.lbl_cache.setText(f"{used / 1e6:.1f} MB used, {n} clip{'s' if n != 1 else ''}")
+
+    def _cache_mb(self, v: int):
+        self.cfg.settings.audio_cache_mb = int(v)
+        self.cfg.save_soon()
+        self.cache_budget(int(v))
+        self.refresh_cache_label()
+
+    def _cache_clear(self):
+        self.cache_clear()
+        self.refresh_cache_label()
+
+    def _diagnose(self):
+        self.lbl_diag.setText(self.diagnostics() or "Nothing to report")
+
+    def _backup(self):
+        from pathlib import Path
+
+        from .. import backup
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Back up VN Reader", time.strftime("vn-reader-backup-%Y%m%d.zip"),
+            "VN Reader backup (*.zip)")
+        if not path:
+            return
+        self.flush_data()
+        self.cfg.save()
+        saved = backup.backup(Path(self.cfg.path).parent, Path(path))
+        self.on_status(f"Backed up {', '.join(saved)} to {path}")
+
+    def _restore(self):
+        from pathlib import Path
+
+        from .. import backup
+        from .components import confirm_destructive
+        path, _ = QFileDialog.getOpenFileName(self, "Restore a VN Reader backup", "",
+                                              "VN Reader backup (*.zip)")
+        if not path or not confirm_destructive(
+                self, "Restore this backup?", "Your games, cast, voices and rules are "
+                "replaced by the backup's (the current ones are kept as a copy next to "
+                "them). VN Reader restarts.", ok="Restore and restart"):
+            return
+        try:
+            backup.restore(Path(path), Path(self.cfg.path).parent)
+        except (OSError, ValueError) as e:
+            self.on_status(f"Couldn't restore: {e}")
+            return
+        self.cfg.save = lambda *a, **k: None          # don't overwrite what came back
+        self.cfg.save_soon = lambda *a, **k: None
+        self.restart()
+
+    # ---- search
+    def search(self, query: str) -> int:
+        """Show only the settings whose name or description matches; returns how many
+        rows match. An empty query shows everything."""
+        q = query.strip().lower()
+        first = None
+        total = 0
+        for i in range(self.stack.count()):
+            page = self.stack.widget(i)
+            rows = page.findChildren(QWidget, "settingRow")
+            hits = 0
+            for r in rows:
+                text = " ".join(lab.text() for lab in r.findChildren(QLabel)).lower()
+                text += " " + " ".join(c.accessibleName() for c in r.findChildren(QWidget)
+                                       if c.accessibleName()).lower()
+                ok = not q or all(w in text for w in q.split())
+                r.setVisible(ok)
+                hits += ok
+            title = self._nav[i].text().lower()
+            match = not q or hits or (q in title)
+            if q and q in title and not hits:
+                for r in rows:
+                    r.setVisible(True)
+            self._nav[i].setVisible(bool(match))
+            if match and first is None and q:
+                first = i
+            total += hits
+        if first is not None:
+            self.show_section(first)
+        return total
+
     def _skip_ms(self, v: int):
         self.cfg.settings.skip_threshold_ms = int(v)
         self.cfg.save_soon()
@@ -912,6 +1053,12 @@ class SettingsView(QWidget):
         nl.setSpacing(2)
         self.stack = QStackedWidget()
         self._nav: list[QPushButton] = []
+        from .components import SearchField
+        self.ed_search = SearchField("Search settings")
+        self.ed_search.setAccessibleName("Search settings")
+        self.ed_search.textChanged.connect(self.search)
+        nl.addWidget(self.ed_search)
+        nl.addSpacing(6)
         items = list(zip(SECTIONS, groups)) + [(("About", "info", ""), None)]
         for i, ((title, icon, desc), grp) in enumerate(items):
             b = QPushButton(title)

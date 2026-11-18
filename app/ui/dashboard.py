@@ -7,7 +7,7 @@ from collections import deque
 from PIL import Image
 from PySide6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt,
                             QTimer, Signal)
-from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QKeySequence, QAction, QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea,
                                QSizePolicy, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
@@ -353,11 +353,27 @@ class _LineDelegate(QStyledItemDelegate):
         p.restore()
 
 
+LINE_ACTIONS = [("replay", "rotate-ccw", "Hear it again"), ("copy", "copy", "Copy"),
+                ("bookmark", "sparkles", "Bookmark ⭐ (History → Quotes)"),
+                ("fix", "replace", "Fix pronunciation…"),
+                ("speaker", "users", "Wrong speaker…")]
+
+
+def line_menu(parent: QWidget, global_pos, speaker: str, text: str, emit) -> None:
+    """The quick actions of one line (transcript and History): emit(action, sp, text)."""
+    m = QMenu(parent)
+    for key, ic, title in LINE_ACTIONS:
+        m.addAction(theme.icon(ic, "TEXT_2", active="ON_ACCENT"), title,
+                    lambda k=key: emit(k, speaker, text))
+    m.exec(global_pos)
+
+
 class Transcript(QListWidget):
     """The lines read this session, oldest first, like a chat. Follows new lines unless
     the user has scrolled up (then a "Jump to latest" pill appears). Click a line to
     hear it again; filter by text or character."""
     replay = Signal(str, str)
+    line_action = Signal(str, str, str)      # action (LINE_ACTIONS), speaker, text
     MAX = 500
 
     def __init__(self):
@@ -394,6 +410,34 @@ class Transcript(QListWidget):
         d = it.data(_SPEAKER)
         if d:
             self.replay.emit(*d)
+
+    def contextMenuEvent(self, e):
+        """Right-click or the Menu key: replay, copy, bookmark, fix, wrong speaker."""
+        it = self.itemAt(e.pos()) if e.reason() == e.Reason.Mouse else self.currentItem()
+        d = it.data(_SPEAKER) if it is not None else None
+        if not d:
+            return
+        pos = e.globalPos() if e.reason() == e.Reason.Mouse else             self.viewport().mapToGlobal(self.visualItemRect(it).center())
+        line_menu(self, pos, d[0], d[1], self.line_action.emit)
+
+    def keyPressEvent(self, e):
+        it = self.currentItem()
+        d = it.data(_SPEAKER) if it is not None else None
+        if d and e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.replay.emit(*d)
+            return
+        if d and e.matches(QKeySequence.Copy):
+            self.line_action.emit("copy", *d)
+            return
+        super().keyPressEvent(e)
+
+    def rename_speaker(self, text: str, old: str, new: str) -> None:
+        """Wrong speaker: the line is now `new`'s."""
+        for i in range(self.count() - 1, -1, -1):
+            it = self.item(i)
+            if it.data(_SPEAKER) == (old, text):
+                it.setData(_SPEAKER, (new, text))
+                break
 
     def _at_end(self) -> bool:
         sb = self.verticalScrollBar()

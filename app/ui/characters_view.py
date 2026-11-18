@@ -34,6 +34,22 @@ __all__ = ["Avatar", "CharactersView", "CharacterCard", "CUSTOM", "voice_value"]
 
 
 SPEEDS = (0.8, 0.9, 1.0, 1.1, 1.2, 1.3)
+FILTERS = [("all", "All"), ("female", "Female"), ("male", "Male"),
+           ("unassigned", "Unassigned"), ("main", "Main")]
+MAIN_LINES = 20       # "Main characters": this many lines or more (like voice prep)
+
+
+def matches_filter(key: str, name: str, rec: dict) -> bool:
+    if key in ("female", "male"):
+        return rec.get("gender") == key
+    if key == "unassigned":          # nobody chose their voice or gender yet
+        return rec.get("gender", "unknown") == "unknown" or not (
+            rec.get("preset") or rec.get("voice_override"))
+    if key == "main":
+        return name != NARRATOR and int(rec.get("lines", 0)) >= MAIN_LINES
+    return True
+
+
 VOLUMES = (0.5, 0.7, 0.85, 1.0, 1.15, 1.3, 1.5)
 
 
@@ -213,6 +229,17 @@ class CharacterCard(QWidget):
         self.cb_volume.currentIndexChanged.connect(
             lambda _=0: self._field("volume", self.cb_volume.currentData()))
         form.addRow(form_label("Volume"), self.cb_volume)
+        crow = QHBoxLayout()
+        crow.setSpacing(8)
+        self.bt_colour = button("Choose…", tip="This character's colour in the transcript, "
+                                "History and the mini player", slot=self._pick_colour)
+        self.bt_colour_reset = button("Automatic", kind="ghost", tip="Back to the game's name "
+                                      "colour (or the gender colour)",
+                                      slot=lambda: self._field("colour", ""))
+        crow.addWidget(self.bt_colour)
+        crow.addWidget(self.bt_colour_reset)
+        crow.addStretch(1)
+        form.addRow(form_label("Colour"), crow)
         self.cb_mute = QCheckBox("Mute: show this character's lines, don't read them")
         self.cb_mute.toggled.connect(lambda on: self._field("muted", on))
         form.addRow(form_label("Mute"), self.cb_mute)
@@ -251,6 +278,14 @@ class CharacterCard(QWidget):
         self._loading = False
         self.update_rec(rec, {})
 
+    def _pick_colour(self):
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QColorDialog
+        c = QColorDialog.getColor(QColor(theme.char_colour(self._rec)), self,
+                                  f"{self.name}'s colour")
+        if c.isValid():
+            self._field("colour", c.name().upper())
+
     def set_emotion_master(self, on: bool):
         """Settings > Voice > Emotion: off disables the per-character switch."""
         self.cb_emotion.setEnabled(on)
@@ -277,6 +312,8 @@ class CharacterCard(QWidget):
         k = self.cb_volume.findData(float(rec.get("volume") or 1.0))
         self.cb_volume.setCurrentIndex(k if k >= 0 else self.cb_volume.findData(1.0))
         self.cb_mute.setChecked(bool(rec.get("muted")))
+        self._rec = rec
+        self.bt_colour_reset.setVisible(bool(rec.get("colour")))
         self.cb_emotion.setChecked(rec.get("emotion", True) is not False)
         for cb, key in ((self.cb_accent, "accent"), (self.cb_age, "age_override"),
                         (self.cb_pitch, "pitch"), (self.cb_style, "style"),
@@ -403,11 +440,23 @@ class CharactersView(QWidget):
                                    slot=self.merge_tagged.emit)
         self.b_merge_tags.hide()
         self._update_merge_button()
-        header.add(self.b_merge_tags, self.cb_group, None,
+        from .components import SegmentedControl
+        self.chips = SegmentedControl(FILTERS, "all")
+        self.chips.setAccessibleName("Show characters")
+        self.chips.changed.connect(self.set_filter)
+        header.add(self.b_merge_tags, self.chips, self.cb_group, None,
                    button("Refresh voices", "refresh-cw", "ghost",
                           "Reload your VoiceStudio and Windows voices", slot=self.refresh.emit),
                    button("Re-assign voices", "sparkles", tip="Give every character a fresh "
                           "voice that suits their gender and role", slot=self.reassign_all.emit))
+
+    filter_key = "all"
+
+    def set_filter(self, key: str):
+        """Filter chips: all / female / male / unassigned / main."""
+        self.filter_key = key
+        self.md.key_filter = None if key == "all" else             (lambda name: matches_filter(key, name, self._chars.get(name) or {}))
+        self.md.refilter()
 
     def _update_merge_button(self):
         if not hasattr(self, "b_merge_tags"):

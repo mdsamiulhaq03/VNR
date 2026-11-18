@@ -7,6 +7,8 @@ icons made with icon() re-colour themselves because they remember their colour *
 """
 from __future__ import annotations
 
+import re
+
 import hashlib
 import os
 import sys
@@ -208,6 +210,9 @@ def char_colour(rec: dict | None) -> str:
     """A character's colour: their name colour from the game when known, else their
     gender colour."""
     rec = rec or {}
+    own = rec.get("colour")                     # picked on the Cast page
+    if isinstance(own, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", own):
+        return own.upper()
     rgb = rec.get("name_colour")
     if isinstance(rgb, (list, tuple)) and len(rgb) >= 3:
         try:
