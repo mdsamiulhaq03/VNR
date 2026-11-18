@@ -1,12 +1,12 @@
 """Reusable building blocks of the VN Reader design system."""
 from __future__ import annotations
 
-from PySide6.QtCore import (QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
-                            Signal)
+from PySide6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt,
+                            QTimer, Signal)
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import (QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
-                               QLineEdit, QPushButton, QSizePolicy, QToolButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
+                               QLabel, QLayout, QLineEdit, QMenu, QPushButton, QSizePolicy,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
 from ..config import NARRATOR
@@ -122,12 +122,15 @@ def kbd(text: str) -> QLabel:
 
 def button(text: str = "", icon: str = "", kind: str = "", tip: str = "",
            slot=None, checkable: bool = False) -> QPushButton:
-    """kind: '' (secondary), 'primary', 'ghost', 'danger', 'icon'."""
+    """kind: '' (secondary), 'primary', 'ghost', 'danger' (red text), 'dangerSolid' (red
+    fill: a destructive confirm), 'icon'."""
     b = QPushButton(text)
     if kind:
         b.setObjectName(kind)
+    b.setAccessibleName((text or tip).strip())
     if icon:
-        col = {"primary": "ON_ACCENT", "danger": "DANGER", "ghost": "ACCENT"}.get(kind, "TEXT")
+        col = {"primary": "ON_ACCENT", "danger": "DANGER", "ghost": "ACCENT",
+               "dangerSolid": "ON_ACCENT"}.get(kind, "TEXT")
         b.setIcon(theme.icon(icon, col, 16))
         b.setIconSize(QSize(15, 15))
     if tip:
@@ -140,12 +143,16 @@ def button(text: str = "", icon: str = "", kind: str = "", tip: str = "",
 
 
 def icon_button(icon: str, tip: str = "", slot=None, checkable: bool = False,
-                size: int = 16) -> QPushButton:
+                size: int = 16, danger: bool = False) -> QPushButton:
+    """An icon-only button: always a tooltip and an accessible name (screen readers).
+    danger: red icon, red hover (delete / clear / remove)."""
     b = QPushButton()
-    b.setObjectName("icon")
-    b.setIcon(theme.icon(icon, "TEXT_2", size, active="TEXT"))
+    b.setObjectName("iconDanger" if danger else "icon")
+    b.setIcon(theme.icon(icon, "DANGER" if danger else "TEXT_2", size,
+                         active="DANGER" if danger else "TEXT"))
     b.setIconSize(QSize(size, size))
     b.setToolTip(tip)
+    b.setAccessibleName(tip.split("   ")[0].strip() or icon.replace("-", " "))
     b.setCheckable(checkable)
     b.setCursor(Qt.PointingHandCursor)
     b.setFocusPolicy(Qt.TabFocus)            # a click doesn't leave a focus ring behind
@@ -208,7 +215,10 @@ class SearchField(QLineEdit):
 
 
 class EmptyState(QWidget):
-    def __init__(self, icon: str, title: str, hint: str = ""):
+    """The one empty state: an icon, a title, one line of text and (optionally) one
+    action button."""
+
+    def __init__(self, icon: str, title: str, hint: str = "", action: str = "", slot=None):
         super().__init__()
         lay = QVBoxLayout(self)
         lay.setAlignment(Qt.AlignCenter)
@@ -226,7 +236,15 @@ class EmptyState(QWidget):
             lay.addWidget(w, 0, Qt.AlignHCenter)
         if not hint:
             h.hide()
+        self.title, self.hint = t, h
         self.action = None
+        if action:
+            self.set_action(action, slot)
+
+    def set_text(self, title: str, hint: str = ""):
+        self.title.setText(title)
+        self.hint.setText(hint)
+        self.hint.setVisible(bool(hint))
 
     def set_action(self, text: str, slot) -> QPushButton:
         """One clear next step under the hint."""
@@ -461,9 +479,14 @@ def confirm(parent, title: str, body: str, ok: str = "OK", destructive: bool = F
             icon: str = "") -> bool:
     d = Dialog(parent, title, body, icon or ("trash-2" if destructive else "circle-help"))
     d.add_button("Cancel", accept=False)
-    b = d.add_button(ok, "danger" if destructive else "primary")
+    b = d.add_button(ok, "dangerSolid" if destructive else "primary")
     b.setDefault(True)
     return d.exec() == QDialog.Accepted
+
+
+def confirm_destructive(parent, title: str, body: str, ok: str = "Delete") -> bool:
+    """Every delete / clear / remove asks first, with a red button naming the action."""
+    return confirm(parent, title, body, ok=ok, destructive=True)
 
 
 def prompt(parent, title: str, body: str, text: str = "", ok: str = "Save",
@@ -484,3 +507,393 @@ def info(parent, title: str, body: str, icon: str = "info"):
     d = Dialog(parent, title, body, icon)
     d.add_button("OK", "primary").setDefault(True)
     d.exec()
+
+
+# ------------------------------------------------------------- layout & text
+class ElidedLabel(QLabel):
+    """One line that never clips mid-word: it ends in "…" at a word boundary when too
+    narrow, and the full text is in the tooltip. mode: Qt.ElideRight, or Qt.ElideMiddle
+    for paths."""
+
+    def __init__(self, text: str = "", kind: str = "", mode=Qt.ElideRight):
+        super().__init__()
+        if kind:
+            self.setObjectName(kind)
+        self._full, self._mode = "", mode
+        # Asks for its whole text, shrinks (with "…") only when the layout must.
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.setText(text)
+
+    def setText(self, text: str):                    # noqa: N802 (Qt API)
+        self._full = text or ""
+        self._elide()
+
+    def text(self) -> str:
+        return self._full
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._elide()
+
+    def _pad(self) -> int:
+        """Horizontal frame + stylesheet padding around the text."""
+        return max(0, self.width() - self.contentsRect().width())
+
+    def _elide(self):
+        fm = self.fontMetrics()
+        w = max(0, self.contentsRect().width() - 2)
+        full = self._full
+        shown = full
+        if full and fm.horizontalAdvance(full) > w:
+            if self._mode == Qt.ElideMiddle:
+                shown = fm.elidedText(full, Qt.ElideMiddle, w)
+            else:
+                cut = fm.elidedText(full, Qt.ElideRight, w).rstrip("…")
+                if " " in cut and not full.startswith(cut + " "):
+                    cut = cut[:cut.rfind(" ")]       # end on a whole word
+                cut = cut.rstrip(" ,;:·-(")
+                shown = cut + "…" if cut else fm.elidedText(full, Qt.ElideRight, w)
+        QLabel.setText(self, shown)
+        self.setToolTip(full if shown != full else "")
+
+    def _extra(self) -> int:
+        m = self.contentsMargins()
+        pad = m.left() + m.right()
+        self.ensurePolished()
+        # stylesheet padding isn't in contentsMargins: measure it from the shown text
+        base = QLabel.sizeHint(self).width()
+        shown = self.fontMetrics().horizontalAdvance(QLabel.text(self))
+        return max(pad, base - shown) + 4
+
+    def sizeHint(self):
+        h = super().sizeHint()
+        return QSize(self.fontMetrics().horizontalAdvance(self._full) + self._extra(), h.height())
+
+    def minimumSizeHint(self):
+        fm = self.fontMetrics()
+        first = self._full.split(" ")[0] if self._full else ""
+        # room for a short word and the "…"
+        return QSize(min(fm.horizontalAdvance(first[:6] + "…"), 64) + self._extra(),
+                     super().sizeHint().height())
+
+
+def dot_icon(color: str, size: int = 10):
+    """A filled round dot as an icon (status lights), in a theme colour or role."""
+    from PySide6.QtGui import QIcon, QPixmap
+    dpr = 2
+    pm = QPixmap(size * dpr, size * dpr)
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(theme.resolve(color)))
+    p.drawEllipse(QRectF(1, 1, size - 2, size - 2))
+    p.end()
+    return QIcon(pm)
+
+
+class FlowLayout(QLayout):
+    """Wraps its items onto as many rows as the width needs (chips, badges). Never
+    makes its parent wider than it is."""
+
+    def __init__(self, parent=None, spacing: int = 8):
+        super().__init__(parent)
+        self._items: list = []
+        self._sp = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):                          # noqa: N802
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):                              # noqa: N802
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):                              # noqa: N802
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self):                    # noqa: N802
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):                      # noqa: N802
+        return True
+
+    def heightForWidth(self, w):                      # noqa: N802
+        return self._place(QRect(0, 0, w, 0), dry=True)
+
+    def setGeometry(self, r):                         # noqa: N802
+        super().setGeometry(r)
+        self._place(r, dry=False)
+
+    def sizeHint(self):                               # noqa: N802
+        return self.minimumSize()
+
+    def minimumSize(self):                            # noqa: N802
+        s = QSize(0, 0)
+        for it in self._items:
+            s = s.expandedTo(it.minimumSize())
+        m = self.contentsMargins()
+        return s + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def clear(self):
+        while self._items:
+            it = self._items.pop()
+            if it.widget():
+                it.widget().deleteLater()
+
+    def _place(self, r, dry: bool) -> int:
+        m = self.contentsMargins()
+        left = r.x() + m.left()
+        x, y = left, r.y() + m.top()
+        right = r.right() - m.right()
+        line = 0
+        for it in self._items:
+            wd = it.widget()
+            if wd is not None and wd.isHidden():
+                continue
+            hint = it.sizeHint()
+            w = min(hint.width(), max(10, right - left + 1))
+            if x + w - 1 > right and x > left:
+                x = left
+                y += line + self._sp
+                line = 0
+            if not dry:
+                it.setGeometry(QRect(QPoint(x, y), QSize(w, hint.height())))
+            x += w + self._sp
+            line = max(line, hint.height())
+        return y + line - r.y() + m.bottom()
+
+
+class GridFlow(QWidget):
+    """A responsive grid of cards (the desktop version of CSS repeat(auto-fill,
+    minmax(min_w, 1fr))): as many equal columns as fit, cards stretch to fill them,
+    never a horizontal scroll."""
+
+    def __init__(self, min_w: int = 240, spacing: int = 12):
+        super().__init__()
+        self.setObjectName("transparent")
+        self._min, self._sp = min_w, spacing
+        self.cards: list[QWidget] = []
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+
+    def add(self, w: QWidget):
+        w.setParent(self)
+        w.show()
+        self.cards.append(w)
+        self._relayout()
+
+    def clear(self):
+        for w in self.cards:
+            w.deleteLater()
+        self.cards = []
+        self._relayout()
+
+    def columns(self, width: int | None = None) -> int:
+        width = self.width() if width is None else width
+        return max(1, (width + self._sp) // (self._min + self._sp))
+
+    def hasHeightForWidth(self):                      # noqa: N802
+        return True
+
+    def heightForWidth(self, w):                      # noqa: N802
+        return self._layout(w, dry=True)
+
+    def sizeHint(self):                               # noqa: N802
+        return QSize(self._min, self._layout(max(self.width(), self._min), dry=True))
+
+    def minimumSizeHint(self):                        # noqa: N802
+        return QSize(min(self._min, 160), 0)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._relayout()
+
+    def _relayout(self):
+        h = self._layout(self.width(), dry=False)
+        if self.minimumHeight() != h:
+            self.setMinimumHeight(h)
+        self.updateGeometry()
+
+    def _layout(self, width: int, dry: bool) -> int:
+        vis = [c for c in self.cards if not c.isHidden()]
+        if not vis or width <= 0:
+            return 0
+        cols = self.columns(width)
+        cw = (width - self._sp * (cols - 1)) / cols
+        y = 0
+        for r in range(0, len(vis), cols):
+            row = vis[r:r + cols]
+            h = max(self._height(c, int(cw)) for c in row)
+            if not dry:
+                for i, c in enumerate(row):
+                    c.setGeometry(int(i * (cw + self._sp)), y, int(cw), h)
+            y += h + self._sp
+        return max(0, y - self._sp)
+
+    @staticmethod
+    def _height(c: QWidget, w: int) -> int:
+        """A card's height at width w (its layout's height-for-width when it has one)."""
+        lay = c.layout()
+        if lay is not None and lay.hasHeightForWidth():
+            return max(lay.heightForWidth(w), c.minimumSizeHint().height())
+        if c.hasHeightForWidth():
+            hw = c.heightForWidth(w)
+            if hw > 0:
+                return hw
+        return c.sizeHint().height()
+
+
+def chip(text: str, checkable: bool = False, tip: str = "", slot=None,
+         removable: bool = False) -> QPushButton:
+    """A small rounded tag. checkable: a filter chip. removable: shows ✕ (slot removes)."""
+    b = QPushButton(text + ("  ✕" if removable else ""))
+    b.setObjectName("chipBtn")
+    b.setCheckable(checkable)
+    b.setCursor(Qt.PointingHandCursor)
+    b.setAccessibleName(("Remove " if removable else "") + text)
+    if tip or removable:
+        b.setToolTip(tip or f"Remove {text}")
+    if slot:
+        b.clicked.connect(slot)
+    return b
+
+
+class Callout(QFrame):
+    """An inline note above a form: tone '' (info), 'warn' or 'danger'."""
+
+    def __init__(self, text: str, tone: str = "", icon: str = "info"):
+        super().__init__()
+        self.setObjectName("callout")
+        self.setProperty("tone", tone)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(10)
+        col = {"warn": "WARN", "danger": "DANGER"}.get(tone, "ACCENT")
+        lay.addWidget(IconLabel(icon, col, 16), 0, Qt.AlignTop)
+        self.text = label(text, "body", wrap=True)
+        lay.addWidget(self.text, 1)
+
+
+class Skeleton(QFrame):
+    """A placeholder block that gently pulses while something loads (still with
+    reduce motion)."""
+
+    def __init__(self, height: int = 14, width: int | None = None):
+        super().__init__()
+        self.setObjectName("skeleton")
+        self.setFixedHeight(height)
+        if width:
+            self.setFixedWidth(width)
+        self._fx = QGraphicsOpacityEffect(self)
+        self._fx.setOpacity(0.9)
+        self.setGraphicsEffect(self._fx)
+        self._anim = None
+        ms = theme.motion(900)
+        if ms:
+            a = QPropertyAnimation(self._fx, b"opacity", self)
+            a.setDuration(ms)
+            a.setStartValue(0.45)
+            a.setKeyValueAt(0.5, 0.95)
+            a.setEndValue(0.45)
+            a.setEasingCurve(QEasingCurve.InOutSine)
+            a.setLoopCount(-1)
+            self._anim = a
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._anim is not None:
+            self._anim.start()
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        if self._anim is not None:
+            self._anim.stop()
+
+
+class CollapsibleSection(QWidget):
+    """A titled section whose body folds away."""
+    toggled = Signal(bool)
+
+    def __init__(self, title: str, body: QWidget | None = None, open_: bool = True):
+        super().__init__()
+        self.setObjectName("transparent")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        head = QWidget()
+        head.setObjectName("collapseHead")
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(6)
+        self.btn = QPushButton(title)
+        self.btn.setObjectName("link")
+        self.btn.setCursor(Qt.PointingHandCursor)
+        self.btn.setAccessibleName(f"{title}: show or hide")
+        f = self.btn.font()
+        f.setWeight(QFont.DemiBold)
+        self.btn.setFont(f)
+        self.btn.clicked.connect(lambda: self.set_open(not self._open, emit=True))
+        hl.addWidget(self.btn)
+        hl.addStretch(1)
+        self.extra = QHBoxLayout()           # trailing widgets (legend, counts)
+        self.extra.setSpacing(8)
+        hl.addLayout(self.extra)
+        lay.addWidget(head)
+        self.body = body or QWidget()
+        lay.addWidget(self.body)
+        self._title = title
+        self._open = True
+        self.set_open(open_)
+
+    def set_open(self, on: bool, emit: bool = False):
+        self._open = on
+        self.body.setVisible(on)
+        self.btn.setIcon(theme.icon("chevron-down" if on else "chevron-right", "TEXT_2", 14))
+        self.btn.setToolTip(("Hide " if on else "Show ") + self._title.lower())
+        if emit:
+            self.toggled.emit(on)
+
+    def is_open(self) -> bool:
+        return self._open
+
+
+class SplitButton(QWidget):
+    """A main action with a ▾ for its variants (e.g. New voice ▾ Female / Male)."""
+
+    def __init__(self, text: str, icon: str = "", slot=None, kind: str = ""):
+        super().__init__()
+        self.setObjectName("transparent")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(1)
+        self.main = button(text, icon, kind, slot=slot)
+        self.more = QPushButton()
+        if kind:
+            self.more.setObjectName(kind)
+        self.more.setIcon(theme.icon("chevron-down", "ON_ACCENT" if kind == "primary"
+                                     else "TEXT", 14))
+        self.more.setFixedWidth(30)
+        self.more.setToolTip(f"{text}: more options")
+        self.more.setAccessibleName(f"{text}: more options")
+        self.more.setCursor(Qt.PointingHandCursor)
+        lay.addWidget(self.main)
+        lay.addWidget(self.more)
+        self.menu = QMenu(self)
+        self.more.clicked.connect(lambda: self.menu.exec(
+            self.more.mapToGlobal(self.more.rect().bottomLeft())))
+
+
+def toggle_switch(text: str = "", checked: bool = False, tip: str = "", slot=None) -> QCheckBox:
+    """An on/off switch (the themed QCheckBox draws as a switch)."""
+    c = QCheckBox(text)
+    c.setChecked(checked)
+    c.setCursor(Qt.PointingHandCursor)
+    c.setAccessibleName(text or tip)
+    if tip:
+        c.setToolTip(tip)
+    if slot:
+        c.toggled.connect(slot)
+    return c

@@ -1,0 +1,121 @@
+"""Acceptance checks for the whole window (the redesign's rules, every page):
+
+- no horizontal scrollbar on any pane at 1000, 1280 and 1920 px, light and dark;
+- every icon-only button has a tooltip and an accessible name (screen readers);
+- buttons that delete / clear / remove things look destructive (red).
+
+Pages are added to READY as their redesign phase lands; the checks then hold for them.
+"""
+import pytest
+from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea
+
+from app.ui import theme
+from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
+
+PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
+# Pages whose redesign phase is done (the button rules hold on them). The window chrome
+# (sidebar, status bar) is checked from phase 1 on.
+READY: set[str] = set()
+# Pages still known to scroll sideways until their phase fixes them (must shrink to empty).
+OVERFLOW_PENDING: set[str] = {"games"}
+WIDTHS = (1000, 1280, 1920)
+
+
+def _pump(app, n=6):
+    for _ in range(n):
+        app.processEvents()
+
+
+def _scrollbars(w) -> list[str]:
+    page = w.stack.currentWidget()
+    return [f"{type(a).__name__}:{a.objectName() or '-'}"
+            for a in page.findChildren(QAbstractScrollArea)
+            if a.isVisible() and a.horizontalScrollBar().isVisible()]
+
+
+def _unlabelled(root) -> list[str]:
+    out = []
+    for b in root.findChildren(QAbstractButton):
+        if b.text().strip() or not b.isVisibleTo(root):
+            continue
+        if not b.toolTip().strip() or not b.accessibleName().strip():
+            out.append(f"{b.objectName() or type(b).__name__} tip={b.toolTip()!r} "
+                       f"name={b.accessibleName()!r}")
+    return out
+
+
+@pytest.mark.parametrize("mode", ["dark", "light"])
+def test_no_horizontal_scrolling_on_any_page(win, app, mode):  # noqa: F811
+    theme.set_mode(mode, animate=False)
+    win.show()
+    bad = []
+    for width in WIDTHS:
+        win.resize(width, 760)
+        _pump(app)
+        for i, name in enumerate(PAGES):
+            win.tabs.setCurrentIndex(i)
+            _pump(app)
+            sb = _scrollbars(win)
+            if sb and name not in OVERFLOW_PENDING:
+                bad.append(f"{mode} {width}px {name}: {', '.join(sb)}")
+    theme.set_mode("dark", animate=False)
+    assert bad == []
+
+
+def test_window_chrome_buttons_are_labelled(win, app):  # noqa: F811
+    win.show()
+    win.resize(1000, 760)                    # narrow: the sidebar is icons only
+    _pump(app)
+    assert _unlabelled(win.sidebar) == []
+    assert _unlabelled(win.statusBar()) == []
+
+
+@pytest.mark.parametrize("name", PAGES)
+def test_icon_buttons_have_tooltips_and_names(win, app, name):  # noqa: F811
+    if name not in READY:
+        pytest.skip(f"{name}: its redesign phase hasn't landed yet")
+    win.show()
+    win.resize(1280, 800)
+    win.tabs.setCurrentIndex(PAGES.index(name))
+    _pump(app)
+    assert _unlabelled(win.stack.currentWidget()) == []
+
+
+def test_status_text_never_clips_mid_word(win, app):  # noqa: F811
+    win.show()
+    win.resize(1000, 760)
+    _pump(app)
+    long = "Voice 'Diane': trying again (whispery (1.2 s of breath in a 4.0 s take))"
+    win._status_msg(long)
+    _pump(app)
+    lbl = win.st_msg
+    shown = super(type(lbl), lbl).text()           # what is painted
+    assert lbl.text() == long                       # what it means
+    if shown != long:
+        assert shown.endswith("…")
+        head = shown[:-1]
+        assert long.startswith(head)
+        assert long[len(head)] in " ,;:·-(" or long[len(head) - 1] in " ,;:·-("
+        assert lbl.toolTip() == long
+
+
+def test_hotkey_hints_hide_instead_of_clipping(win, app):  # noqa: F811
+    win.show()
+    win.resize(1920, 760)
+    _pump(app)
+    wide = win.st_keys.isVisible()
+    win.resize(1000, 760)
+    _pump(app)
+    keys = win.st_keys
+    assert wide
+    assert (not keys.isVisible()) or keys.width() >= keys.sizeHint().width()
+
+
+def test_reading_state_pill_and_dot(win, app):  # noqa: F811
+    win._reading_look = None
+    win._update_reading_state()
+    assert win.pill_reading.text() == "Stopped"
+    win._status_msg("Couldn't make a stable voice for Mila: HTTP 500")
+    assert win._reading_state()[1] == "DANGER"
+    win._clear_status()
+    assert win._reading_state() == ("Stopped", "TEXT_3", False)

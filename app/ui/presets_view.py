@@ -151,7 +151,12 @@ class MasterDetail(QSplitter):
         self._factories: dict = {}       # key -> callable building the detail on first use
         self._items: dict = {}
         if theme.notifier is not None:
-            theme.notifier.changed.connect(lambda _m: self.retheme())
+            # A bound method of this widget (not a lambda): Qt disconnects it when the
+            # widget is destroyed, so closed windows don't linger on the theme signal.
+            theme.notifier.changed.connect(self._on_theme)
+
+    def _on_theme(self, _mode: str):
+        self.retheme()
 
     def clear_all(self):
         self.list.clear()

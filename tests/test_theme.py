@@ -38,11 +38,15 @@ def _close(a: QColor, hex_: str, tol: int = 40) -> bool:
 
 def test_tokens_and_stylesheet_follow_the_theme(app):
     theme.set_mode("light", animate=False)
-    assert theme.MODE == "light" and theme.BG == "#F5F5F7" and theme.TEXT == "#1D1D1F"
-    assert theme.ACCENT == "#007AFF" and "#F5F5F7" in app.styleSheet()
+    assert theme.MODE == "light" and theme.BG == "#F5F6F8" and theme.TEXT == "#12141A"
+    assert theme.ACCENT == "#3B82F6" and "#F5F6F8" in app.styleSheet()
     theme.set_mode("dark", animate=False)
-    assert theme.MODE == "dark" and theme.PANEL == "#1C1C1E" and theme.ACCENT == "#0A84FF"
-    assert "#1C1C1E" in app.styleSheet()
+    assert theme.MODE == "dark" and theme.BG == "#0E0E11" and theme.PANEL == "#16161A"
+    assert theme.CARD == "#1D1D22" and theme.ACCENT == "#3B82F6"
+    assert "#16161A" in app.styleSheet()
+    # no pure black anywhere in either theme
+    for mode in ("light", "dark"):
+        assert "#000000" not in theme.PALETTES[mode].values()
 
 
 def test_icons_recolour_after_a_switch(app):
@@ -72,7 +76,7 @@ def test_theme_choice_is_saved(win, app):
     assert theme.MODE == "light" and win.cfg.settings.theme == "light"
     saved = json.loads(Path(win.cfg.path).read_text("utf-8"))
     assert saved["theme"] == "light"
-    assert win.seg_theme.value() == "light" and win.settings_view.seg_theme.value() == "light"
+    assert win.settings_view.seg_theme.value() == "light"     # the one theme control
     win._set_theme("dark")
 
 

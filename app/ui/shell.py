@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPus
                                QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import theme
-from .components import Dot, IconLabel, icon_button, label
+from .components import Dot, ElidedLabel, IconLabel, icon_button, label
 
 SIDEBAR_W, SIDEBAR_MINI = 208, 56
 
@@ -21,6 +21,7 @@ class NavButton(QPushButton):
         self._icon, self._text, self._sc = icon, text, shortcut
         self.setIconSize(QSize(16, 16))
         self.setToolTip(f"{text}   {shortcut}")
+        self.setAccessibleName(text)
         self._update_icon()
         self.toggled.connect(lambda _on: self._update_icon())
 
@@ -112,31 +113,54 @@ class Sidebar(QWidget):
 
 
 class PageHeader(QWidget):
-    """Top toolbar of a page: title on the left, contextual actions on the right."""
+    """Top bar of every page, 56 px: title (and a smaller subtitle under it) on the left,
+    actions on the right in a fixed order: the one primary button, then secondary
+    buttons, then icon buttons (tooltips), destructive ones last."""
 
     def __init__(self, title: str, subtitle: str = ""):
         super().__init__()
         self.setObjectName("toolbar")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setFixedHeight(52)
+        self.setFixedHeight(theme.HEADER_H)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 0, 14, 0)
+        lay.setContentsMargins(24, 0, 16, 0)
         lay.setSpacing(8)
-        self.title = label(title, "pageTitle")
-        lay.addWidget(self.title)
-        self.subtitle = label(subtitle, "mono")
-        lay.addWidget(self.subtitle)
+        head = QVBoxLayout()
+        head.setSpacing(0)
+        head.addStretch(1)
+        self.title = ElidedLabel(title, "pageTitle")
+        self.title.setMinimumWidth(80)
+        head.addWidget(self.title)
+        self.subtitle = ElidedLabel(subtitle, "pageSubtitle")
+        head.addWidget(self.subtitle)
+        head.addStretch(1)
         if not subtitle:
             self.subtitle.hide()
-        lay.addStretch(1)
-        self.actions = lay
+        lay.addLayout(head, 1)
+        self.actions = lay                       # (callers that insert widgets themselves)
+        self._groups = {}
+        for k in ("primary", "secondary", "icon", "danger"):
+            g = QHBoxLayout()
+            g.setSpacing(4 if k in ("icon", "danger") else 8)
+            lay.addLayout(g)
+            self._groups[k] = g
+
+    @staticmethod
+    def kind_of(w: QWidget) -> str:
+        n = w.objectName()
+        if n in ("primary", "dangerSolid"):
+            return "primary"
+        if n == "iconDanger":
+            return "danger"
+        if n == "icon":
+            return "icon"
+        return "secondary"
 
     def add(self, *widgets):
         for w in widgets:
             if w is None:
-                self.actions.addSpacing(6)
-            else:
-                self.actions.addWidget(w)
+                continue                          # spacing comes from the groups
+            self._groups[self.kind_of(w)].addWidget(w)
 
     def set_subtitle(self, text: str):
         self.subtitle.setText(text)
@@ -246,15 +270,17 @@ class StatusSegment(QWidget):
         if icon:
             self.ic = IconLabel(icon, "TEXT_2", 12)
             lay.addWidget(self.ic)
-        self.text = QLabel(text)
-        lay.addWidget(self.text)
+        self.text = ElidedLabel(text)
+        self.text.setMinimumWidth(30)
+        lay.addWidget(self.text, 1)
         self._clickable = False
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
 
     def set(self, text: str, color: str | None = None, pulse: bool = False, tip: str = ""):
         self.text.setText(text)
         if self.dot is not None and color:
             self.dot.set_color(color, pulse)
-        self.setToolTip(tip)
+        self.setToolTip(tip or (text if self.text.toolTip() else ""))
 
     def set_clickable(self, on: bool = True):
         self._clickable = on

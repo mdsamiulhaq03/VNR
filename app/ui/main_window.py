@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout,
@@ -41,8 +41,9 @@ from ..voice_prep import VoicePrep
 from . import theme
 from .characters_view import CUSTOM, CharactersView
 from .components import info as info_dialog
-from .components import (Avatar, ColorDot, Dialog, IconLabel, SegmentedControl, button,
-                         confirm, hline, icon_button, label, prompt, section, set_tone)
+from .components import (Avatar, ColorDot, Dialog, ElidedLabel, IconLabel, SegmentedControl,
+                         button, confirm, confirm_destructive, dot_icon, hline, icon_button,
+                         label, prompt, section, set_tone)
 from .dashboard import (AreaPreview, CastList, LevelMeter, ProgressEdge, StatsLabel, Toast,
                         Transcript, character_menu, fade_in, match_sentence, sentence_html,
                         stats_chips)
@@ -285,42 +286,46 @@ class MainWindow(QMainWindow):
         self.game_box = QWidget()
         self.game_box.setObjectName("transparent")
         gl = QVBoxLayout(self.game_box)
-        gl.setContentsMargins(2, 6, 2, 6)
-        gl.setSpacing(4)
-        gl.addWidget(section("Game"))
-        gr = QHBoxLayout()
-        gr.setSpacing(4)
-        self.cb_recent = QComboBox()
-        self.cb_recent.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.cb_recent.setMinimumContentsLength(8)
-        self.cb_recent.setToolTip("Switch game: restores its window, reading areas and "
-                                  "characters")
-        self.cb_recent.activated.connect(self._recent_chosen)
-        gr.addWidget(self.cb_recent, 1)
-        gr.addWidget(icon_button("play", "Play: start the game", lambda: self._launch_game(),
+        gl.setContentsMargins(2, 8, 2, 8)
+        gl.setSpacing(6)
+        gh = QHBoxLayout()
+        gh.setSpacing(2)
+        gh.addWidget(section("Game"), 1)
+        gh.addWidget(icon_button("play", "Play: start the game", lambda: self._launch_game(),
                                  size=15))
         b_gmenu = icon_button("ellipsis", "Game actions", size=15)
         b_gmenu.clicked.connect(lambda: self._game_menu(b_gmenu))
-        gr.addWidget(b_gmenu)
-        gl.addLayout(gr)
+        gh.addWidget(b_gmenu)
+        gl.addLayout(gh)
+        # The full name (the whole row is the picker; elided with a tooltip if long).
+        self.cb_recent = QComboBox()
+        self.cb_recent.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cb_recent.setMinimumContentsLength(4)
+        self.cb_recent.setIconSize(QSize(18, 18))
+        self.cb_recent.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cb_recent.setAccessibleName("Current game")
+        self.cb_recent.activated.connect(self._recent_chosen)
+        self.cb_recent.currentIndexChanged.connect(lambda _i: self._game_tip())
+        gl.addWidget(self.cb_recent)
         self.sidebar.bottom.addWidget(self.game_box)
         self.sidebar.bottom.addWidget(hline())
         self.sidebar.bottom.addSpacing(4)
         self.sidebar.add("settings", "Settings", "Ctrl+,", bottom=True)
-        # Appearance: Light / Dark / System (an icon that cycles when the sidebar is narrow).
-        self.seg_theme = SegmentedControl(
-            [("light", ""), ("dark", ""), ("system", "")], s.theme,
-            icons={"light": "sun", "dark": "moon", "system": "monitor"})
-        for k, tip in (("light", "Light"), ("dark", "Dark"), ("system", "Match Windows")):
-            self.seg_theme._btns[k].setToolTip(f"Appearance: {tip}")
-        self.seg_theme.changed.connect(self._set_theme)
+        # Reading status (Stopped / Reading / Paused); the theme lives in Settings.
+        self.pill_reading = QPushButton("Stopped")
+        self.pill_reading.setObjectName("statusPill")
+        self.pill_reading.setCursor(Qt.PointingHandCursor)
+        self.pill_reading.setAccessibleName("Reading status")
+        self.pill_reading.clicked.connect(self._toggle_ocr)
         self.sidebar.bottom.addSpacing(6)
-        self.sidebar.bottom.addWidget(self.seg_theme)
-        self.b_theme_cycle = icon_button("monitor", "Appearance", self._cycle_theme, size=15)
-        self.sidebar.bottom.addWidget(self.b_theme_cycle, 0, Qt.AlignHCenter)
-        self.sidebar.compact_hide = [self.game_box, self.seg_theme]
-        self.sidebar.compact_show = [self.b_theme_cycle]
-        self._update_theme_cycle()
+        self.sidebar.bottom.addWidget(self.pill_reading)
+        self.dot_reading = icon_button("circle", "Stopped: click to start reading",
+                                       self._toggle_ocr, size=12)
+        self.sidebar.bottom.addWidget(self.dot_reading, 0, Qt.AlignHCenter)
+        self.sidebar.compact_hide = [self.game_box, self.pill_reading]
+        self.sidebar.compact_show = [self.dot_reading]
+        self._reading_look = None
+        self._update_reading_state()
 
         # ---- pages
         self.read_page = self._build_read_page()
@@ -467,12 +472,20 @@ class MainWindow(QMainWindow):
         self.st_ocr = StatusSegment("scan-text")
         self.st_src = StatusSegment("book-open")
         self.st_vs = StatusSegment(dot=True)
-        self.st_msg = QLabel("")
+        # Left: state, game, OCR engine, text source (+ VoiceStudio). Middle: one activity
+        # message, elided on a word, full text in its tooltip. Right: hotkey hints, hidden
+        # whole when they don't fit (never clipped).
+        self.st_msg = ElidedLabel("")
         self.st_keys = QLabel("")
         for w in (self.st_state, self.st_game, self.st_ocr, self.st_src, self.st_vs):
             sb.addWidget(w)
+        self.st_game.text.setMaximumWidth(200)
+        self.st_vs.text.setMaximumWidth(170)
         sb.addWidget(self.st_msg, 1)
         sb.addPermanentWidget(self.st_keys)
+        self._msg_tone = ""
+        self._reading_look = None                  # paint the state segment now it exists
+        self._update_reading_state()
         self.st_vs.set("VoiceStudio…", "TEXT_3")
         self.st_vs.set_clickable(True)
         self.st_vs.clicked.connect(self._vs_menu)
@@ -491,35 +504,62 @@ class MainWindow(QMainWindow):
         self.cfg.settings.theme = pref
         self.cfg.save()
         theme.set_mode(pref)
-        if self.seg_theme.value() != pref:
-            self.seg_theme.set_value(pref)
         if hasattr(self, "settings_view") and hasattr(self.settings_view, "seg_theme"):
             self.settings_view.seg_theme.set_value(pref)
-        self._update_theme_cycle()
 
     def _on_theme_changed(self, _mode: str):
         """Things built from colour values (rich text) are rebuilt in the new theme."""
         self._update_checklist()
         self._update_timer()
-        self._update_theme_cycle()
+        self._reading_look = None
+        self._update_reading_state()
         if hasattr(self, "_last_shown"):
             self._show_line(*self._last_shown)
+
+    # ---- reading status: sidebar pill + status bar dot ----
+    def _reading_state(self) -> tuple[str, str, bool]:
+        """(label, colour role, pulse): grey stopped, green reading, amber paused /
+        working, red error (the last status message was an error)."""
+        if not getattr(self, "ocr", None) or not self.ocr.running:
+            state = ("Stopped", "TEXT_3", False)
+        elif getattr(self.player, "paused", False) or getattr(self, "_auto_paused", False):
+            state = ("Paused", "WARN", False)
+        else:
+            state = ("Reading", "OK", True)
+        tone = getattr(self, "_msg_tone", "")
+        if tone == "error":
+            return state[0], "DANGER", False
+        if tone == "working" and state[0] == "Reading":
+            return state[0], "WARN", True
+        return state
+
+    def _update_reading_state(self):
+        if not hasattr(self, "pill_reading"):
+            return
+        text, role, pulse = self._reading_state()
+        look = (text, role, pulse, theme.MODE)
+        if look == self._reading_look:
+            return
+        self._reading_look = look
+        key = self.cfg.settings.hotkeys.get("toggle", "")
+        tip = (f"{text}: click to {'stop' if text != 'Stopped' else 'start'} reading"
+               + (f" ({key})" if key else ""))
+        self.pill_reading.setText(text)
+        self.pill_reading.setIcon(dot_icon(role, 9))
+        self.pill_reading.setToolTip(tip)
+        self.dot_reading.setIcon(dot_icon(role, 11))
+        self.dot_reading.setToolTip(tip)
+        if hasattr(self, "st_state"):
+            self.st_state.set(text, theme.resolve(role), pulse=pulse)
+
+    def _game_tip(self):
+        name = self.cb_recent.currentText()
+        self.cb_recent.setToolTip(f"{name}\nSwitch game: restores its window, reading areas "
+                                  "and characters" if name else "Switch game")
 
     def showEvent(self, e):
         super().showEvent(e)
         QTimer.singleShot(0, lambda: self.centralWidget() and self.centralWidget().setFocus())
-
-    def _cycle_theme(self):
-        order = ["light", "dark", "system"]
-        cur = self.cfg.settings.theme if self.cfg.settings.theme in order else "system"
-        self._set_theme(order[(order.index(cur) + 1) % 3])
-
-    def _update_theme_cycle(self):
-        pref = self.cfg.settings.theme
-        ic = {"light": "sun", "dark": "moon"}.get(pref, "monitor")
-        self.b_theme_cycle.setIcon(theme.icon(ic, "TEXT_2", 15, active="TEXT"))
-        self.b_theme_cycle.setToolTip({"light": "Appearance: Light", "dark": "Appearance: Dark"}
-                                      .get(pref, "Appearance: match Windows"))
 
     def resizeEvent(self, e):
         """Narrow windows: collapse the sidebar to icons and drop secondary text, so the
@@ -534,8 +574,21 @@ class MainWindow(QMainWindow):
             self.sidebar.set_compact(want)
         if hasattr(self, "lbl_stats"):
             self.lbl_stats.setVisible(w >= 1180)
+        self._fit_status_keys()
         if hasattr(self, "toast") and self.toast.isVisible():
             self.toast.move(self.toast.target())
+
+    def _fit_status_keys(self):
+        """Hotkey hints show only when the whole line fits next to the message."""
+        if not hasattr(self, "st_keys"):
+            return
+        sb = self.statusBar()
+        need = self.st_keys.sizeHint().width()
+        used = sum(w.sizeHint().width() for w in (self.st_state, self.st_game, self.st_ocr,
+                                                   self.st_src, self.st_vs) if w.isVisible())
+        fits = sb.width() - used - need - 40 >= 220      # leave the message some room
+        if self.st_keys.isVisible() != fits:
+            self.st_keys.setVisible(fits)
 
     def _game_menu(self, anchor):
         m = QMenu(self)
@@ -1291,9 +1344,7 @@ class MainWindow(QMainWindow):
             self.btn_ocr.style().polish(self.btn_ocr)
         self.btn_ocr.setIcon(theme.icon("square" if running else "play",
                                         "TEXT" if running else "ON_ACCENT", 15))
-        if hasattr(self, "st_state"):
-            self.st_state.set("Reading" if running else "Stopped",
-                              theme.OK if running else theme.TEXT_3, pulse=running)
+        self._update_reading_state()
         if hasattr(self, "tray"):
             self.tray.update_state()
         self._update_chat_head()
@@ -2333,6 +2384,7 @@ class MainWindow(QMainWindow):
     def _update_now_playing(self):
         """Highlight the sentence being spoken and move the progress line (every 200 ms;
         it only reads the player's position)."""
+        self._update_reading_state()          # paused / resumed (cheap: only on change)
         if not hasattr(self, "progress") or not getattr(self, "_shown_parts", None):
             return
         tag, frac = self.player.current()
@@ -2892,6 +2944,7 @@ class MainWindow(QMainWindow):
                   ("stop", "stop"), ("advance", "auto-advance"), ("areas", "areas"))
                  if hk.get(a)]
         self.lbl_keys.setText("   ".join(parts) if parts else "")
+        self._fit_status_keys()
         key = hk.get("areas")
         if hasattr(self, "btn_areas"):
             self.btn_areas.setToolTip("Pick name + dialogue areas from the game" +
@@ -3087,11 +3140,35 @@ class MainWindow(QMainWindow):
             applog.log("app", msg, "error" if "error" in low or "failed" in low else "info")
         if not hasattr(self, "st_msg"):
             return
-        self.st_msg.setText(msg)
-        self.st_msg.setToolTip(msg)
+        try:
+            self.st_msg.setText(msg)
+        except RuntimeError:                      # the window is closing
+            return
+        self._msg_tone = self._tone_of(msg)
+        self._update_reading_state()
         self._msg_token = getattr(self, "_msg_token", 0) + 1
         t = self._msg_token
-        QTimer.singleShot(ms, lambda: t == self._msg_token and self.st_msg.setText(""))
+        # The window owns the timer: it's dropped if the window goes first.
+        QTimer.singleShot(ms, self, lambda: t == self._msg_token and self._clear_status())
+
+    def _clear_status(self):
+        try:
+            self.st_msg.setText("")
+        except RuntimeError:
+            return
+        self._msg_tone = ""
+        self._update_reading_state()
+
+    @staticmethod
+    def _tone_of(msg: str) -> str:
+        """'error' / 'working' (retrying, preparing, starting) / '' for the status dot."""
+        low = (msg or "").lower()
+        if any(w in low for w in ("error", "failed", "couldn't", "unreachable", "offline")):
+            return "error"
+        if any(w in low for w in ("trying again", "retrying", "preparing", "starting",
+                                  "making", "waiting for")):
+            return "working"
+        return ""
 
     def _toast(self, msg: str, color: str = ""):
         """A short pop-up message (also in the status bar; a tray balloon when hidden)."""
