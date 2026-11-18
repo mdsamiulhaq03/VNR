@@ -611,7 +611,8 @@ QLabel#areaPreview {{ background: {ELEVATED}; border: 1px solid {BORDER};
     border-radius: {RADIUS_LG}px; color: {TEXT_2}; }}
 QLabel#dropArea {{ border: 1.5px dashed {BORDER_HOVER}; border-radius: {RADIUS_LG}px;
     background: {PANEL}; color: {TEXT_2}; }}
-QLabel#dropArea[hover="true"] {{ border-color: {ACCENT}; background: {ACCENT_SOFT}; color: {ACCENT}; }}
+QLabel#dropArea[filled="true"] {{ border: 1px solid {BORDER}; background: {ELEVATED}; }}
+QLabel#dropArea[hover="true"] {{ border: 1.5px dashed {ACCENT}; background: {ACCENT_SOFT}; color: {ACCENT}; }}
 QLabel#swatch {{ border: 1px solid {BORDER_HOVER}; border-radius: 6px; }}
 QLabel#swatch[empty="true"] {{ border: 1px dashed {BORDER_HOVER}; background: transparent; }}
 QWidget#navPane {{ background: {PANEL}; border: none; border-right: 1px solid {BORDER}; }}

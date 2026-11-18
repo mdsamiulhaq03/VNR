@@ -162,6 +162,12 @@ class FixupsView(QWidget):
             self._save()
             self.table.editItem(self.table.item(row, 0))
 
+    def add_rule_for(self, word: str):
+        """A new rule for this word (from the Screenshot page), ready to edit."""
+        word = (word or "").strip()
+        self._add_row({"find": word, "replace": word, "whole_word": True,
+                       "case_sensitive": False})
+
     def _add_from_selection(self):
         word = (self.selection_getter() or "").strip()
         self._add_row({"find": word, "replace": word, "whole_word": True,

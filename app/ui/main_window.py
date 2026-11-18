@@ -334,6 +334,8 @@ class MainWindow(QMainWindow):
         self.shots = ScreenshotView(lambda: self.game)
         self.shots.read_request.connect(self._read_screenshot)
         self.shots.replay.connect(self._speak)
+        self.shots.fixup_requested.connect(self._fixup_from_screenshot)
+        self.shots.game_chip_clicked.connect(self._pick_game_menu)
         self.bridge.shot.connect(self._on_shot)
         self.bridge.line_done.connect(self._shot_spoken)
         shots_page = Page("Screenshot")
@@ -2291,6 +2293,26 @@ class MainWindow(QMainWindow):
             except Exception as e:
                 self.bridge.shot.emit(img, None, str(e))
         threading.Thread(target=work, name="screenshot", daemon=True).start()
+
+    def _fixup_from_screenshot(self, word: str):
+        self.tabs.setCurrentWidget(self.fixups)
+        self.fixups.add_rule_for(word)
+
+    def _pick_game_menu(self, pos):
+        """A menu of the games (the Screenshot page's game chip): read as another game."""
+        m = QMenu(self)
+        for i in range(self.cb_recent.count()):
+            name = self.cb_recent.itemData(i)
+            if not name:
+                continue
+            a = m.addAction(self.cb_recent.itemIcon(i), self.cb_recent.itemText(i),
+                            lambda n=name: self._switch_game(n))
+            a.setCheckable(True)
+            a.setChecked(name == self.game)
+        if not m.actions():
+            m.addAction("No games yet").setEnabled(False)
+        m.exec(pos)
+        self.shots.refresh_game()
 
     def _warm_shot_engine(self):
         """Start the whole-screenshot OCR engine in the background (~3 s, once), so the

@@ -1,19 +1,28 @@
-"""Screenshot tab: drop or paste a screenshot and it's read aloud by itself."""
+"""Screenshot tab: drop or paste a screenshot and it's read aloud by itself.
+
+Before any image: a compact drop zone, and the screenshots read this session as a strip
+of thumbnails (kept in memory only, never written to disk). With an image: a split view,
+the screenshot with the name and dialogue boxes outlined on the left, and the speaker
+and line (editable) on the right, with Read again, Copy text and Add fix-up.
+"""
 from __future__ import annotations
 
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPen, QShortcut
-from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QPushButton,
-                               QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
+                               QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import theme
-from .components import Avatar, button, icon_button, label, section
+from .components import (Avatar, ElidedLabel, EmptyState, Skeleton, button, chip, label,
+                         section)
 from .settings_view import pil_to_pixmap
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tif", ".tiff"}
+RECENT_MAX = 12            # screenshots kept (in memory) for the Recent strip
 
 
 def qimage_to_pil(qimg) -> Image.Image | None:
@@ -28,15 +37,20 @@ def qimage_to_pil(qimg) -> Image.Image | None:
 
 
 class DropZone(QLabel):
-    """Shows the screenshot (with the found name/dialogue outlined) and accepts drops."""
+    """Accepts dropped screenshots. Empty: an invitation to drop or paste. With an image:
+    the screenshot with the found name / dialogue outlined in their area colours."""
     dropped = Signal(list)          # [PIL images]
 
-    def __init__(self):
+    def __init__(self, compact: bool = False):
         super().__init__()
         self.setAcceptDrops(True)
         self.setAlignment(Qt.AlignCenter)
-        self.setMinimumHeight(260)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setMinimumHeight(180 if compact else 240)
+        self.setSizePolicy(QSizePolicy.Expanding,
+                           QSizePolicy.Fixed if compact else QSizePolicy.Expanding)
+        if compact:
+            self.setFixedHeight(200)
+        self.setAccessibleName("Drop a screenshot here")
         self._img: Image.Image | None = None
         self._boxes: list = []
         self._name_box = None
@@ -45,7 +59,6 @@ class DropZone(QLabel):
 
     def _empty(self):
         self.setText("")
-        self._empty_mode = True
         self._style()
         self.update()
 
@@ -57,18 +70,21 @@ class DropZone(QLabel):
         p.setRenderHint(QPainter.Antialiasing)
         cx, cy = self.width() / 2, self.height() / 2
         pm = theme.pixmap("image-plus", "ACCENT" if self._hover else "TEXT_2", 28)
-        p.drawPixmap(int(cx - 14), int(cy - 52), pm)
+        p.drawPixmap(int(cx - 14), int(cy - 50), pm)
         f = p.font()
-        f.setPointSizeF(11)
+        f.setPixelSize(theme.FS_MD)
+        f.setWeight(f.Weight.DemiBold)
         p.setFont(f)
         p.setPen(QColor(theme.TEXT))
-        p.drawText(QRectF(0, cy - 14, self.width(), 24), Qt.AlignCenter,
+        p.drawText(QRectF(0, cy - 12, self.width(), 24), Qt.AlignCenter,
                    "Drop a screenshot, or press Ctrl+V")
-        f.setPointSizeF(9)
+        f.setPixelSize(theme.FS_SM)
+        f.setWeight(f.Weight.Normal)
         p.setFont(f)
         p.setPen(QColor(theme.TEXT_2))
-        p.drawText(QRectF(0, cy + 12, self.width(), 20), Qt.AlignCenter,
-                   "Take one with Win+Shift+S or PrtScn. It's read aloud by itself.")
+        p.drawText(QRectF(0, cy + 14, self.width(), 20), Qt.AlignCenter,
+                   "Take one with Win+Shift+S or PrtScn: it's read aloud by itself. "
+                   "Several at once are read in order.")
         p.end()
 
     def _style(self):
@@ -100,6 +116,8 @@ class DropZone(QLabel):
     def show_image(self, img: Image.Image, boxes=None, name_box=None):
         self._img, self._boxes, self._name_box = img, list(boxes or []), name_box
         self.setText("")
+        self.setProperty("filled", True)          # a solid frame around a screenshot
+        self._style()
         self._render()
 
     def resizeEvent(self, e):
@@ -123,7 +141,7 @@ class DropZone(QLabel):
             bh, top, left, bw = b
             if not bw:
                 continue
-            p.setPen(QPen(QColor(theme.DIALOGUE), 1.5))
+            p.setPen(QPen(QColor(theme.DIALOGUE), 2))
             p.drawRoundedRect(QRectF((left - 3) * k, (top - 3) * k, (bw + 6) * k, (bh + 6) * k),
                               4, 4)
         p.end()
@@ -146,9 +164,17 @@ def images_from_mime(md) -> list[Image.Image]:
     return out
 
 
+def _thumb(img: Image.Image, h: int = 72) -> QIcon:
+    t = img.copy()
+    t.thumbnail((int(h * 16 / 9), h))
+    return QIcon(pil_to_pixmap(t))
+
+
 class ScreenshotView(QWidget):
     read_request = Signal(object)      # PIL image -> MainWindow reads and speaks it
     replay = Signal(str, str)          # speaker, text
+    fixup_requested = Signal(str)      # a word to add a pronunciation fix for
+    game_chip_clicked = Signal(object)  # global position: pick another game
 
     def __init__(self, game_getter):
         super().__init__()
@@ -156,73 +182,170 @@ class ScreenshotView(QWidget):
         self._queue: list[Image.Image] = []
         self.busy = False
         self._last = ("", "")
+        self._recent: list[dict] = []          # {"img", "result", "speaker", "text"}
         self.setObjectName("page")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(12)
-        self.lbl_game = label("", "mono")
+        lay.setContentsMargins(24, 16, 24, 16)
+        lay.setSpacing(16)
+        self.game_chip = chip("", tip="Characters, voices and word memory of this game are "
+                                      "used. Click to read as another game.")
+        self.game_chip.clicked.connect(lambda: self.game_chip_clicked.emit(
+            self.game_chip.mapToGlobal(self.game_chip.rect().bottomLeft())))
 
+        self.stack = QStackedWidget()
+        lay.addWidget(self.stack, 1)
+
+        # ---- before any image: compact drop zone + recent screenshots
+        start = QWidget()
+        start.setObjectName("transparent")
+        sl = QVBoxLayout(start)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(16)
+        self.zone_start = DropZone(compact=True)
+        self.zone_start.dropped.connect(self.add_images)
+        sl.addWidget(self.zone_start)
+        self.recent_title = section("Recent screenshots")
+        sl.addWidget(self.recent_title)
+        self.recent_row = QHBoxLayout()
+        self.recent_row.setSpacing(8)
+        self.recent_row.addStretch(1)
+        rw = QWidget()
+        rw.setObjectName("transparent")
+        rw.setLayout(self.recent_row)
+        rs = QScrollArea()
+        rs.setObjectName("clear")
+        rs.setWidget(rw)
+        rs.setWidgetResizable(True)
+        rs.setFrameShape(QFrame.NoFrame)
+        rs.setFixedHeight(104)
+        rs.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.recent_scroll = rs
+        sl.addWidget(rs)
+        self.recent_empty = label("Screenshots you read this session show up here (they're "
+                                  "kept in memory only, never saved).", "muted", wrap=True)
+        sl.addWidget(self.recent_empty)
+        sl.addStretch(1)
+        self.stack.addWidget(start)
+
+        # ---- with an image: image | result
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(12)
+        split.setStyleSheet("QSplitter::handle { background: transparent; }")   # a gap
         self.zone = DropZone()
         self.zone.dropped.connect(self.add_images)
-        lay.addWidget(self.zone, 1)
-
+        split.addWidget(self.zone)
         res = QFrame()
         res.setObjectName("panel")
+        res.setMinimumWidth(300)
+        res.setMaximumWidth(520)          # the screenshot gets the room
         rl = QVBoxLayout(res)
-        rl.setContentsMargins(16, 12, 16, 12)
+        rl.setContentsMargins(16, 16, 16, 16)
+        rl.setSpacing(10)
         who = QHBoxLayout()
         who.setSpacing(10)
-        self.av = Avatar("?", 30)
+        self.av = Avatar("?", 32)
         who.addWidget(self.av)
-        self.lbl_speaker = QLabel("No screenshot read yet")
-        self.lbl_speaker.setObjectName("speaker")
-        who.addWidget(self.lbl_speaker, 1)
-        self.lbl_method = label("", "mono")
-        who.addWidget(self.lbl_method)
+        self.ed_speaker = QLineEdit()
+        self.ed_speaker.setObjectName("titleEdit")
+        self.ed_speaker.setPlaceholderText("Speaker")
+        self.ed_speaker.setAccessibleName("Speaker")
+        self.ed_speaker.setToolTip("Who says it: edit if it was read wrong")
+        who.addWidget(self.ed_speaker, 1)
         rl.addLayout(who)
-        self.lbl_text = QLabel("")
-        self.lbl_text.setObjectName("dialogue")
-        self.lbl_text.setWordWrap(True)
-        self.lbl_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        rl.addWidget(self.lbl_text)
+        self.lbl_method = ElidedLabel("", "footnote")
+        rl.addWidget(self.lbl_method)
+        # While OCR runs: a skeleton of the result.
+        self.skeleton = QWidget()
+        self.skeleton.setObjectName("transparent")
+        kl = QVBoxLayout(self.skeleton)
+        kl.setContentsMargins(0, 4, 0, 4)
+        kl.setSpacing(10)
+        for w in (None, None, 180):
+            kl.addWidget(Skeleton(14, w))
+        kl.addStretch(1)
+        rl.addWidget(self.skeleton)
+        self.ed_text = QPlainTextEdit()
+        self.ed_text.setAccessibleName("Recognized text")
+        self.ed_text.setPlaceholderText("The recognized line appears here")
+        self.ed_text.setToolTip("The recognized line: fix it here, then Read again")
+        rl.addWidget(self.ed_text, 1)
         br = QHBoxLayout()
-        self.b_again = button("Read again", "play",
-                              slot=lambda: self._last[1] and self.replay.emit(*self._last))
-        self.b_copy = button("Copy text", "copy", "ghost",
-                             slot=lambda: QGuiApplication.clipboard().setText(self._last[1]))
-        self.lbl_queue = label("", "mono")
+        br.setSpacing(8)
+        self.b_again = button("Read again", "play", "primary",
+                              tip="Speak the line as it is now (after your edits)",
+                              slot=self._read_again)
+        self.b_copy = button("Copy text", "copy",
+                             slot=lambda: QGuiApplication.clipboard().setText(
+                                 self.ed_text.toPlainText()))
+        self.b_fix = button("Add fix-up", "replace", "ghost",
+                            tip="Select a word in the text, then add a pronunciation or "
+                                "spelling fix for it on the Fix-ups page",
+                            slot=self._fixup)
         br.addWidget(self.b_again)
         br.addWidget(self.b_copy)
+        br.addWidget(self.b_fix)
         br.addStretch(1)
-        br.addWidget(self.lbl_queue)
         rl.addLayout(br)
-        lay.addWidget(res)
+        self.lbl_queue = ElidedLabel("", "footnote")
+        rl.addWidget(self.lbl_queue)
+        split.addWidget(res)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        self.stack.addWidget(split)
+        self._loading(False)
         self._buttons(False)
+        self._refresh_recent()
 
         sc = QShortcut(QKeySequence.Paste, self)
         sc.setContext(Qt.WidgetWithChildrenShortcut)
         sc.activated.connect(self.paste)
         self.refresh_game()
 
+    # ---- header
     def install_toolbar(self, header):
-        header.add(self.lbl_game, None,
-                   button("Paste", "clipboard-paste", "primary",
-                          "Read the screenshot on the clipboard   Ctrl+V", slot=self.paste))
+        self.b_new = button("New screenshot", "image-plus",
+                            tip="Back to the drop zone and recent screenshots",
+                            slot=self.show_start)
+        header.add(button("Paste", "clipboard-paste", "primary",
+                          "Read the screenshot on the clipboard   Ctrl+V", slot=self.paste),
+                   self.game_chip, self.b_new)
+        self.b_new.setVisible(False)
 
     def refresh_game(self):
-        self.lbl_game.setText(f"as {self.game_getter()}")
-        self.lbl_game.setToolTip("Characters, voices and word memory of this game are used")
+        self.game_chip.setText(f"as {self.game_getter()}  ▾")
+
+    # ---- states
+    def show_start(self):
+        self.stack.setCurrentIndex(0)
+        if hasattr(self, "b_new"):
+            self.b_new.setVisible(False)
+
+    def _show_result_view(self):
+        self.stack.setCurrentIndex(1)
+        if hasattr(self, "b_new"):
+            self.b_new.setVisible(True)
+
+    def _loading(self, on: bool):
+        self.skeleton.setVisible(on)
+        self.ed_text.setVisible(not on)
 
     def _buttons(self, on: bool):
-        self.b_again.setEnabled(on)
-        self.b_copy.setEnabled(on)
+        for b in (self.b_again, self.b_copy, self.b_fix):
+            b.setEnabled(on)
 
+    # ---- input
     def paste(self):
         cb = QApplication.clipboard()
         imgs = images_from_mime(cb.mimeData())
         if not imgs:
-            self.lbl_method.setText("The clipboard has no image: take a screenshot first "
-                                    "(Win+Shift+S or PrtScn)")
+            msg = ("The clipboard has no image: take a screenshot first (Win+Shift+S or "
+                   "PrtScn), then press Ctrl+V.")
+            if self.stack.currentIndex() == 1:
+                self.lbl_method.setText(msg)
+            else:
+                self.recent_empty.setText(msg)
+                self.recent_empty.show()
             return
         self.add_images(imgs)
 
@@ -237,10 +360,14 @@ class ScreenshotView(QWidget):
         img = self._queue.pop(0)
         self._show_queue()
         self.busy = True
+        self._show_result_view()
         self.zone.show_image(img)
-        self.lbl_speaker.setText("Reading…")
-        self.lbl_text.setText("")
-        self.lbl_method.setText("")
+        self.av.set_name("?")
+        self.ed_speaker.setText("")
+        self.ed_speaker.setPlaceholderText("Reading…")
+        self.ed_text.setPlainText("")
+        self.lbl_method.setText("Reading the screenshot…")
+        self._loading(True)
         self._buttons(False)
         self.read_request.emit(img)
 
@@ -249,27 +376,76 @@ class ScreenshotView(QWidget):
         self.lbl_queue.setText(f"{n} more screenshot{'s' if n != 1 else ''} waiting"
                                if n else "")
 
-    def show_result(self, img, result, speaker: str, text: str):
+    # ---- result
+    def show_result(self, img, result, speaker: str, text: str, remember: bool = True):
         """Called by MainWindow when the screenshot has been read (and is being spoken)."""
+        from ..config import NARRATOR
+        self._show_result_view()
+        self._loading(False)
         self.zone.show_image(img, result.boxes if result else [],
                              result.name_box if result else None)
+        self.ed_speaker.setPlaceholderText("Speaker")
         if text:
-            from ..config import NARRATOR
             self.av.set_name(speaker)
-            self.lbl_speaker.setText("Narrator" if speaker == NARRATOR else speaker)
-            self.lbl_text.setText(text)
-            self.lbl_method.setText({"saved areas": "read from this game's saved areas",
-                                     "auto-detected": "found automatically"}.get(
-                result.method, "") if result else "")
+            self.ed_speaker.setText("Narrator" if speaker == NARRATOR else speaker)
+            self.ed_text.setPlainText(text)
+            self.lbl_method.setText({"saved areas": "Read from this game's saved areas",
+                                     "auto-detected": "Name and dialogue found automatically"
+                                     }.get(result.method, "") if result else "")
             self._last = (speaker, text)
             self._buttons(True)
         else:
-            self.lbl_speaker.setText("No dialogue found")
-            self.lbl_text.setText("Try a screenshot where the dialogue box is visible, or set "
-                                  "this game's areas (F6) so they're used for screenshots too.")
-            self.lbl_method.setText("")
+            self.av.set_name("?")
+            self.ed_speaker.setText("")
+            self.ed_text.setPlainText("")
+            self.lbl_method.setText("No dialogue found: try a screenshot with the dialogue "
+                                    "box visible, or set this game's areas (F6).")
+            self._buttons(False)
+        if remember:
+            self._recent.insert(0, {"img": img, "result": result, "speaker": speaker,
+                                    "text": text})
+            del self._recent[RECENT_MAX:]
+            self._refresh_recent()
 
     def done(self):
         """The current screenshot has been spoken: read the next one."""
         self.busy = False
         self._next()
+
+    def _read_again(self):
+        from ..config import NARRATOR
+        text = self.ed_text.toPlainText().strip()
+        who = self.ed_speaker.text().strip() or self._last[0]
+        if who == "Narrator":
+            who = NARRATOR
+        if text:
+            self.replay.emit(who, text)
+
+    def _fixup(self):
+        word = self.ed_text.textCursor().selectedText().strip()
+        self.fixup_requested.emit(word)
+
+    # ---- recent strip (memory only)
+    def _refresh_recent(self):
+        while self.recent_row.count() > 1:
+            w = self.recent_row.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        for i, r in enumerate(self._recent):
+            b = QPushButton()
+            b.setObjectName("icon")
+            b.setIcon(_thumb(r["img"]))
+            b.setIconSize(QSize(128, 72))
+            b.setFixedSize(140, 84)
+            who = "Narrator" if r["speaker"] == "(narrator)" else (r["speaker"] or "No dialogue")
+            tip = f"{who}: {r['text'][:80]}" if r["text"] else "No dialogue found"
+            b.setToolTip(tip)
+            b.setAccessibleName(f"Recent screenshot: {tip}")
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, r=r: self.show_result(
+                r["img"], r["result"], r["speaker"], r["text"], remember=False))
+            self.recent_row.insertWidget(i, b)
+        has = bool(self._recent)
+        self.recent_scroll.setVisible(has)
+        self.recent_empty.setVisible(not has)

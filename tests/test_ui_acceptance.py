@@ -15,7 +15,7 @@ from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome
 # (sidebar, status bar) is checked from phase 1 on.
-READY: set[str] = {"read"}
+READY: set[str] = {"read", "screenshot"}
 # Pages still known to scroll sideways until their phase fixes them (must shrink to empty).
 OVERFLOW_PENDING: set[str] = {"games"}
 WIDTHS = (1000, 1280, 1920)
@@ -161,3 +161,31 @@ def test_reading_text_keeps_its_plain_value(win, app):  # noqa: F811
     win.lbl_text.setText("It is <quiet> & calm.")
     assert win.lbl_text.text() == "It is <quiet> & calm."
     assert win.lbl_text.maximumWidth() < 2000            # a reading measure, not the full card
+
+
+# ------------------------------------------------------------- Screenshot page
+def test_screenshot_split_view_and_recent_strip(win, app):  # noqa: F811
+    import types
+    from PIL import Image
+    v = win.shots
+    assert v.stack.currentIndex() == 0 and v.recent_empty.isVisibleTo(v)
+    img = Image.new("RGB", (640, 360), (40, 40, 60))
+    res = types.SimpleNamespace(boxes=[(20, 280, 40, 300)], name_box=None, method="auto-detected")
+    v.show_result(img, res, "Mila", "Hello there.")
+    assert v.stack.currentIndex() == 1
+    assert v.ed_speaker.text() == "Mila" and v.ed_text.toPlainText() == "Hello there."
+    said = []
+    v.replay.connect(lambda who, text: said.append((who, text)))
+    v.ed_text.setPlainText("Hello there, friend.")
+    v._read_again()
+    assert said == [("Mila", "Hello there, friend.")]          # the edited line is spoken
+    v.show_start()
+    assert len(v._recent) == 1 and not v.recent_empty.isVisibleTo(v)
+
+
+def test_screenshot_fixup_opens_fixups_prefilled(win, app):  # noqa: F811
+    n = win.fixups.table.rowCount()
+    win._fixup_from_screenshot("Eldoria")
+    assert win.tabs.currentWidget() is win.fixups
+    assert win.fixups.table.rowCount() == n + 1
+    assert win.fixups.table.item(n, 0).text() == "Eldoria"
