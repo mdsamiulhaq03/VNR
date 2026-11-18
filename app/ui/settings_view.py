@@ -126,6 +126,8 @@ SECTIONS = [  # (nav title, icon, description), in the order the groups are buil
     ("Voice", "mic", "VoiceStudio connection, voice quality and what gets spoken."),
     ("Auto-advance", "play", "Hands-free reading: move the game on after each line."),
     ("Text clean-up", "eraser", "Menu words to ignore and automatic OCR fixes."),
+    ("Logs", "list", "What VN Reader is doing, live: VoiceStudio requests and their times, "
+                     "OCR reads, game hook lines, timings and errors."),
 ]
 
 
@@ -139,6 +141,7 @@ class SettingsView(QWidget):
     chat_head_changed = Signal()
     theme_changed = Signal(str)          # "system" / "light" / "dark"
     float_style_changed = Signal(str)    # "bubble" / "mini"
+    prepare_ahead_changed = Signal(bool)
 
     def __init__(self, cfg, grab_text: Callable[[], Image.Image | None],
                  run_ocr: Callable[[Image.Image], tuple[Image.Image, str]],
@@ -377,6 +380,14 @@ class SettingsView(QWidget):
         self.cb_quick.setChecked(s.quick_start)
         self.cb_quick.toggled.connect(self._quick)
         vf.addRow("", self.cb_quick)
+        self.cb_ahead = QCheckBox("Use quiet time to prepare voices and the next lines")
+        self.cb_ahead.setToolTip("While you read, VoiceStudio makes the next few lines of the "
+                                 "game's script and the main characters' voices (and the "
+                                 "moods they use) ahead of time. The line you're hearing "
+                                 "always goes first.")
+        self.cb_ahead.setChecked(s.prepare_ahead)
+        self.cb_ahead.toggled.connect(self._ahead)
+        vf.addRow("", self.cb_ahead)
         self.cb_save = QCheckBox("Save each character's voice in my VoiceStudio library "
                                  "(keeps voices identical every line)")
         self.cb_save.setChecked(s.save_vs_profiles)
@@ -434,7 +445,13 @@ class SettingsView(QWidget):
         self.cb_autocorrect.toggled.connect(self._autocorrect)
         cf.addRow("", self.cb_autocorrect)
         outer.addWidget(cg)
+
+        # Logs
+        from .logs_view import LogsView
+        self.logs = LogsView()
+        outer.addWidget(self.logs)
         self._build_sections(outer.groups)
+        self.logs.setMaximumWidth(16777215)       # log lines are long: use the full width
         self._update_swatch()
 
     # ---- OCR ----
@@ -712,6 +729,11 @@ class SettingsView(QWidget):
     def _quick(self, on: bool):
         self.cfg.settings.quick_start = on
         self.cfg.save()
+
+    def _ahead(self, on: bool):
+        self.cfg.settings.prepare_ahead = on
+        self.cfg.save()
+        self.prepare_ahead_changed.emit(on)
 
     def _save_profiles(self, on: bool):
         self.cfg.settings.save_vs_profiles = on

@@ -44,6 +44,7 @@ class Settings:
     save_vs_profiles: bool = True         # store each character's voice in VoiceStudio
     vs_quality: str = "best"              # "fast" | "balanced" | "best"
     quick_start: bool = True              # first sentence on fast quality: starts ~1 s sooner
+    prepare_ahead: bool = True            # quiet time: next lines + main cast's voices made ahead
     volume: float = 1.0                   # 0..1
     speed: float = 1.0                    # 0.5..2.0
     muted: bool = False

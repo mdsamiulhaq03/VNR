@@ -7,6 +7,10 @@ class TTSError(Exception):
     pass
 
 
+class TTSCancelled(TTSError):
+    """The request was dropped before it was sent (its line was skipped)."""
+
+
 class TTSEngine(ABC):
     name = "base"
 

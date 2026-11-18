@@ -20,7 +20,7 @@ from typing import Callable
 import numpy as np
 from PIL import Image
 
-from .. import latency
+from .. import applog, latency
 from . import ocr_filter, preprocess
 from .capture import Capturer, CaptureSpec, WindowLost
 
@@ -452,6 +452,8 @@ class OcrSource:
         last_spoken = None        # (name, text) last handed on
         candidate = None          # unconfirmed read, waiting for a second one that agrees
         first = None              # its (lines, boxes, reading)
+        first_px = None           # the exact pixels it was read from
+        last_px = None            # (options, pixels) of the previous frame
         done_frame = False        # nothing new to read until the frame changes
         lost = False
         self.on_status("Reading: watching the reading area")
@@ -466,7 +468,7 @@ class OcrSource:
                 if (opts.engine, opts.lang, opts.gpu) != built_for:      # changed in Settings
                     built_for = (opts.engine, opts.lang, opts.gpu)
                     ocr = build(opts)
-                    last_sig, candidate, done_frame = None, None, False
+                    last_sig, candidate, done_frame, last_px = None, None, False, None
                 ocr.lang = opts.lang
                 try:
                     img, name_img = cap.grab_pair(spec)
@@ -499,8 +501,16 @@ class OcrSource:
                 # only means "read again": whether it's a new line is decided by the
                 # text (two reads that agree), so a moving background can't hold a
                 # line back.
-                sig = preprocess.signature(img, opts.mode, opts.color, opts.tolerance)
-                if _changed(last_sig, sig):
+                # A frame identical to the last one (most frames, while a line plays) is
+                # unchanged without working out its signature.
+                px = img.tobytes()
+                key = (opts.mode, tuple(opts.color or ()), opts.tolerance)
+                same_px = last_px is not None and last_px[0] == key and last_px[1] == px \
+                    and last_sig is not None
+                last_px = (key, px)
+                sig = last_sig if same_px else \
+                    preprocess.signature(img, opts.mode, opts.color, opts.tolerance)
+                if not same_px and _changed(last_sig, sig):
                     if done_frame or candidate is None:
                         latency.changed()
                     last_sig, stable, done_frame = sig, 0, False
@@ -515,12 +525,23 @@ class OcrSource:
                     continue
                 dirty_since = None
                 latency.mark("ocr" if candidate is None else "confirm-ocr")
-                try:
-                    reading = ocr.read_dialogue(img, opts)
-                    name = ocr.read_name(name_img, opts) if name_img is not None else None
-                except Exception as e:
-                    self.on_status(f"OCR error: {e}")
-                    continue
+                both_px = px + (name_img.tobytes() if name_img is not None else b"")
+                if candidate is not None and both_px == first_px:
+                    # The very pixels the candidate was read from: OCR would read the
+                    # same again, so the second read agrees without being made.
+                    reading, name = first[2], candidate[0]
+                    how = "same frame, no second OCR needed"
+                else:
+                    t_ocr = time.monotonic()
+                    try:
+                        reading = ocr.read_dialogue(img, opts)
+                        name = ocr.read_name(name_img, opts) if name_img is not None \
+                            else None
+                    except Exception as e:
+                        applog.error("ocr", f"{type(e).__name__}: {e}")
+                        self.on_status(f"OCR error: {e}")
+                        continue
+                    how = f"{(time.monotonic() - t_ocr) * 1000:.0f} ms"
                 self._last_preview = time.monotonic()
                 self.on_preview(img, list(reading.result.boxes), name_img)
                 text = reading.text
@@ -536,6 +557,9 @@ class OcrSource:
                         or _still_typing(candidate[1], text):
                     candidate = said          # wait for a second read that agrees
                     first = (list(reading.lines), list(reading.result.boxes), reading)
+                    first_px = both_px
+                    applog.log("ocr", f"read ({how}, {type(ocr).__name__}): "
+                                      f"{name or '-'} | {applog.short(text, 70)!r}")
                     latency.mark("read")
                     try:                      # ...but start preparing the voice now
                         self.on_candidate(list(reading.lines), list(reading.result.boxes),
@@ -545,6 +569,8 @@ class OcrSource:
                     continue
                 done_frame = True
                 latency.mark("confirmed")
+                applog.log("ocr", f"confirmed ({how}): {candidate[0] or '-'} | "
+                                  f"{applog.short(candidate[1], 70)!r}")
                 # The reads agree: pass on the FIRST read, the exact text whose voice is
                 # already being made (a second read often differs by a letter, which
                 # would throw that work away and start over).

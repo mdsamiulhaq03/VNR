@@ -70,6 +70,21 @@ class Player:
             self._tags.append(tag)
             self._idle.clear()
 
+    def enqueue_parts(self, audio: bytes, tags: list, weights: list[float],
+                      effect=None) -> None:
+        """One piece of audio holding several sentences: played as one, but cut at the
+        pauses so current() reports each sentence's own tag while it plays."""
+        from .split import split_at_pauses
+        data, sr = sf.read(io.BytesIO(audio), dtype="float32", always_2d=True)
+        data = _to_mono(data)
+        if effect is not None:            # on the whole piece: filters need no seams
+            try:
+                data = np.asarray(effect(data, sr), dtype=np.float32)
+            except Exception:
+                pass
+        for piece, tag in zip(split_at_pauses(data, sr, weights), tags):
+            self.enqueue(piece, sr, tag)
+
     def current(self):
         """(tag, how far through it 0..1) of the audio playing now; (None, 0) if none."""
         with self._lock:

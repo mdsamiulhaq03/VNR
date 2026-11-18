@@ -19,8 +19,8 @@ def test_hook_line_prefetches_the_next_known_speaker(win, monkeypatch):
     win._matcher, win._matcher_game = Matcher(sc), win.game
     calls = []
     monkeypatch.setattr(win.queue, "prefetch",
-                        lambda line, background=False: calls.append((line.speaker, line.text,
-                                                                     background)))
+                        lambda line, background=False, **kw: calls.append(
+                            (line.speaker, line.text, background or kw.get("tier") == "bg")))
     monkeypatch.setattr(win, "_speak", lambda n, t, h="": None)
     win.cfg.character(win.game, "Mila")
     win.cfg.settings.read_names = False
@@ -44,7 +44,8 @@ def test_narration_skipped_when_narrator_is_off(win, monkeypatch):
                               'define m = Character("Mila")\n'})
     win._matcher, win._matcher_game = Matcher(sc), win.game
     calls = []
-    monkeypatch.setattr(win.queue, "prefetch", lambda line, background=False: calls.append(line))
+    monkeypatch.setattr(win.queue, "prefetch",
+                        lambda line, background=False, **kw: calls.append(line))
     monkeypatch.setattr(win, "_speak", lambda n, t, h="": None)
     win.cfg.settings.read_narrator = False
     win.cfg.character(win.game, NARRATOR)

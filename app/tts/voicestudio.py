@@ -10,10 +10,12 @@ import contextlib
 import sys
 import threading
 import time
+from typing import Callable
 
 import requests
 
-from .base import TTSEngine, TTSError
+from .. import applog
+from .base import TTSCancelled, TTSEngine, TTSError
 
 # VoiceStudio makes one thing at a time and answers 429 ("busy") to anything sent
 # meanwhile. So requests are sent one at a time; the line being read goes first and
@@ -21,6 +23,7 @@ from .base import TTSEngine, TTSError
 BUSY_WAIT_FG = 30.0        # how long a line keeps retrying a 429
 BUSY_WAIT_BG = 120.0       # how long background work keeps retrying a 429
 TEMPORARY = ("HTTP 429", "HTTP 503", "unreachable")   # errors worth retrying later
+_RANK = {"line": 0, "bg": 1, "idle": 2}
 
 
 def is_temporary(err: Exception | str) -> bool:
@@ -42,9 +45,11 @@ class VoiceStudioEngine(TTSEngine):
         self.num_step: int | None = None    # diffusion steps: 6 instant, 12 balanced, None = best
         self._gate = threading.Condition()
         self._busy = False
-        self._fg_waiting = 0
-        self._bg_waiting = 0
+        self._waiting: list[dict] = []       # requests waiting for their turn
         self._local = threading.local()
+        # Idle work (voices made ahead, lines further ahead) only runs while this is
+        # true: set by the app ("prepare ahead" on).
+        self.idle_ok: Callable[[], bool] = lambda: True
         self.info: dict = {}                 # /health: {"device", "version", "engine", ...}
         self.last_error = ""
         self.last_error_at = 0.0
@@ -58,42 +63,97 @@ class VoiceStudioEngine(TTSEngine):
     @property
     def queued(self) -> int:
         """Requests waiting for their turn."""
-        return self._fg_waiting + self._bg_waiting
+        return len(self._waiting)
 
     def _error(self, text: str) -> TTSError:
         self.last_error, self.last_error_at = text, time.time()
         return TTSError(text)
 
     # ---- one request at a time ----
+    # Three tiers: "line" (the line being read) goes first, then "bg" (the next line,
+    # made ahead), then "idle" (voices and lines further ahead: only when nothing else
+    # is waiting and idle_ok()).
     @contextlib.contextmanager
-    def background(self):
-        """Requests made inside this block (on this thread) wait for line requests."""
-        old = getattr(self._local, "bg", False)
-        self._local.bg = True
+    def _tier_block(self, tier: str, urgent):
+        old = getattr(self._local, "tier", None)
+        self._local.tier = (tier, urgent)
         try:
             yield
         finally:
-            self._local.bg = old
+            self._local.tier = old
+
+    def background(self, urgent: Callable[[], bool] | None = None):
+        """Requests made inside this block (on this thread) wait for line requests. Once
+        urgent() is true (the line being read waits for this very request) they go like
+        a line."""
+        return self._tier_block("bg", urgent)
+
+    def idle(self, urgent: Callable[[], bool] | None = None):
+        """Requests made inside this block wait until nothing else is waiting and
+        idle_ok() is true. Once urgent() is true they go like a line."""
+        return self._tier_block("idle", urgent)
+
+    def _tier_now(self) -> str:
+        return (getattr(self._local, "tier", None) or ("line", None))[0]
 
     def _is_bg(self) -> bool:
-        return getattr(self._local, "bg", False)
+        return self._tier_now() != "line"
+
+    @staticmethod
+    def _rank(e: dict) -> int:
+        if e["tier"] != "line" and e["urgent"] is not None:
+            try:
+                if e["urgent"]():
+                    return 0
+            except Exception:
+                pass
+        return _RANK[e["tier"]]
+
+    def _must_wait(self, me: dict) -> bool:
+        if self._busy:
+            return True
+        mine = self._rank(me)
+        if mine == 2:
+            try:
+                if not self.idle_ok():
+                    return True
+            except Exception:
+                pass
+        return mine > 0 and any(self._rank(e) < mine for e in self._waiting if e is not me)
+
+    @contextlib.contextmanager
+    def cancel_when(self, stale):
+        """Requests made inside this block (on this thread) leave the queue without being
+        sent once stale() is true (e.g. their line was skipped): raises TTSCancelled."""
+        old = getattr(self._local, "stale", None)
+        self._local.stale = stale
+        try:
+            yield
+        finally:
+            self._local.stale = old
+
+    def _check_stale(self) -> None:
+        stale = getattr(self._local, "stale", None)
+        try:
+            gone = stale is not None and stale()
+        except Exception:
+            gone = False
+        if gone:
+            raise TTSCancelled("skipped")
 
     @contextlib.contextmanager
     def _turn(self):
-        bg = self._is_bg()
+        tier, urgent = getattr(self._local, "tier", None) or ("line", None)
+        me = {"tier": tier, "urgent": urgent}
+        self._check_stale()
         with self._gate:
-            if bg:
-                self._bg_waiting += 1
-            else:
-                self._fg_waiting += 1
+            self._waiting.append(me)
             try:
-                while self._busy or (bg and self._fg_waiting > 0):
-                    self._gate.wait()
+                while self._must_wait(me):
+                    self._gate.wait(0.1)          # wakes up to notice a skipped line
+                    self._check_stale()
             finally:
-                if bg:
-                    self._bg_waiting -= 1
-                else:
-                    self._fg_waiting -= 1
+                self._waiting.remove(me)
             self._busy = True
         try:
             yield
@@ -104,20 +164,43 @@ class VoiceStudioEngine(TTSEngine):
 
     def _post(self, path: str, timeout: float, **kw) -> requests.Response:
         """POST in our turn; a 429 (VoiceStudio busy, e.g. with its own UI) is retried."""
-        limit = BUSY_WAIT_BG if self._is_bg() else BUSY_WAIT_FG
+        tier = self._tier_now()
+        limit = BUSY_WAIT_BG if tier != "line" else BUSY_WAIT_FG
         start = time.monotonic()
         attempt = 0
+        body = kw.get("json") or kw.get("data") or {}
+        what = applog.short(body.get("input") or body.get("name") or "", 50)
+        steps = body.get("num_step")
+        label = {"bg": " (next line)", "idle": " (quiet time)"}.get(tier, "")
+        desc = (f"{path}{label}"
+                f"{f' {steps} steps' if steps else ''}  {what!r}")
         while True:
             try:
                 with self._turn():
+                    sent = time.monotonic()
                     r = self._session.post(self._url(path), headers=self._headers(),
                                            timeout=timeout, **kw)
+            except TTSCancelled:
+                applog.log("voice", f"dropped before sending (line skipped): {desc}")
+                raise
             except requests.RequestException as e:
                 self.mark_offline()
+                applog.error("voice", f"unreachable: {e}  {desc}")
                 raise self._error(f"VoiceStudio unreachable: {e}") from e
+            took, waited = time.monotonic() - sent, sent - start
+            if r.status_code == 200:
+                applog.log("voice", f"{took:.2f}s{f' (waited {waited:.1f}s)' if waited > 0.05 else ''}"
+                                    f"  {len(r.content) // 1024} KB  {desc}")
+            elif r.status_code != 429:
+                applog.warn("voice", f"HTTP {r.status_code} after {took:.2f}s  {desc}: "
+                                     f"{applog.short(r.text, 120)}")
             if r.status_code != 429 or time.monotonic() - start >= limit:
+                if r.status_code == 429:
+                    applog.warn("voice", f"still busy (429) after {limit:.0f}s: {desc}")
                 return r
             attempt += 1
+            if attempt == 1:
+                applog.log("voice", f"VoiceStudio busy (429), retrying: {desc}")
             time.sleep(min(1.5, 0.3 * attempt))
 
     def _headers(self) -> dict[str, str]:
@@ -144,6 +227,14 @@ class VoiceStudioEngine(TTSEngine):
                 pass
         except requests.RequestException:
             self._ok = False
+        if self._ok != getattr(self, "_logged_ok", None):      # log only the changes
+            self._logged_ok = self._ok
+            if self._ok:
+                applog.log("voice", f"VoiceStudio online at {self.base_url} "
+                                    f"({self.info.get('engine', '?')}, "
+                                    f"{self.info.get('device', '?')})")
+            else:
+                applog.warn("voice", f"VoiceStudio offline ({self.base_url})")
         self._ok_until = now + (10 if self._ok else 3)
         return self._ok
 

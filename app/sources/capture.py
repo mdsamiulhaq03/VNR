@@ -53,7 +53,8 @@ class Capturer:
     def _grab_screen(self, rect: Rect) -> Image.Image:
         l, t, w, h = rect
         shot = self._sct.grab({"left": l, "top": t, "width": w, "height": h})
-        return Image.frombytes("RGB", shot.size, shot.rgb)
+        # Decode the raw BGRA buffer in C (mss's .rgb property converts in Python).
+        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
 
     def resolve(self, spec: CaptureSpec) -> int:
         if spec.hwnd and winapi.is_window(spec.hwnd):

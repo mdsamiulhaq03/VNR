@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from .. import presets as presets_mod
-from .. import emotion, latency, name_colour, text_fixes, voices, winapi
+from .. import applog, emotion, latency, name_colour, text_fixes, voices, winapi
 from ..game_scripts import detect as game_detect
 from ..game_scripts import renpy_hook
 from ..game_scripts.renpy_script import Matcher, load_folder
@@ -35,7 +35,9 @@ from ..text_clean import clean, clean_name, looks_wrong, split_sentences
 from ..tts.sapi_fallback import SapiEngine
 from ..tts.voicestudio import VoiceStudioEngine
 from ..vs_launcher import AutoStarter
+from .. import voice_prep
 from ..voice_bank import VoiceBank
+from ..voice_prep import VoicePrep
 from . import theme
 from .characters_view import CUSTOM, CharactersView
 from .components import info as info_dialog
@@ -77,6 +79,7 @@ class Bridge(QObject):
     hook_named = Signal(str, str, str, object)    # same, the name read from the screen (OCR)
     hook_live = Signal(bool)                      # the game hook started / stopped talking
     script_ready = Signal(str, object)            # game, its Matcher (or None)
+    prep_plan = Signal(str, object)               # game, voice_prep.plan() result
 
 
 def _physical_to_logical(region: list[int]) -> QRect:
@@ -189,6 +192,8 @@ class MainWindow(QMainWindow):
         self.sapi = SapiEngine()
         self.bank = VoiceBank(self.cfg, self.vs, on_status=self.bridge.status.emit,
                               on_ready=self.bridge.voice_ready.emit)
+        self.prep = VoicePrep(self.bank, on_status=self.bridge.status.emit)
+        self._ahead_token = 0                  # bumped per game line: old guesses go stale
         self.queue = SpeechQueue(self.vs, self.sapi, self.player,
                                  speed_getter=lambda: self.cfg.settings.speed,
                                  on_status=self.bridge.status.emit, bank=self.bank)
@@ -222,6 +227,7 @@ class MainWindow(QMainWindow):
         self.bridge.hook_named.connect(self._on_hook_named)
         self.bridge.hook_live.connect(self._on_hook_live)
         self.bridge.script_ready.connect(self._on_script_ready)
+        self.bridge.prep_plan.connect(self._on_prep_plan)
         self.hook.start()
 
         self._build_ui()
@@ -237,6 +243,7 @@ class MainWindow(QMainWindow):
             QApplication.instance().setQuitOnLastWindowClosed(False)
             self._apply_tray()
         self.settings_view.tray_changed.connect(self._apply_tray)
+        self.settings_view.prepare_ahead_changed.connect(self._prepare_ahead_changed)
         self._build_chat_head()
         self.settings_view.chat_head_changed.connect(self._apply_chat_head)
         self.hotkeys = HotkeyManager(int(self.winId()))
@@ -1687,9 +1694,12 @@ class MainWindow(QMainWindow):
         usable, or it looks like program code) is read from the screen instead (OCR,
         the last fallback)."""
         if not self.ocr.running or self._auto_paused or self._text_source() != "auto":
+            applog.log("hook", f"ignored (not reading right now): {(who or '-').strip()} | "
+                               f"{applog.short(text, 60)!r}")
             return
         extra = extra if isinstance(extra, dict) else {}
         name = (who or "").strip()
+        applog.log("hook", f"{line_id}: {name or '-'} | {applog.short(text, 70)!r}")
         if extra.get("odd") or looks_wrong(name):
             self._hook_name_by_ocr(text, line_id, extra)
             return
@@ -1706,27 +1716,112 @@ class MainWindow(QMainWindow):
         self._show_and_speak(name or NARRATOR, text, True, hint)
         self._prefetch_next(lid)
 
+    AHEAD = 3              # script lines made ahead with "prepare ahead" on
+
     def _prefetch_next(self, lid: str):
-        """Make the script's next line while this one plays, so it's ready when the
-        player clicks. Only a guess (menus and jumps go elsewhere), so it's made in the
-        background and never creates a character."""
+        """Make the script's next lines while this one plays, so they're ready when the
+        player clicks. Only a guess (menus and jumps go elsewhere): the next line is made
+        in the background (after the line being read), the ones after it in quiet time,
+        and a new line drops whatever of the old guess wasn't sent yet."""
         if self._matcher is None or self._matcher_game != self.game:
             return
-        try:
-            nxt = self._matcher.script.next_line(lid)
-        except Exception:
-            return
-        if nxt is None or "[" in nxt.text:                 # [variables] filled in later
-            return
+        self._ahead_token += 1
+        tok = self._ahead_token
+        whole = self.cfg.settings.prepare_ahead
+        cur = lid
+        for i in range(self.AHEAD if whole else 1):
+            try:
+                nxt = self._matcher.script.next_line(cur)
+            except Exception:
+                return
+            if nxt is None or "[" in nxt.text:             # [variables] filled in later
+                return
+            cur = nxt.id
+            line = self._ahead_line(nxt)
+            if line is None:
+                continue
+            if not whole:
+                self.queue.prefetch(line, background=True)
+                continue
+            self.queue.prefetch(line, whole=True, tier="bg" if i == 0 else "idle",
+                                stale=lambda t=tok: t != self._ahead_token)
+            applog.log("speech", f"ahead +{i + 1} ({'next line' if i == 0 else 'quiet time'})"
+                                 f": {line.speaker} | {applog.short(line.text, 60)!r}")
+
+    def _ahead_line(self, nxt):
+        """The Line a script line would be spoken as, or None (a speaker the game names
+        later, narration with the narrator off, a character not met yet)."""
         name = self._matcher.script.speaker(nxt.tag) if nxt.tag else NARRATOR
         if not name:                                       # a name the game sets later
-            return
+            return None
         if name == NARRATOR and not self.cfg.settings.read_narrator:
-            return
+            return None
         name, hint = self._speaker_tag(name)
         if name not in self.cfg.characters(self.game):
+            return None
+        return self._make_line(name, nxt.text, hint)
+
+    # ---- quiet time: voices made before they're needed ----
+    def _start_voice_prep(self):
+        """Make the main cast's voices (and the moods their lines use) in quiet time,
+        from the game's script. Characters not met yet are added to the Cast now, so
+        their voice is the one they'll speak with."""
+        s = self.cfg.settings
+        if not (s.prepare_ahead and self.bank.enabled() and self._matcher is not None
+                and self._matcher_game == self.game and getattr(self, "_vs_ok", False)):
             return
-        self.queue.prefetch(self._make_line(name, nxt.text, hint), background=True)
+        if self.prep.running:
+            return
+        script, game = self._matcher.script, self.game
+
+        def work():                      # scanning the script takes a moment: not on the UI
+            try:
+                found = voice_prep.plan(script, self._speaker_tag, s.read_narrator)
+            except Exception as e:
+                applog.error("app", f"voice prep: couldn't read the cast: {e}")
+                return
+            try:
+                self.bridge.prep_plan.emit(game, found)
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, name="voice-plan", daemon=True).start()
+
+    def _on_prep_plan(self, game: str, found: list):
+        if game != self.game or not self.cfg.settings.prepare_ahead:
+            return
+        known = set(self.cfg.characters(game))
+        try:
+            seen = set(self.playlog.game(game).get("seen") or [])
+        except Exception:
+            seen = set()
+        skipped = [p.name for p in found if voice_prep.shown_as_someone_else(p, known, seen)]
+        found = [p for p in found if p.name not in skipped]
+        if skipped:
+            applog.log("app", "voice prep: skipping names the game shows differently "
+                              f"(already heard under another name): {', '.join(skipped)}")
+        added = [p.name for p in found if p.name not in known]
+        jobs: list = []
+        moods: list = []
+        for p in found:
+            rec = self.cfg.character(game, p.name)        # creates the main cast's records
+            if rec.get("voice_override"):
+                continue                                   # their own / a Windows voice
+            design = self.cfg.design(game, p.name)
+            jobs.append((p.name, design, ""))
+            moods += [(p.name, design, m) for m in p.moods]
+        if added:
+            self.cfg.save()
+            self._reload_cast()
+            applog.log("app", f"voice prep: added the main cast to {game}'s Cast: "
+                              f"{', '.join(added)}")
+        self.prep.start(jobs + moods, game)
+
+    def _prepare_ahead_changed(self, on: bool):
+        self._ahead_token += 1                             # drop queued guesses
+        if on:
+            self._start_voice_prep()
+        else:
+            self.prep.stop()
 
     def _speaker_tag(self, name: str) -> tuple[str, str]:
         """A speaker name with a mood tag ("Zalton (thinking)", "Mika [whispering]") is
@@ -1822,6 +1917,7 @@ class MainWindow(QMainWindow):
         info = self.cfg.game_info(game)
         if game == self.game:
             self._matcher, self._matcher_game = None, ""
+            self.prep.stop()
             self._update_source_chip()
         if info.get("path") and info.get("engine") == "renpy":
             self._update_hook(game)
@@ -1856,6 +1952,7 @@ class MainWindow(QMainWindow):
             return
         self._matcher, self._matcher_game = matcher, game
         self._seed_script_colours()
+        self._start_voice_prep()
         self._update_source_chip()
         self._status_msg(f"Read {len(sc.lines):,} lines of {game}'s script: OCR mistakes and "
                          "names are fixed from it", 6000)
@@ -2874,6 +2971,7 @@ class MainWindow(QMainWindow):
         self._update_vs_light()
         if ok and not was:
             self._refresh_voices()
+            self._start_voice_prep()
         self._update_checklist()
 
     def _start_voicestudio(self):
@@ -2983,6 +3081,10 @@ class MainWindow(QMainWindow):
         self._status_msg(msg, 4000)
 
     def _status_msg(self, msg: str, ms: int = 8000):
+        if msg and msg != getattr(self, "_last_logged_status", None):
+            self._last_logged_status = msg
+            low = msg.lower()
+            applog.log("app", msg, "error" if "error" in low or "failed" in low else "info")
         if not hasattr(self, "st_msg"):
             return
         self.st_msg.setText(msg)

@@ -113,6 +113,9 @@ def main() -> int:
 
     from PySide6.QtWidgets import QApplication
 
+    from app import applog
+    applog.install()                           # crashes + warnings -> Settings → Logs
+
     from app.config import Config
     from app.ui.main_window import MainWindow
 

@@ -147,7 +147,7 @@ class P:
 
     def enqueue_bytes(self, b):
         self.n += 1
-        if self.n == 3:
+        if self.n == 2:                     # first sentence, then the rest in one request
             self.ev.set()
 
     def stop(self):
@@ -163,7 +163,7 @@ def test_all_sentences_use_the_same_clone():
     assert pl.ev.wait(3)
     q.shutdown()
     assert bank.made == 1
-    assert [v for v, _ in vs.calls] == ["clone1"] * 3      # never the drifting raw design
+    assert [v for v, _ in vs.calls] == ["clone1"] * 2      # never the drifting raw design
 
 
 # ------------------------------------------------------------ per-character age

@@ -6,3 +6,8 @@ os.environ.setdefault("VNR_HOOK_PORT", "0")
 # Test windows never start the real VoiceStudio, nor open the first-launch guide.
 os.environ.setdefault("VNR_NO_AUTOSTART", "1")
 os.environ.setdefault("VNR_NO_SETUP_GUIDE", "1")
+
+# The live log stays in memory during tests (never in the user's vnreader.log).
+from app import applog  # noqa: E402
+
+applog.to_file = False

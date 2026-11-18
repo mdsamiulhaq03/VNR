@@ -67,7 +67,13 @@ def audio_started() -> None:
         _cur["marks"].append(("audio", total, ""))
         marks, text = list(_cur["marks"]), _cur["text"]
         last_total = total
-    _out.put(format_line(total, marks, text))
+    line = format_line(total, marks, text)
+    _out.put(line)
+    try:
+        from . import applog
+        applog.log("timing", line[10:])          # without the clock time: the log has it
+    except Exception:
+        pass
     _ensure_writer()
     try:
         on_result(total, text)

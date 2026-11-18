@@ -90,6 +90,7 @@ class VoiceBank:
         self._guard = threading.Lock()
         self._failed: set[str] = set()
         self._building: set[str] = set()
+        self._urgent: dict[str, int] = {}     # voices a line is waiting for right now
 
     def _lock(self, key: str) -> threading.Lock:
         with self._guard:
@@ -111,6 +112,24 @@ class VoiceBank:
         pid = self.cached(design)
         if pid or key in self._failed:
             return pid
+        # A line waiting for this voice (not quiet-time work): the quiet-time requests
+        # making it now go like a line (see _background).
+        tier = getattr(self.vs, "_tier_now", lambda: "line")()
+        if tier == "line":
+            with self._guard:
+                self._urgent[key] = self._urgent.get(key, 0) + 1
+        try:
+            return self._get_profile(design, key)
+        finally:
+            if tier == "line":
+                with self._guard:
+                    n = self._urgent.get(key, 1) - 1
+                    if n > 0:
+                        self._urgent[key] = n
+                    else:
+                        self._urgent.pop(key, None)
+
+    def _get_profile(self, design: dict, key: str) -> str:
         with self._lock(key):
             pid = self.cached(design)
             if pid:
@@ -130,15 +149,23 @@ class VoiceBank:
         self.on_ready(key)
         return pid
 
-    def _background(self):
-        """VoiceStudio requests in here wait while a line is being voiced."""
+    def _background(self, key: str = ""):
+        """VoiceStudio requests in here run in quiet time: they wait while anything else
+        (a line, the next line) is waiting. If a line needs this very voice (key), they
+        go like a line."""
+        idle = getattr(self.vs, "idle", None)
+        if idle is not None and getattr(self.cfg.settings, "prepare_ahead", True):
+            return idle(urgent=lambda: bool(key) and key in self._urgent)
         bg = getattr(self.vs, "background", None)
         return bg() if bg else contextlib.nullcontext()
+
+    def urgent(self, key: str) -> bool:
+        return key in self._urgent
 
     def prewarm(self, design: dict) -> None:
         if self.enabled() and not self.cached(design):
             def work(d=dict(design)):
-                with self._background():
+                with self._background(voices.voice_key(d)):
                     self.get_profile(d)
             threading.Thread(target=work, daemon=True).start()
 
@@ -185,7 +212,7 @@ class VoiceBank:
 
     def _make_variant(self, design: dict, mood: str, key: str) -> None:
         try:
-            with self._background():
+            with self._background(voices.voice_key(design)):
                 ok = self._build_variant(design, mood, key)
             if ok:
                 self.on_status(f"{design.get('label')}'s {mood} voice is ready")

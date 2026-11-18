@@ -133,11 +133,14 @@ def test_first_sentence_plays_before_rest_is_synthesized():
     q.say(Line("g", "a", "This is the first sentence. And this is the second one. "
                          "Finally a third one here."))
     deadline = time.time() + 3
-    while len(pl.played) < 3 and time.time() < deadline:
+    while len(pl.played) < 2 and time.time() < deadline:
         time.sleep(0.02)
-    assert len(pl.played) == 3
+    # The first sentence alone (it starts soonest), then the rest in ONE request:
+    # OmniVoice takes about as long for one sentence as for several.
+    assert pl.played == ["This is the first sentence.",
+                         "And this is the second one. Finally a third one here."]
     last_synth_start = eng.calls[-1][0]
-    assert pl.times[0] <= last_synth_start      # sentence 1 queued before 3 began
+    assert pl.times[0] <= last_synth_start      # sentence 1 queued before the rest began
     q.shutdown()
 
 
