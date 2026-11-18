@@ -1,18 +1,23 @@
 """Choose a character's voice: every voice grouped by what kind of voice it is and who
-it suits best, with suggestions for the character's role, search, a gender filter and
-a preview button on every voice."""
+it suits best, with suggestions for the character's role, search and a gender filter.
+
+Cards sit in a responsive grid (as many columns as fit, never a horizontal scroll); the
+category headings stay pinned while their cards scroll. Click a card to select it (▶
+plays it), then "Use voice". Keys: arrows move between cards, Space previews, Enter
+uses the selected voice, Esc closes.
+"""
 from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
+                               QVBoxLayout, QWidget)
 
 from ..presets import CATEGORIES, CATEGORY, ROLE_CATEGORY, best_for, category_of
 from . import theme
-from .components import (ColorDot, Dialog, SegmentedControl, button, icon_button, label,
-                         section)
+from .components import (ElidedLabel, Dialog, FlowLayout, GridFlow, IconLabel, SearchField,
+                         SegmentedControl, button, icon_button, label, section, set_tone)
 
 CUSTOM = "custom"
 
@@ -24,6 +29,14 @@ def _tags(p: dict) -> str:
     if p.get("style") == "whisper":
         bits.append("whisper")
     return " · ".join(b for b in bits if b)
+
+
+def _tag_list(p: dict) -> list[str]:
+    acc = (p.get("accent") or "").replace(" accent", "")
+    out = [p.get("age", ""), (p.get("pitch") or "").replace(" pitch", ""), acc or "any accent"]
+    if p.get("style") == "whisper":
+        out.append("whisper")
+    return [t for t in out if t]
 
 
 def suggestions(presets: list[dict], gender: str, role: str, used: dict[str, list[str]],
@@ -41,62 +54,111 @@ def suggestions(presets: list[dict], gender: str, role: str, used: dict[str, lis
 
 
 class VoiceTile(QFrame):
-    """One voice: name, what it's like, who uses it, ▶ and Use."""
+    """One voice card: name, what it's like, tag chips, who uses it and ▶. The whole
+    card selects it; double-click uses it."""
+    clicked = Signal(object)
+    activated = Signal(object)
 
     def __init__(self, p: dict, used_by: list[str], is_current: bool,
                  on_use: Callable[[str], None], on_play: Callable[[str], None]):
         super().__init__()
         self.setObjectName("card")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)          # the dialog moves the selection
         self.pid = p["id"]
+        self.value = "preset:" + p["id"]
+        self.is_current = is_current
+        self._on_play = on_play
+        self.setProperty("current", is_current)
+        self.setAccessibleName(f"{p.get('name', '')}, {_tags(p)}")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 12, 14, 12)
-        lay.setSpacing(3)
+        lay.setContentsMargins(14, 12, 12, 12)
+        lay.setSpacing(6)
         top = QHBoxLayout()
         top.setSpacing(8)
-        top.addWidget(ColorDot(theme.gender_color(p.get("gender")), 8))
-        name = QLabel(p.get("name", ""))
-        name.setObjectName("strong")
-        top.addWidget(name)
+        g = p.get("gender")
+        ic = IconLabel("mars" if g == "male" else "venus", "MALE" if g == "male" else "FEMALE", 14)
+        ic.setToolTip("Male voice" if g == "male" else "Female voice")
+        top.addWidget(ic)
+        name = ElidedLabel(p.get("name", ""), "strong")
+        top.addWidget(name, 1)
         if is_current:
             cur = label("Current", "pill")
             cur.setProperty("tone", "accent")
             top.addWidget(cur)
-        top.addStretch(1)
-        top.addWidget(icon_button("play", "Hear this voice", lambda: on_play(self.pid), size=14))
-        use = button("Use", kind="" if is_current else "primary",
-                     slot=lambda: on_use("preset:" + self.pid))
-        use.setEnabled(not is_current)
-        top.addWidget(use)
+        self.b_play = icon_button("play", f"Hear {p.get('name', 'this voice')}",
+                                  self.play, size=14)
+        top.addWidget(self.b_play)
         lay.addLayout(top)
         if p.get("note"):
-            lay.addWidget(label(p["note"], "muted"))
-        lay.addWidget(label(_tags(p), "footnote"))
+            lay.addWidget(label(p["note"], "muted", wrap=True))
+        chips = QWidget()
+        chips.setObjectName("transparent")
+        fl = FlowLayout(chips, spacing=4)
+        for t in _tag_list(p):
+            c = label(t, "badge")
+            fl.addWidget(c)
         if used_by:
-            lay.addWidget(label("Used by " + ", ".join(used_by[:3]) +
-                                ("…" if len(used_by) > 3 else ""), "footnote"))
+            u = label(f"Used by {len(used_by)}", "pill")
+            u.setProperty("tone", "accent")
+            u.setToolTip("Used by " + ", ".join(used_by))
+            fl.addWidget(u)
+        lay.addWidget(chips)
+        self._playing = QTimer(self)
+        self._playing.setSingleShot(True)
+        self._playing.timeout.connect(lambda: self.set_playing(False))
+
+    def play(self):
+        self._on_play(self.pid)
+        self.set_playing(True)
+        self._playing.start(4000)
+
+    def set_playing(self, on: bool):
+        self.b_play.setIcon(theme.icon("volume-2" if on else "play",
+                                       "ACCENT" if on else "TEXT_2", 14, active="TEXT"))
+        self.b_play.setToolTip(("Playing: " if on else "Hear ") +
+                               self.accessibleName().split(",")[0])
+
+    def set_selected(self, on: bool):
+        if self.property("selected") != on:
+            self.setProperty("selected", on)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.clicked.emit(self)
+        super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        self.activated.emit(self)
 
 
 class VoicePicker(Dialog):
     """Returns the chosen value in .choice ("preset:<id>", "custom", "vs:…", "sapi:…")."""
 
-    COLS = 3
+    MIN_CARD = 240
 
     def __init__(self, parent, character: str, rec: dict, presets: list[dict],
                  used: dict[str, list[str]], others: list[tuple[str, str | None]],
                  on_play: Callable[[str], None]):
         super().__init__(parent, f"Choose a voice for {character}",
-                         "Voices are grouped by what they sound like and who they suit. "
-                         "▶ plays a sample; Use gives it to this character.", "audio-lines")
-        self.setMinimumSize(900, 640)
+                         "Voices are grouped by what they sound like and who they suit. Click "
+                         "a voice to select it (▶ plays it), then Use voice.", "audio-lines",
+                         width=900)
         self.character, self.rec, self.presets = character, rec, presets
         self.used, self.others, self.on_play = used, others, on_play
         self.current = ("preset:" + rec["preset"]) if rec.get("preset") and \
             not rec.get("voice_override") else (rec.get("voice_override") or CUSTOM)
         self.choice: str | None = None
+        self._tiles: list[VoiceTile] = []
+        self._sel: VoiceTile | None = None
+        self._heads: list[tuple[QWidget, str]] = []
 
         bar = QHBoxLayout()
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search: name, accent, 'boss', 'shy'…")
+        bar.setSpacing(8)
+        self.search = SearchField("Search: name, accent, 'boss', 'shy'…")
         self.search.textChanged.connect(lambda _t: self._build())
         bar.addWidget(self.search, 1)
         g = rec.get("gender", "unknown")
@@ -109,8 +171,18 @@ class VoicePicker(Dialog):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setObjectName("clear")
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # never sideways
+        self.scroll.setMinimumHeight(360)
         self.content.addWidget(self.scroll, 1)
+        self.sticky = QLabel(self.scroll.viewport())
+        self.sticky.setObjectName("stickyHead")
+        self.sticky.hide()
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda _v: self._update_sticky())
         self.add_button("Cancel", accept=False)
+        self.b_use = button("Use voice", kind="primary", slot=self._use_selected)
+        self.b_use.setDefault(True)
+        self.buttons.addWidget(self.b_use)
         self._build()
 
     # ---------------------------------------------------------- content
@@ -127,28 +199,46 @@ class VoicePicker(Dialog):
                         c.get("kind", ""), " ".join(best_for(p))]).lower()
         return all(w in hay for w in q.split())
 
-    def _grid(self, items: list[dict]) -> QWidget:
-        w = QWidget()
-        w.setObjectName("transparent")
-        grid = QGridLayout(w)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(8)
-        for i, p in enumerate(items):
+    def _grid(self, items: list[dict]) -> GridFlow:
+        grid = GridFlow(self.MIN_CARD, 8)
+        for p in items:
             tile = VoiceTile(p, [n for n in self.used.get(p["id"], []) if n != self.character],
                              self.current == "preset:" + p["id"], self._use, self.on_play)
-            grid.addWidget(tile, i // self.COLS, i % self.COLS)
-        for c in range(self.COLS):
-            grid.setColumnStretch(c, 1)
-        return w
+            tile.clicked.connect(self._select)
+            tile.activated.connect(lambda t: self._use(t.value))
+            grid.add(tile)
+            self._tiles.append(tile)
+        return grid
+
+    def _heading(self, v, title: str, sub: str = ""):
+        head = QWidget()
+        head.setObjectName("transparent")
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(0, 6, 0, 0)
+        hl.setSpacing(8)
+        hl.addWidget(section(title))
+        if sub:
+            hl.addWidget(ElidedLabel(sub, "muted"), 1)
+        else:
+            hl.addStretch(1)
+        v.addWidget(head)
+        self._heads.append((head, f"{title}  ·  {sub}" if sub else title))
 
     def _build(self):
+        keep = self._sel.value if self._sel is not None else None
+        self._tiles, self._sel, self._heads = [], None, []
         body = QWidget()
         body.setObjectName("transparent")
         v = QVBoxLayout(body)
-        v.setContentsMargins(0, 4, 8, 4)
+        v.setContentsMargins(0, 4, 12, 4)
         v.setSpacing(10)
         searching = bool(self.search.text().strip())
         role = self.rec.get("role", "")
+        by_id = {p["id"]: p for p in self.presets}
+        cur = by_id.get(self.current[7:]) if self.current.startswith("preset:") else None
+        if cur is not None and not searching:
+            self._heading(v, "Current voice")
+            v.addWidget(self._grid([cur]))
         if not searching:
             sug = [p for p in suggestions(self.presets, self.rec.get("gender", "unknown"),
                                           role, self.used, self.current[7:]
@@ -156,7 +246,7 @@ class VoicePicker(Dialog):
                    if self._match(p)]
             if sug:
                 why = f"role: {role}" if role else "same gender, not used yet"
-                v.addWidget(section(f"Suggested for {self.character}  ({why})"))
+                self._heading(v, f"Suggested for {self.character}", why)
                 v.addWidget(self._grid(sug))
         shown = 0
         for c in CATEGORIES:
@@ -164,28 +254,115 @@ class VoicePicker(Dialog):
             if not items:
                 continue
             shown += len(items)
-            head = QHBoxLayout()
-            head.addWidget(section(c["title"]))
-            head.addWidget(label(f"{c['kind']}  ·  best for {', '.join(c['best_for'])}",
-                                 "muted"), 1)
-            v.addLayout(head)
+            self._heading(v, f"{c['title']} ({len(items)})",
+                          f"{c['kind']}, best for {', '.join(c['best_for'])}")
             v.addWidget(self._grid(items))
-        if not searching:
-            v.addWidget(section("Other"))
+        if not searching and self.others:
+            self._heading(v, "Other voices")
             for text, value in self.others:
                 if value is None:
                     v.addWidget(label(text, "faint"))
                     continue
                 row = QHBoxLayout()
-                row.addWidget(label(text + ("   ✓ current" if value == self.current else "")), 1)
+                row.addWidget(label(text + ("   (current)" if value == self.current else "")), 1)
                 b = button("Use", slot=lambda _=False, val=value: self._use(val))
                 b.setEnabled(value != self.current)
                 row.addWidget(b)
                 v.addLayout(row)
-        elif not shown:
+        elif searching and not shown:
             v.addWidget(label("No voice matches that search.", "muted"))
         v.addStretch(1)
         self.scroll.setWidget(body)
+        sel = next((t for t in self._tiles if t.value == keep), None) or \
+            next((t for t in self._tiles if t.is_current), None) or \
+            (self._tiles[0] if self._tiles else None)
+        self._select(sel, scroll=False)
+        QTimer.singleShot(0, self._update_sticky)
+
+    # ---------------------------------------------------------- selection
+    def _select(self, tile: VoiceTile | None, scroll: bool = True):
+        if self._sel is not None and self._sel is not tile:
+            try:
+                self._sel.set_selected(False)
+            except RuntimeError:
+                pass
+        self._sel = tile
+        if tile is not None:
+            tile.set_selected(True)
+            if scroll:
+                self.scroll.ensureWidgetVisible(tile, 0, 40)
+        self.b_use.setEnabled(tile is not None and tile.value != self.current)
+        self.b_use.setText("Use voice" if tile is None or tile.value != self.current
+                           else "Already in use")
+
+    def _use_selected(self):
+        if self._sel is not None and self._sel.value != self.current:
+            self._use(self._sel.value)
+
+    def _move(self, dx: int, dy: int):
+        tiles = [t for t in self._tiles if t.isVisible()] or self._tiles
+        if not tiles:
+            return
+        if self._sel not in tiles:
+            self._select(tiles[0])
+            return
+        body = self.scroll.widget()
+        pos = {t: t.mapTo(body, QPoint(t.width() // 2, t.height() // 2)) for t in tiles}
+        me = pos[self._sel]
+        if dx:
+            i = tiles.index(self._sel) + dx
+            if 0 <= i < len(tiles):
+                self._select(tiles[i])
+            return
+        cand = [t for t in tiles if (pos[t].y() - me.y()) * dy > 10]
+        if cand:
+            best = min(cand, key=lambda t: (abs(pos[t].y() - me.y()), abs(pos[t].x() - me.x())))
+            # the nearest row in that direction, the card closest in x on it
+            row_y = pos[best].y()
+            same = [t for t in cand if abs(pos[t].y() - row_y) < 10]
+            self._select(min(same, key=lambda t: abs(pos[t].x() - me.x())))
+
+    def keyPressEvent(self, e):
+        k = e.key()
+        if self.search.hasFocus() and k not in (Qt.Key_Down, Qt.Key_Up, Qt.Key_Return,
+                                                Qt.Key_Enter, Qt.Key_Escape):
+            return super().keyPressEvent(e)
+        if k in (Qt.Key_Left, Qt.Key_Right):
+            self._move(-1 if k == Qt.Key_Left else 1, 0)
+        elif k in (Qt.Key_Up, Qt.Key_Down):
+            self._move(0, -1 if k == Qt.Key_Up else 1)
+        elif k == Qt.Key_Space and self._sel is not None:
+            self._sel.play()
+        elif k in (Qt.Key_Return, Qt.Key_Enter):
+            self._use_selected()
+        else:
+            super().keyPressEvent(e)
+
+    # ---------------------------------------------------------- sticky headings
+    def _update_sticky(self):
+        body = self.scroll.widget()
+        if body is None or not self._heads:
+            self.sticky.hide()
+            return
+        top = self.scroll.verticalScrollBar().value()
+        current = None
+        for head, text in self._heads:
+            try:
+                y = head.mapTo(body, QPoint(0, 0)).y()
+            except RuntimeError:
+                continue
+            if y <= top:
+                current = text
+            else:
+                break
+        if current is None or top <= 4:
+            self.sticky.hide()
+            return
+        w = self.scroll.viewport().width()
+        self.sticky.setText(self.sticky.fontMetrics().elidedText(current, Qt.ElideRight, w - 24))
+        self.sticky.setGeometry(0, 0, w, 30)
+        self.sticky.show()
+        self.sticky.raise_()
 
     def _use(self, value: str):
         self.choice = value
@@ -193,5 +370,4 @@ class VoicePicker(Dialog):
 
     # for tests
     def tiles(self) -> list[VoiceTile]:
-        w = self.scroll.widget()
-        return w.findChildren(VoiceTile) if w else []
+        return list(self._tiles)

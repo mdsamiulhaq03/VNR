@@ -15,7 +15,7 @@ from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome
 # (sidebar, status bar) is checked from phase 1 on.
-READY: set[str] = {"read", "screenshot", "cast"}
+READY: set[str] = {"read", "screenshot", "cast", "voices"}
 # Pages still known to scroll sideways until their phase fixes them (must shrink to empty).
 OVERFLOW_PENDING: set[str] = {"games"}
 WIDTHS = (1000, 1280, 1920)
@@ -86,8 +86,8 @@ def test_status_text_never_clips_mid_word(win, app):  # noqa: F811
     win.resize(1000, 760)
     _pump(app)
     long = "Voice 'Diane': trying again (whispery (1.2 s of breath in a 4.0 s take))"
+    _pump(app)                                       # startup messages first
     win._status_msg(long)
-    _pump(app)
     lbl = win.st_msg
     shown = super(type(lbl), lbl).text()           # what is painted
     assert lbl.text() == long                       # what it means
@@ -213,3 +213,45 @@ def test_character_speed_scales_speech():
     assert _char_speed(Line("G", "A", "x", {"speed": 1.2})) == 1.2
     assert _char_speed(Line("G", "A", "x", {})) == 1.0
     assert _char_speed(Line("G", "A", "x", {"speed": "bad"})) == 1.0
+
+
+# ------------------------------------------------------- Voices page + picker
+def test_voice_picker_keyboard_and_selection(win, app):  # noqa: F811
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtCore import QEvent
+    from app.ui.voice_picker import VoicePicker
+    rec = {"gender": "female", "preset": "f-scarlett"}
+    played = []
+    dlg = VoicePicker(win, "Aida", rec, win.cfg.settings.presets, {}, win.chars.sources,
+                      played.append)
+    dlg.resize(900, 700)
+    dlg.show()
+    app.processEvents()
+    assert not dlg.scroll.horizontalScrollBar().isVisible()      # never sideways
+    assert dlg._sel is not None and dlg._sel.is_current          # starts on the current one
+    assert not dlg.b_use.isEnabled()                              # it's already in use
+
+    def key(k):
+        dlg.keyPressEvent(QKeyEvent(QEvent.KeyPress, k, Qt.NoModifier))
+        app.processEvents()
+    dlg.setFocus()
+    key(Qt.Key_Right)
+    assert dlg._sel is dlg.tiles()[1] and dlg.b_use.isEnabled()
+    key(Qt.Key_Space)
+    assert played == [dlg.tiles()[1].pid]
+    key(Qt.Key_Return)
+    assert dlg.choice == "preset:" + dlg.tiles()[1].pid
+
+
+def test_voice_status_badges_and_destructive_confirms(win, app, monkeypatch):  # noqa: F811
+    from app.ui import main_window as mw
+    st = win._preset_status()
+    assert set(st.values()) <= {"ready", "making", "failed", ""}
+    asked = []
+    monkeypatch.setattr(mw, "confirm_destructive", lambda *a, **k: asked.append(a) or False)
+    n = len(win.cfg.settings.presets)
+    pid = win.cfg.settings.presets[0]["id"]
+    win._preset_delete(pid)
+    win._preset_reset()
+    assert len(asked) == 2 and len(win.cfg.settings.presets) == n   # nothing changed

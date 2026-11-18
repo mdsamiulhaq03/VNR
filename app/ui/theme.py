@@ -618,6 +618,12 @@ QLabel#swatch[empty="true"] {{ border: 1px dashed {BORDER_HOVER}; background: tr
 QWidget#navPane {{ background: {PANEL}; border: none; border-right: 1px solid {BORDER}; }}
 QWidget#listPane {{ background: {BG}; border: none; }}
 QWidget#navPane QScrollArea, QWidget#navPane QScrollArea > QWidget > QWidget {{ background: {PANEL}; }}
+QLabel#stickyHead {{ background: {BG}; color: {TEXT_2}; font-size: {FS_XS}px; font-weight: 600;
+    padding: 0 10px; border-bottom: 1px solid {BORDER}; }}
+QScrollArea#clear > QWidget > QLabel#stickyHead {{ background: {PANEL}; color: {TEXT_2};
+    font-size: {FS_XS}px; font-weight: 600; padding: 0 2px; border-bottom: 1px solid {BORDER}; }}
+QFrame#card[selected="true"] {{ border: 1.5px solid {ACCENT}; background: {ACCENT_SOFT}; }}
+QFrame#card[current="true"] {{ border: 1px solid {ACCENT}; }}
 QListWidget#plainList, QListWidget#transcriptList {{ background: transparent; border: none;
     padding: 0; }}
 QListWidget#transcriptList {{ padding: 0 16px; }}

@@ -48,13 +48,15 @@ def test_voice_picker_lists_groups_and_chooses(win, app):
                       win.chars.sources, lambda pid: None)
     tiles = dlg.tiles()
     n_female = sum(p["gender"] == "female" for p in win.cfg.settings.presets)
-    assert len(tiles) == 5 + n_female    # 5 suggested + every female voice (filter: female)
+    # the current voice first, 5 suggested, then every female voice (filter: female)
+    assert tiles[0].pid == "f-scarlett" and tiles[0].is_current
+    assert len(tiles) == 1 + 5 + n_female
     assert presets.CATEGORY["mature"]["best_for"][0] in "boss"
-    first5 = [t.pid for t in tiles[:5]]
+    first5 = [t.pid for t in tiles[1:6]]
     assert all(presets.category_of(presets.by_id(win.cfg.settings.presets)[p]) == "mature"
                for p in first5)
     dlg.gender.set_value("all", emit=True)
-    assert len(dlg.tiles()) == 5 + 60
+    assert len(dlg.tiles()) == 1 + 5 + 60
     dlg.search.setText("russian boss")
     assert {t.pid for t in dlg.tiles()} == {"f-katya", "m-viktor"}   # female + male boss
     dlg.gender.set_value("female", emit=True)

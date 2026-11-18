@@ -394,7 +394,8 @@ class Dialog(QDialog):
     Esc cancels, Enter presses the default (primary) button. Without a visible parent
     window it is an ordinary themed dialog."""
 
-    def __init__(self, parent, title: str, body: str = "", icon: str = ""):
+    def __init__(self, parent, title: str, body: str = "", icon: str = "",
+                 width: int | None = None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
@@ -416,7 +417,12 @@ class Dialog(QDialog):
             card = QFrame()
             card.setObjectName("sheetCard")
             card.setMinimumWidth(440)
-            card.setMaximumWidth(560)
+            if width:                            # wide sheets: up to 90% x 85% of the window
+                card.setMaximumWidth(min(width, int(g.width() * 0.9)))
+                card.setMinimumWidth(min(width, int(g.width() * 0.9)))
+                card.setMaximumHeight(int(g.height() * 0.85))
+            else:
+                card.setMaximumWidth(560)
             float_shadow(card, 40, 14)
             row = QHBoxLayout()
             row.addStretch(1)
@@ -427,6 +433,8 @@ class Dialog(QDialog):
             lay = QVBoxLayout(card)
         else:
             self.setMinimumWidth(440)
+            if width:
+                self.resize(width, 640)
             lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 22, 24, 20)
         lay.setSpacing(10)

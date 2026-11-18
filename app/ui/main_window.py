@@ -365,6 +365,10 @@ class MainWindow(QMainWindow):
         self.presets_view.changed.connect(self._preset_changed)
         self.presets_view.reroll.connect(self._preset_reroll)
         self.presets_view.preview.connect(self._preset_preview)
+        self.presets_view.preview_text.connect(self._preset_preview)
+        self.presets_view.retry.connect(self._preset_retry)
+        self.presets_view.open_character.connect(
+            lambda n: self._show_cast_character(self.game, n))
         self.presets_view.duplicate.connect(self._preset_duplicate)
         self.presets_view.delete.connect(self._preset_delete)
         self.presets_view.add.connect(self._preset_add)
@@ -2592,6 +2596,10 @@ class MainWindow(QMainWindow):
         self._update_now_playing()
         on = self.player.is_playing() and not self.player.paused
         self.meter.push(self.player.level if on else 0.0)
+        if self.tabs.currentWidget() is self.presets_view:      # Voices page preview
+            m = self.presets_view.meter()
+            if m is not None:
+                m.push(self.player.level if on else 0.0)
         if hasattr(self, "chat_head") and self.chat_head.isVisible():
             self.chat_head.set_level(self.player.level if on else 0.0)
 
@@ -2869,14 +2877,31 @@ class MainWindow(QMainWindow):
         return {p["id"] for p in self.cfg.settings.presets
                 if self.bank.cached(self._preset_design(p["id"]))}
 
+    def _preset_status(self) -> dict[str, str]:
+        """Every voice's state: 'ready' / 'making' / 'failed' / '' (made on first use)."""
+        return {p["id"]: self.bank.status(self._preset_design(p["id"]))
+                for p in self.cfg.settings.presets}
+
+    def _preset_users(self) -> dict[str, list[str]]:
+        used: dict[str, list[str]] = {}
+        for n, r in self.cfg.characters(self.game).items():
+            if r.get("preset") and not r.get("voice_override"):
+                used.setdefault(r["preset"], []).append("Narrator" if n == NARRATOR else n)
+        return used
+
     def _reload_presets(self):
-        self.presets_view.load(self.cfg.settings.presets, self._ready_presets())
+        self.presets_view.used = self._preset_users()
+        self.presets_view.load(self.cfg.settings.presets, self._preset_status())
         self.chars.set_sources(self.cfg.settings.presets, self._vs_profiles, self._sapi_voices)
 
     def _refresh_ready(self):
-        ready = self._ready_presets()
+        st = self._preset_status()
         for p in self.cfg.settings.presets:
-            self.presets_view.update(p, p["id"] in ready)
+            self.presets_view.update(p, st.get(p["id"], ""))
+
+    def _preset_retry(self, pid: str):
+        self.bank.retry(self._preset_design(pid))
+        self._refresh_ready()
 
     def _find_preset(self, pid: str) -> dict | None:
         return presets_mod.by_id(self.cfg.settings.presets).get(pid)
@@ -2910,11 +2935,11 @@ class MainWindow(QMainWindow):
         self._reload_characters()
         self._preset_preview(pid)
 
-    def _preset_preview(self, pid: str):
+    def _preset_preview(self, pid: str, text: str = ""):
         p = self._find_preset(pid)
         if not p:
             return
-        line = presets_mod.sample_line(p)
+        line = text.strip() or presets_mod.sample_line(p)
         design = self._preset_design(pid)
         self.lbl_speaker.setText(p["name"])
         self.lbl_voice.setText(voices.instruct(design))
@@ -2938,7 +2963,16 @@ class MainWindow(QMainWindow):
         self._reload_presets()
         self._set_status("New preset added at the bottom of the list")
 
-    def _preset_delete(self, pid: str):
+    def _preset_delete(self, pid: str, confirmed: bool = False):
+        p = self._find_preset(pid)
+        users = self._preset_users().get(pid, [])
+        if not confirmed and not confirm_destructive(
+                self, f"Delete {p.get('name', 'this voice') if p else 'this voice'}?",
+                (f"{', '.join(users[:4])}{' and others' if len(users) > 4 else ''} get another "
+                 "voice of the same gender." if users else
+                 "No character in this game uses it.") + " This can't be undone.",
+                ok="Delete voice"):
+            return
         s = self.cfg.settings
         s.presets = [p for p in s.presets if p["id"] != pid]
         for game, chars in s.voices.items():
@@ -2951,7 +2985,12 @@ class MainWindow(QMainWindow):
         self._reload_presets()
         self._reload_characters()
 
-    def _preset_reset(self):
+    def _preset_reset(self, confirmed: bool = False):
+        if not confirmed and not confirm_destructive(
+                self, "Replace every voice with the built-in set?",
+                "Voices you added or edited are removed, and characters using them get a "
+                "built-in voice of the same gender.", ok="Reset voices"):
+            return
         s = self.cfg.settings
         s.presets = presets_mod.defaults()
         ids = {p["id"] for p in s.presets}

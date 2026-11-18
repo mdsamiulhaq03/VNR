@@ -91,6 +91,7 @@ class VoiceBank:
         self._failed: set[str] = set()
         self._building: set[str] = set()
         self._urgent: dict[str, int] = {}     # voices a line is waiting for right now
+        self._making: set[str] = set()        # voices being made right now
 
     def _lock(self, key: str) -> threading.Lock:
         with self._guard:
@@ -102,6 +103,23 @@ class VoiceBank:
 
     def enabled(self) -> bool:
         return self.cfg.settings.save_vs_profiles
+
+    def status(self, design: dict) -> str:
+        """'ready' (saved in VoiceStudio), 'making' (being made now), 'failed' (couldn't
+        be made: retry() tries again) or '' (made the first time it's used)."""
+        key = voices.voice_key(design)
+        if self.cached(design):
+            return "ready"
+        if key in self._making:
+            return "making"
+        if key in self._failed:
+            return "failed"
+        return ""
+
+    def retry(self, design: dict) -> None:
+        """Forget an earlier failure and make the voice again (in the background)."""
+        self._failed.discard(voices.voice_key(design))
+        self.prewarm(design)
 
     def get_profile(self, design: dict) -> str:
         """Clone profile id for this design, creating it if needed (blocks ~3-10 s once).
@@ -136,6 +154,8 @@ class VoiceBank:
                 return pid
             if not self.vs.available():
                 return ""
+            self._making.add(key)
+            self.on_ready(key)                     # (the Voices page shows "Generating")
             try:
                 pid = self._create(design)
             except TTSError as e:
@@ -143,6 +163,8 @@ class VoiceBank:
                     self._failed.add(key)
                 self.on_status(f"Couldn't make a stable voice for {design.get('label')}: {e}")
                 return ""
+            finally:
+                self._making.discard(key)
             with self.cfg._lock:
                 self.cfg.settings.vs_voice_bank[key] = {"id": pid, "label": design.get("label")}
                 self.cfg.save()
