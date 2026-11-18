@@ -382,11 +382,12 @@ def test_history_shows_the_mood():
     h.install_toolbar(type("H", (), {"add": lambda self, *a: None})())
     h.add("Natasha", "*Seductively* Hi.", "seductive")
     h.add("Ryan", "Hello.")
-    assert h.table.columnCount() == 4
-    assert h.table.item(0, 3).text() == "seductive" and h.table.item(1, 3).text() == ""
+    lines = h.line_items()
+    from app.ui.dashboard import _MOOD
+    assert len(lines) == 2 and lines[0].data(_MOOD) == "seductive" and not lines[1].data(_MOOD)
     assert h._text(0).endswith("(seductive)")
     h._filter("seductive")
-    assert not h.table.isRowHidden(0) and h.table.isRowHidden(1)
+    assert not h.isRowHidden(0) and h.isRowHidden(1)
     assert app
 
 

@@ -244,6 +244,7 @@ class AreaPreview(QLabel):
 
 # --------------------------------------------------------------- transcript
 _SPEAKER, _COLOUR, _TIME = Qt.UserRole, Qt.UserRole + 1, Qt.UserRole + 2
+_MOOD, _HEADER = Qt.UserRole + 3, Qt.UserRole + 4
 
 
 class _LineDelegate(QStyledItemDelegate):
@@ -272,6 +273,8 @@ class _LineDelegate(QStyledItemDelegate):
         return max(80, self.view.viewport().width() - 2 * self.PAD_X - 34)
 
     def sizeHint(self, option, index):                 # noqa: N802
+        if index.data(_HEADER):
+            return QSize(10, 36)
         data = index.data(_SPEAKER)
         if not data:
             return QSize(10, 40)
@@ -285,6 +288,19 @@ class _LineDelegate(QStyledItemDelegate):
         return QSize(self._text_width(), h + 2)
 
     def paint(self, p, option, index):
+        if index.data(_HEADER):                    # a session heading
+            p.save()
+            f = QFont(option.font)
+            f.setPixelSize(theme.FS_XS)
+            f.setWeight(QFont.DemiBold)
+            p.setFont(f)
+            p.setPen(QColor(theme.TEXT_2))
+            r = option.rect.adjusted(self.PAD_X, 0, -self.PAD_X, 0)
+            p.drawText(r, Qt.AlignLeft | Qt.AlignBottom, index.data(_HEADER))
+            p.setPen(QColor(theme.BORDER))
+            p.drawLine(r.left(), r.bottom(), r.right(), r.bottom())
+            p.restore()
+            return
         data = index.data(_SPEAKER)
         if not data:
             p.save()
@@ -314,6 +330,15 @@ class _LineDelegate(QStyledItemDelegate):
             p.setPen(QColor(theme.resolve(index.data(_COLOUR) or "") or theme.TEXT))
             nh = QFontMetrics(name).height()
             p.drawText(QRect(x, y, w, nh), Qt.AlignLeft | Qt.AlignVCenter, speaker)
+            mood = index.data(_MOOD)
+            if mood:                                  # the mood, quietly after the name
+                p.setPen(QColor(theme.TEXT_3))
+                nx = x + QFontMetrics(name).horizontalAdvance(speaker) + 8
+                p.drawText(QRect(nx, y, w, nh), Qt.AlignLeft | Qt.AlignVCenter, mood)
+            if hover and index.data(_TIME):           # the time, on hover
+                p.setPen(QColor(theme.TEXT_3))
+                p.drawText(QRect(x, y, w, nh), Qt.AlignRight | Qt.AlignVCenter,
+                           time.strftime("%H:%M:%S", time.localtime(index.data(_TIME))))
             y += nh + self.GAP
             p.setFont(body)
             p.setPen(QColor(theme.TEXT))

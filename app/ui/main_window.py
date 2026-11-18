@@ -385,6 +385,7 @@ class MainWindow(QMainWindow):
 
         self.history = HistoryView()
         self.history.replay_requested.connect(self._speak)
+        self.bridge.line_done.connect(self.history.on_line_done)    # Play all: next line
         hist_page = Page("History")
         self.history.install_toolbar(hist_page.header)
         hist_page.set_body(self.history)
@@ -2219,6 +2220,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------- play time
     def _start_session(self):
         self._end_session()
+        self.history.new_session()
         self.clock = PlayClock(self.playlog, self.game)
         self._update_timer()
 
@@ -2356,6 +2358,7 @@ class MainWindow(QMainWindow):
     def _show_and_speak(self, name: str, text: str, auto_advance: bool = True,
                         mood_hint: str = ""):
         self._mood_demo.clear()                       # a game line ends a mood demo
+        self.history.stop_playing()                   # ...and History's Play all
         new = name not in self.cfg.characters(self.game)
         rec = self.cfg.character(self.game, name)
         design = self.cfg.design(self.game, name)
@@ -2380,8 +2383,8 @@ class MainWindow(QMainWindow):
         if self.cfg.settings.expressive:
             mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
                                  hint=mood_hint).mood
-        self.history.add(name, text, mood)
         col = "" if name == NARRATOR else theme.char_colour(rec)
+        self.history.add(name, text, mood, theme.role_of(col) or col)
         self.transcript.add(name, text, theme.role_of(col) or col)
         self._transcript_speakers()
         if skip:

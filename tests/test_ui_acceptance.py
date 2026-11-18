@@ -15,7 +15,7 @@ from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome
 # (sidebar, status bar) is checked from phase 1 on.
-READY: set[str] = {"read", "screenshot", "cast", "voices", "fixups"}
+READY: set[str] = {"read", "screenshot", "cast", "voices", "fixups", "history"}
 # Pages still known to scroll sideways until their phase fixes them (must shrink to empty).
 OVERFLOW_PENDING: set[str] = {"games"}
 WIDTHS = (1000, 1280, 1920)
@@ -293,3 +293,31 @@ def test_fixups_game_words_are_removable_chips(win, app):  # noqa: F811
     assert hit
     hit[0].click()
     assert "Kharzovya" not in [w for w, _ in win.cfg.word_entries(win.game)]
+
+
+# ---------------------------------------------------------------- History page
+def test_history_sessions_filter_play_all_and_clear(win, app, monkeypatch):  # noqa: F811
+    from app.ui import history_view as hv
+    h = win.history
+    h._clear(confirmed=True)
+    h.new_session()
+    h.add("Mila", "One.", "", "FEMALE")
+    h.add("Aida", "Two.")
+    h.new_session()
+    h.add("Mila", "Three.", "happy")
+    from app.ui.dashboard import _HEADER
+    heads = [h.list.item(i) for i in range(h.list.count()) if h.list.item(i).data(_HEADER)]
+    assert len(heads) == 2 and h.count() == 3
+    h.who.setCurrentIndex(h.who.findData("Mila"))
+    assert [it.isHidden() for it in h.line_items()] == [False, True, False]
+    said = []
+    h.replay_requested.connect(lambda sp, t: said.append(t))
+    h.play_all()                                   # the lines shown, one after another
+    h.on_line_done()
+    h.on_line_done()
+    assert said == ["One.", "Three."]
+    h.who.setCurrentIndex(0)
+    asked = []
+    monkeypatch.setattr(hv, "confirm_destructive", lambda *a, **k: asked.append(a) or False)
+    h._clear()
+    assert asked and h.count() == 3                # asked first; kept
