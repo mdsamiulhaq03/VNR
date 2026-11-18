@@ -238,6 +238,20 @@ class VoiceStudioEngine(TTSEngine):
         self._ok_until = now + (10 if self._ok else 3)
         return self._ok
 
+    def available_nowait(self) -> bool:
+        """The last known answer, never waiting on the network: an expired answer is
+        refreshed in the background (callers on the UI thread use this)."""
+        if time.monotonic() >= self._ok_until and not getattr(self, "_refreshing", False):
+            self._refreshing = True
+
+            def refresh():
+                try:
+                    self.available()
+                finally:
+                    self._refreshing = False
+            threading.Thread(target=refresh, name="vs-health", daemon=True).start()
+        return self._ok
+
     def mark_offline(self) -> None:
         self._ok, self._ok_until = False, time.monotonic() + 3
 

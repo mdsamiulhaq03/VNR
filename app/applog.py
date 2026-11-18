@@ -23,7 +23,8 @@ MAX_ENTRIES = 3000             # kept in memory for the Logs page
 MAX_FILE = 1024 * 1024         # vnreader.log rolls over to vnreader.old.log past this
 
 SOURCES = {"app": "App", "voice": "VoiceStudio", "speech": "Speech", "ocr": "OCR",
-           "hook": "Game hook", "timing": "Timing", "error": "Errors"}
+           "hook": "Game hook", "timing": "Timing", "perf": "Performance",
+           "error": "Errors"}
 
 
 @dataclass(frozen=True)

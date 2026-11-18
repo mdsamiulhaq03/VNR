@@ -102,6 +102,8 @@ class Settings:
     auto_advance: bool = False            # go to the next line when reading is done
     advance_key: str = "enter"            # "enter" | "space" | "click" | "ctrl"
     advance_delay: float = 0.8            # seconds to wait after the voice finishes
+    skip_threshold_ms: int = 700          # lines faster than this: the player is skipping
+    quiet_skip: bool = True               # don't speak (or prepare) lines while skipping
     expressive: bool = True               # act out *stage directions*, laughs, sighs
     emotion_voices: bool = True           # emotional clone variants (seductive, sad, …)
     vocalize: bool = True                 # *moans* / *kisses* become sounds, not silence
@@ -230,10 +232,51 @@ class Config:
 
     def save(self) -> None:
         with self._lock:
+            self._dirty = False
+            self._seq = getattr(self, "_seq", 0) + 1
+            seq, snap = self._seq, asdict(self.settings)
+        self._write(seq, snap)
+
+    def _write(self, seq: int, snap: dict) -> None:
+        io = self.__dict__.setdefault("_io_lock", threading.Lock())
+        with io:
+            if seq <= getattr(self, "_written", 0):
+                return                          # a newer snapshot is already on disk
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(asdict(self.settings), indent=2, ensure_ascii=False),
-                           encoding="utf-8")
+            tmp.write_text(json.dumps(snap, indent=2, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.path)
+            self._written = seq
+
+    SAVE_EVERY = 1.5       # s: changes made while reading are written at most this often
+
+    def save_soon(self) -> None:
+        """Mark the settings changed; a background thread writes them within
+        SAVE_EVERY seconds (per-line counters: never a disk write per line)."""
+        self._dirty = True
+        if getattr(self, "_saver", None) is None:
+            self._saver = threading.Thread(target=self._save_loop, name="cfg-save",
+                                           daemon=True)
+            self._saver.start()
+
+    def _save_loop(self) -> None:
+        import time
+        while True:
+            time.sleep(self.SAVE_EVERY)
+            if not getattr(self, "_dirty", False):
+                continue
+            try:
+                with self._lock:
+                    self._dirty = False
+                    self._seq = getattr(self, "_seq", 0) + 1
+                    seq, snap = self._seq, asdict(self.settings)
+                self._write(seq, snap)
+            except (RuntimeError, OSError):        # changed mid-copy / disk busy: retry
+                self._dirty = True
+
+    def flush(self) -> None:
+        """Write pending changes now (on exit)."""
+        if getattr(self, "_dirty", False):
+            self.save()
 
     # ---- per-game characters ----
     def characters(self, game: str) -> dict[str, dict]:
@@ -293,7 +336,7 @@ class Config:
             rec["lines"] = int(rec.get("lines", 0)) + 1
             rec["last_seen"] = time.time()
             rec.setdefault("first_seen", rec["last_seen"])
-            self.save()
+            self.save_soon()
 
     def delete_game(self, game: str) -> None:
         s = self.settings
@@ -532,7 +575,7 @@ class Config:
             if len(learned) > 3000:                  # keep it small: drop one-offs
                 for k in [k for k, n in learned.items() if n < 2][:1000]:
                     learned.pop(k, None)
-            self.save()
+            self.save_soon()
         return new
 
     def add_game_word(self, game: str, word: str) -> None:

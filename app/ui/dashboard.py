@@ -368,6 +368,8 @@ class Transcript(QListWidget):
         self.setUniformItemSizes(False)
         self.setResizeMode(QListWidget.Adjust)
         self.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.setLayoutMode(QListWidget.Batched)          # lay out rows in batches
+        self.setBatchSize(100)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
@@ -401,7 +403,7 @@ class Transcript(QListWidget):
         if self._empty is not None:
             self.takeItem(self.row(self._empty))
             self._empty = None
-        follow = self._at_end()
+        follow = self._follow_due or self._at_end()
         it = QListWidgetItem()
         it.setData(_SPEAKER, (speaker, text))
         it.setData(_COLOUR, colour)
@@ -412,7 +414,9 @@ class Transcript(QListWidget):
             self.takeItem(0)
         self._apply_filter(it)
         if follow:
-            QTimer.singleShot(0, self.to_latest)
+            if not self._follow_due:          # one scroll per event-loop pass
+                self._follow_due = True
+                QTimer.singleShot(0, self, self._follow)
         else:
             self._place_jump()
             self.jump.show()
@@ -422,6 +426,12 @@ class Transcript(QListWidget):
         if self.delegate.playing != key:
             self.delegate.playing = key
             self.viewport().update()
+
+    _follow_due = False
+
+    def _follow(self):
+        self._follow_due = False
+        self.to_latest()
 
     def to_latest(self):
         self.scrollToBottom()

@@ -619,6 +619,23 @@ class SettingsView(QWidget):
         drow.addWidget(self.sl_delay)
         drow.addWidget(self.lbl_delay)
         af.addRow("Pause after each line:", drow)
+        # Skip detection: lines changing faster than this are being skipped.
+        from PySide6.QtWidgets import QSpinBox
+        self.sp_skip = QSpinBox(minimum=200, maximum=3000, singleStep=50,
+                                value=int(s.skip_threshold_ms or 700), suffix=" ms")
+        self.sp_skip.setAccessibleName("Skip detection threshold")
+        self.sp_skip.setToolTip("Lines that change faster than this mean you're skipping: "
+                                "they're logged but not read aloud. Reading resumes on the "
+                                "first line that stays on screen this long.")
+        self.sp_skip.valueChanged.connect(self._skip_ms)
+        af.addRow("Skip detection:", self.sp_skip)
+        self.cb_quiet_skip = QCheckBox("Don't speak while skipping")
+        self.cb_quiet_skip.setChecked(bool(s.quiet_skip))
+        self.cb_quiet_skip.setToolTip("On: while you skip, lines only go to the transcript "
+                                      "and History (no voice is made). Off: each line "
+                                      "still interrupts the last one.")
+        self.cb_quiet_skip.toggled.connect(self._quiet_skip)
+        af.addRow(self.cb_quiet_skip)
         note = QLabel("Turn it on with the Auto-advance switch on the Read tab or F7. "
                       "It stops by itself at choice menus (the text stops changing).")
         note.setObjectName("muted")
@@ -796,6 +813,14 @@ class SettingsView(QWidget):
     def _adv_delay(self, v: int):
         self.cfg.settings.advance_delay = v / 10
         self.lbl_delay.setText(f"{v / 10:.1f} s")
+        self.cfg.save()
+
+    def _skip_ms(self, v: int):
+        self.cfg.settings.skip_threshold_ms = int(v)
+        self.cfg.save_soon()
+
+    def _quiet_skip(self, on: bool):
+        self.cfg.settings.quiet_skip = on
         self.cfg.save()
 
     def _names(self, on: bool):

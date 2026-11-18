@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Callable
@@ -115,10 +116,22 @@ class SpeechQueue:
         # highlight the one playing (the player reports (uid, index, count) tags).
         self.sentences: OrderedDict[int, list[str]] = OrderedDict()
         self._stop = False
+        # Prefetches: each belongs to an epoch; cancel_prefetch() starts a new one and
+        # every request of an older epoch not sent yet is dropped (skipping, stop).
+        self._pf_epoch = 0
+        self._pf_live = 0                      # prefetch threads still running
+        self._pf_lock = threading.Lock()
+        self.dropped = 0                       # requests dropped unsent (perf log)
+        # perf hook: on_timing(uid, stage, ms) — "tts" (first audio ready), "queue"
+        self.on_timing: Callable[[int, str, float], None] = lambda uid, stage, ms: None
         self._thread = threading.Thread(target=self._run, name="speech", daemon=True)
         self._thread.start()
 
+    MAX_PREFETCH = 6       # more guesses than this at once are not made (skipping)
+
     def say(self, line: Line) -> None:
+        """Speak this line now: whatever plays stops, and older lines are forgotten
+        (only the newest pending line is kept)."""
         with self._cond:
             self._gen += 1
             self._pending = line
@@ -135,6 +148,16 @@ class SpeechQueue:
             self._pending = None
             self._cond.notify_all()
         self.player.stop()
+        self.cancel_prefetch()
+
+    def cancel_prefetch(self) -> None:
+        """Drop every prefetch request not sent yet (the line it guessed is gone)."""
+        with self._pf_lock:
+            self._pf_epoch += 1
+
+    @property
+    def prefetching(self) -> int:
+        return self._pf_live
 
     def shutdown(self) -> None:
         with self._cond:
@@ -182,6 +205,7 @@ class SpeechQueue:
                     return
                 line, gen, self._pending = self._pending, self._gen, None
             self.last = line
+            t_line = time.monotonic()
             d = self.direct(line)
             if not d.spoken:                 # only stage directions: nothing to say
                 self._wait_played(line, gen)
@@ -230,6 +254,12 @@ class SpeechQueue:
                     gen, cancel=True)
                 if c == 0:
                     latency.mark("voice", how[0] if how else "")
+                    if audio is not _ABANDONED and audio is not None:
+                        try:
+                            self.on_timing(line.uid, "tts",
+                                           (time.monotonic() - t_line) * 1000)
+                        except Exception:
+                            pass
                 if audio is _ABANDONED or audio is None:
                     finished = audio is None          # a failed line still counts as done
                     break
@@ -335,8 +365,14 @@ class SpeechQueue:
         whole: make every request of the line, not just the first. stale: once true, the
         requests not sent yet are dropped (the guess was wrong). tier: "bg" (= background)
         or "idle" (only while VoiceStudio has nothing else to do)."""
-        if self.primary is None or not self.primary.available():
+        if self.primary is None:
             return
+        # Never block the caller (the UI thread) on a /health request.
+        avail = getattr(self.primary, "available_nowait", None) or self.primary.available
+        if not avail():
+            return
+        if self._pf_live >= self.MAX_PREFETCH and tier != "line":
+            return                                   # skipping: guesses pile up
         override = (line.char or {}).get("voice_override") or ""
         if override.startswith(SAPI_PREFIX):
             return                                   # Windows voices are instant anyway
@@ -366,31 +402,49 @@ class SpeechQueue:
             latency.mark("prefetch")
         block = {"bg": getattr(engine, "background", None),
                  "idle": getattr(engine, "idle", None)}.get(tier)
-        when = getattr(engine, "cancel_when", None) if stale is not None else None
+        when = getattr(engine, "cancel_when", None)
         cur: dict = {"key": None}
         # A line said while this request still waits its turn needs it now: it then
         # goes like a line (see _synth).
         urgent = lambda: cur["key"] in self._wanted      # noqa: E731
+        epoch = self._pf_epoch
+
+        def gone() -> bool:
+            """Drop it unsent: prefetches were cancelled (skipping / stop) or the
+            caller's guess went stale; never while a line waits for this request."""
+            if urgent():
+                return False
+            if epoch != self._pf_epoch or self._stop:
+                return True
+            return bool(stale is not None and stale())
 
         def job():
-            with contextlib.ExitStack() as stack:
-                if block is not None:
-                    try:
-                        stack.enter_context(block(urgent=urgent))
-                    except TypeError:                    # an engine without urgency
-                        stack.enter_context(block())
-                if when is not None:
-                    stack.enter_context(when(stale))
-                for say, o in jobs:
-                    if self._stop:
-                        return
-                    cur["key"] = self._key(engine, voice, o, say, speed)
-                    try:
-                        self._synth(engine, voice, o, say, speed)
-                    except TTSCancelled:
-                        return                       # the guess was wrong: stop here
-                    except Exception:
-                        return                       # say() will retry and report
+            try:
+                with contextlib.ExitStack() as stack:
+                    if block is not None:
+                        try:
+                            stack.enter_context(block(urgent=urgent))
+                        except TypeError:                # an engine without urgency
+                            stack.enter_context(block())
+                    if when is not None:
+                        stack.enter_context(when(gone))
+                    for say, o in jobs:
+                        if self._stop or gone():
+                            self.dropped += 1
+                            return
+                        cur["key"] = self._key(engine, voice, o, say, speed)
+                        try:
+                            self._synth(engine, voice, o, say, speed)
+                        except TTSCancelled:
+                            self.dropped += 1
+                            return                   # the guess was wrong: stop here
+                        except Exception:
+                            return                   # say() will retry and report
+            finally:
+                with self._pf_lock:
+                    self._pf_live -= 1
+        with self._pf_lock:
+            self._pf_live += 1
         threading.Thread(target=job, name="prefetch", daemon=True).start()
 
     def _prepared(self, engine: TTSEngine, opts: dict, text: str,

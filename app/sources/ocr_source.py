@@ -391,6 +391,7 @@ def _same(a: str, b: str) -> bool:
 
 
 SETTLE = 0.3      # s: read a changed area after this even if it never stops moving
+DEBOUNCE = 0.15   # s: a read is confirmed no sooner than this after the first (partial text)
 
 
 class OcrSource:
@@ -451,6 +452,7 @@ class OcrSource:
         dirty_since = None        # when the frame first changed since the last read
         last_spoken = None        # (name, text) last handed on
         candidate = None          # unconfirmed read, waiting for a second one that agrees
+        cand_t, cand_ms = 0.0, 0.0  # when it was read, and how long its OCR took
         first = None              # its (lines, boxes, reading)
         first_px = None           # the exact pixels it was read from
         last_px = None            # (options, pixels) of the previous frame
@@ -531,6 +533,7 @@ class OcrSource:
                     # same again, so the second read agrees without being made.
                     reading, name = first[2], candidate[0]
                     how = "same frame, no second OCR needed"
+                    ocr_ms = 0.0
                 else:
                     t_ocr = time.monotonic()
                     try:
@@ -541,7 +544,8 @@ class OcrSource:
                         applog.error("ocr", f"{type(e).__name__}: {e}")
                         self.on_status(f"OCR error: {e}")
                         continue
-                    how = f"{(time.monotonic() - t_ocr) * 1000:.0f} ms"
+                    ocr_ms = (time.monotonic() - t_ocr) * 1000
+                    how = f"{ocr_ms:.0f} ms"
                 self._last_preview = time.monotonic()
                 self.on_preview(img, list(reading.result.boxes), name_img)
                 text = reading.text
@@ -556,6 +560,7 @@ class OcrSource:
                 if candidate is None or not _same_line(candidate, said) \
                         or _still_typing(candidate[1], text):
                     candidate = said          # wait for a second read that agrees
+                    cand_t, cand_ms = time.monotonic(), ocr_ms
                     first = (list(reading.lines), list(reading.result.boxes), reading)
                     first_px = both_px
                     applog.log("ocr", f"read ({how}, {type(ocr).__name__}): "
@@ -567,6 +572,8 @@ class OcrSource:
                     except Exception:
                         pass
                     continue
+                if time.monotonic() - cand_t < DEBOUNCE:
+                    continue                  # text still settling (typing, fades): wait
                 done_frame = True
                 latency.mark("confirmed")
                 applog.log("ocr", f"confirmed ({how}): {candidate[0] or '-'} | "
@@ -583,6 +590,7 @@ class OcrSource:
                     colour = None
                 self.on_lines(lines, boxes,
                               {"name": said[0], "styled": reading.result.top_styled,
-                               "colour": colour, "name_img": name_img})
+                               "colour": colour, "name_img": name_img,
+                               "ocr_ms": cand_ms + ocr_ms})
         finally:
             cap.close()

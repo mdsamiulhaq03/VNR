@@ -25,6 +25,9 @@ def win(app):
     cfg.settings.muted = True
     cfg.settings.show_tray = False
     cfg.settings.show_chat_head = False
+    # Tests send lines back to back, which is "skipping" (app/skip_gate.py): keep
+    # speaking each one; tests/test_skipping.py turns quiet skipping on.
+    cfg.settings.quiet_skip = False
     w = MainWindow(cfg)
     w.bank.enabled = lambda: False
     w.setWindowOpacity(0.0)           # a real window, but invisible during tests

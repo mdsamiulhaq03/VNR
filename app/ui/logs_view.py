@@ -18,7 +18,8 @@ from .components import SearchField, button, label
 
 FILTERS = [("", "Everything"), ("app", "App"), ("voice", "VoiceStudio"),
            ("speech", "Speech"), ("ocr", "OCR"), ("hook", "Game hook"),
-           ("timing", "Timing"), ("!", "Warnings and errors")]
+           ("timing", "Timing"), ("perf", "Performance (per line)"),
+           ("!", "Warnings and errors")]
 
 
 LEVELS = [("", "All levels"), ("warn", "Warnings and errors"), ("error", "Errors only")]

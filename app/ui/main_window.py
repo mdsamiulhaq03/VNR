@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from .. import presets as presets_mod
-from .. import applog, emotion, latency, name_colour, text_fixes, voices, winapi
+from .. import applog, emotion, latency, name_colour, perf, text_fixes, voices, winapi
+from ..skip_gate import SkipGate
 from ..game_scripts import detect as game_detect
 from ..game_scripts import renpy_hook
 from ..game_scripts.renpy_script import Matcher, load_folder
@@ -205,6 +206,8 @@ class MainWindow(QMainWindow):
         self.queue.strength = lambda: self.cfg.settings.emotion_strength
         self.queue.quick_steps = self._quick_steps
         self.queue.on_done = lambda _line: self.bridge.line_done.emit()
+        self.queue.on_timing = lambda uid, stage, ms: perf.timing(
+            uid, stage, ms, queue=self.vs.queued, dropped=self.queue.dropped)
         self.bridge.line_done.connect(self._schedule_advance)
         self._mood_demo: list = []                    # Cast → Moods: lines still to play
         self.bridge.line_done.connect(self._next_mood)
@@ -260,6 +263,7 @@ class MainWindow(QMainWindow):
         self._was_paused = False         # ...and whether the voice was paused already
         self._away_timer = QTimer(self, interval=250, timeout=self._check_away)
         self._away_timer.start()
+        self._init_skip_and_perf()
 
     # ================================================================== UI
     def _build_ui(self):
@@ -738,6 +742,14 @@ class MainWindow(QMainWindow):
         self.mood_pill.setProperty("tone", "accent")
         self.mood_pill.hide()
         top.addWidget(self.mood_pill)
+        # Shown while the player skips: lines are logged, not read aloud.
+        self.skip_pill = label("Skipping…", "pill")
+        self.skip_pill.setProperty("tone", "warn")
+        self.skip_pill.setToolTip("Lines are changing faster than you can read them: they "
+                                  "go to the transcript and History but aren't read "
+                                  "aloud. Reading resumes on the first line that stays.")
+        self.skip_pill.hide()
+        top.addWidget(self.skip_pill)
         top.addStretch(1)
         wv.addLayout(top)
         vr = QHBoxLayout()
@@ -1452,6 +1464,7 @@ class MainWindow(QMainWindow):
         if self.ocr.running:
             self.ocr.stop()
             self._end_session()
+            self._stop_skip()
             self._set_status("Stopped")
         else:
             if not getattr(self, "_vs_ok", False):    # reading needs voices: start VoiceStudio
@@ -1777,7 +1790,13 @@ class MainWindow(QMainWindow):
             return                       # never create characters from an unconfirmed read
         if name == NARRATOR and not self.cfg.settings.read_narrator:
             return
-        self.queue.prefetch(self._make_line(name, text, hint))
+        if self.skip.skipping and self.cfg.settings.quiet_skip:
+            return                       # skipping: nothing is made ahead
+        self._cand_token = getattr(self, "_cand_token", 0) + 1
+        tok = self._cand_token
+        # A newer read (or skipping) drops this request if it wasn't sent yet.
+        self.queue.prefetch(self._make_line(name, text, hint),
+                            stale=lambda: tok != self._cand_token)
 
     def _on_lines(self, lines: list, boxes: list | None = None, info=None):
         self._advance_token += 1             # a new line cancels any pending advance
@@ -1788,6 +1807,7 @@ class MainWindow(QMainWindow):
         """A confirmed read (live area or Screenshot tab): learn from it, show it, count
         it, put it in History and speak it. Returns (speaker, text)."""
         name, text, _fixes = self._interpret(lines, boxes, info)
+        self._last_ocr_ms = info.get("ocr_ms") if isinstance(info, dict) else None
         if not text:
             return name, ""
         name, hint = self._speaker_tag(name)
@@ -1864,7 +1884,8 @@ class MainWindow(QMainWindow):
         lid = line_id[5:] if line_id.startswith("game/") else line_id
         self.playlog.mark_seen(self.game, lid)
         self._show_and_speak(name or NARRATOR, text, True, hint)
-        self._prefetch_next(lid)
+        if not (self.skip.skipping and self.cfg.settings.quiet_skip):
+            self._prefetch_next(lid)         # skipping: no guesses about the next line
 
     AHEAD = 3              # script lines made ahead with "prepare ahead" on
 
@@ -1891,7 +1912,8 @@ class MainWindow(QMainWindow):
             if line is None:
                 continue
             if not whole:
-                self.queue.prefetch(line, background=True)
+                self.queue.prefetch(line, background=True,
+                                    stale=lambda t=tok: t != self._ahead_token)
                 continue
             self.queue.prefetch(line, whole=True, tier="bg" if i == 0 else "idle",
                                 stale=lambda t=tok: t != self._ahead_token)
@@ -2378,6 +2400,8 @@ class MainWindow(QMainWindow):
 
     def _show_and_speak(self, name: str, text: str, auto_advance: bool = True,
                         mood_hint: str = ""):
+        t0 = time.perf_counter()
+        self._line_source_was = self._line_source
         self._mood_demo.clear()                       # a game line ends a mood demo
         self.history.stop_playing()                   # ...and History's Play all
         new = name not in self.cfg.characters(self.game)
@@ -2385,31 +2409,168 @@ class MainWindow(QMainWindow):
         design = self.cfg.design(self.game, name)
         self._advance_ok = auto_advance      # screenshots never move the game on
         skip = name == NARRATOR and not self.cfg.settings.read_narrator
-        if not skip:
+        gap = self._line_gap_ms()
+        # Lines from the game go through skip detection (screenshots never skip).
+        verdict = self._skip_verdict((name, text, mood_hint)) if auto_advance else "speak"
+        uid = 0
+        spoken = verdict == "speak" and not skip
+        if spoken:
             self._speak(name, text, mood_hint)   # first: the voice must not wait for the UI
+            uid = getattr(self, "_speaking_uid", 0)
+        how = "spoken" if spoken else ("skipped" if verdict != "speak" else "narrator off")
+        skipping = self.skip.skipping
         self.cfg.count_line(self.game, name)
         if self.clock is not None and auto_advance:
             self.clock.line(text, self._line_source, new, self._line_fixed)
         self._line_source, self._line_fixed = "ocr", False
-        self.chars.ensure(name, rec, design)
+        if skipping and not new:
+            self._skip_seen.add(name)        # its Cast card is updated once skipping ends
+        else:
+            self.chars.ensure(name, rec, design)
         if new:
             self._seed_script_colours(name)
             self.bank.prewarm(design)
             self._refresh_recent()
-        self._reload_cast()
-        self._update_stats()
+        if skipping:
+            self._ui_soon()                  # cast and stats: once a second while skipping
+        else:
+            self._reload_cast()
+            self._update_stats()
         self.preview.set_name_on_top(name != NARRATOR)
         self._show_line(name, text, rec, design, mood_hint)
         mood = ""
-        if self.cfg.settings.expressive:
+        if self.cfg.settings.expressive and not skipping:
             mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
                                  hint=mood_hint).mood
         col = "" if name == NARRATOR else theme.char_colour(rec)
-        self.history.add(name, text, mood, theme.role_of(col) or col)
-        self.transcript.add(name, text, theme.role_of(col) or col)
-        self._transcript_speakers()
-        if skip:
+        self._log_line(name, text, mood, theme.role_of(col) or col, skipping)
+        if skip and not skipping:
             self._schedule_advance()         # not spoken: still move on
+        if not uid:
+            self._perf_uid = getattr(self, "_perf_uid", 0) - 1
+        fields = {"how": how, "ui": (time.perf_counter() - t0) * 1000,
+                  "queue": self.vs.queued, "prefetch": self.queue.prefetching,
+                  "dropped": self.queue.dropped, "emotion": self.cfg.settings.expressive}
+        if gap is not None:
+            fields["gap"] = gap
+        ocr_ms = getattr(self, "_last_ocr_ms", None)
+        if ocr_ms is not None and self._line_source_was == "ocr":
+            fields["ocr"] = ocr_ms
+        perf.line(uid or self._perf_uid, **fields)
+
+    # ======================================================== skipping
+    def _init_skip_and_perf(self):
+        """Skip detection (app/skip_gate.py), the batched transcript/history rows, and
+        the UI-stall watchdog for the perf log."""
+        self.skip = SkipGate(self.cfg.settings.skip_threshold_ms)
+        self._skip_timer = QTimer(self, singleShot=True, timeout=self._skip_settle)
+        self._pending_rows: list = []
+        self._skip_seen: set = set()
+        self._rows_timer = QTimer(self, singleShot=True, interval=500,
+                                  timeout=self._flush_rows)
+        self._ui_timer = QTimer(self, singleShot=True, interval=1000,
+                                timeout=self._ui_refresh)
+        self._line_source_was = ""
+        self._last_arrival = None
+        self._wd_last = time.perf_counter()
+        self._watchdog = QTimer(self, interval=100, timeout=self._watchdog_tick)
+        self._watchdog.start()
+
+    def _line_gap_ms(self):
+        now = time.perf_counter()
+        last, self._last_arrival = self._last_arrival, now
+        return None if last is None else (now - last) * 1000
+
+    def _skip_verdict(self, held) -> str:
+        """"speak" or "hold" for a line from the game (see SkipGate)."""
+        s = self.cfg.settings
+        self.skip.threshold_ms = max(100, int(s.skip_threshold_ms or 700))
+        v = self.skip.arrive(held)
+        if v == "enter":
+            # Skipping: stop the voice, drop requests not sent yet and every guess
+            # made ahead. Nothing new is made until a line stays on screen.
+            self.queue.stop()
+            self._ahead_token += 1
+            self._set_skipping(True)
+            perf.note(f"skipping started (lines < {self.skip.threshold_ms} ms apart)")
+        if v == "speak":
+            return "speak"
+        self._skip_timer.start(int(self.skip.due() * 1000) + 15)
+        return "hold" if s.quiet_skip else "speak"
+
+    def _skip_settle(self):
+        held = self.skip.settle()
+        if held is None:
+            if self.skip.skipping:
+                self._skip_timer.start(int(self.skip.due() * 1000) + 15)
+            return
+        self._set_skipping(False)
+        perf.note(f"skipping ended: {self.skip.skipped + 1} line(s) not spoken")
+        self._ui_refresh()
+        self._flush_rows()
+        if not self.cfg.settings.quiet_skip or not self.ocr.running:
+            return                               # it was spoken already / stopped
+        name, text, hint = held
+        if name == NARRATOR and not self.cfg.settings.read_narrator:
+            self._schedule_advance()
+            return
+        self._speak(name, text, hint)
+        perf.line(self._speaking_uid, how="spoken", queue=self.vs.queued,
+                  prefetch=self.queue.prefetching, dropped=self.queue.dropped,
+                  emotion=self.cfg.settings.expressive)
+
+    def _set_skipping(self, on: bool):
+        if hasattr(self, "skip_pill"):
+            self.skip_pill.setVisible(on)
+        if on:
+            self._status_msg("Skipping… (lines are logged, not read aloud)", 1500)
+
+    def _stop_skip(self):
+        self.skip.reset()
+        self._skip_timer.stop()
+        self._set_skipping(False)
+        self._ui_refresh()
+        self._flush_rows()
+
+    def _ui_soon(self):
+        if not self._ui_timer.isActive():
+            self._ui_timer.start()
+
+    def _ui_refresh(self):
+        self._ui_timer.stop()
+        seen, self._skip_seen = self._skip_seen, set()
+        for n in seen:
+            if n in self.cfg.characters(self.game):
+                self.chars.ensure(n, self.cfg.character(self.game, n),
+                                  self.cfg.design(self.game, n))
+        self._reload_cast()
+        self._update_stats()
+
+    def _log_line(self, name: str, text: str, mood: str, colour: str, batch: bool):
+        """Transcript and History rows: added at once, or in batches while skipping."""
+        self._pending_rows.append((name, text, mood, colour))
+        if batch:
+            if not self._rows_timer.isActive():
+                self._rows_timer.start()
+            return
+        self._flush_rows()
+
+    def _flush_rows(self):
+        self._rows_timer.stop()
+        rows, self._pending_rows = self._pending_rows, []
+        if not rows:
+            return
+        for name, text, mood, colour in rows:
+            self.history.add(name, text, mood, colour)
+            self.transcript.add(name, text, colour)
+        self._transcript_speakers()
+
+    def _watchdog_tick(self):
+        now = time.perf_counter()
+        late = (now - self._wd_last) * 1000 - 100
+        self._wd_last = now
+        if late > 150:
+            perf.stall(late + 100)
 
     # ======================================================== auto-advance
     def _auto_toggled(self, on: bool):
@@ -3073,7 +3234,10 @@ class MainWindow(QMainWindow):
 
     def _stop_voice(self):
         self._mood_demo.clear()
-        self.queue.stop()
+        self.queue.stop()                    # audio, waiting requests and guesses
+        self._ahead_token += 1
+        if hasattr(self, "skip"):
+            self._stop_skip()                # a held (skipped) line isn't spoken later
 
     def _mute(self, on: bool):
         self.cfg.settings.muted = on

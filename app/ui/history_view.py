@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QTimer, QPoint, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame, QLabel,
                                QListWidget, QListWidgetItem, QStackedWidget, QVBoxLayout,
@@ -25,6 +25,7 @@ SESSION_GAP = 10 * 60          # a new session heading after this long without a
 
 
 class HistoryView(QWidget):
+    _headers = 0                    # session headings in the list
     replay_requested = Signal(str, str)      # speaker, text
 
     def __init__(self):
@@ -40,6 +41,8 @@ class HistoryView(QWidget):
         self.list.setUniformItemSizes(False)
         self.list.setResizeMode(QListWidget.Adjust)
         self.list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.list.setLayoutMode(QListWidget.Batched)     # thousands of rows stay smooth
+        self.list.setBatchSize(200)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)   # Shift / Ctrl
         self.list.setMouseTracking(True)
@@ -92,7 +95,7 @@ class HistoryView(QWidget):
             self._new_session = False
         self._last_t = now
         sb = self.list.verticalScrollBar()
-        at_bottom = sb.value() >= sb.maximum() - 4
+        at_bottom = self._scroll_due or sb.value() >= sb.maximum() - 4
         it = QListWidgetItem()
         it.setData(_SPEAKER, (speaker, text))
         it.setData(_COLOUR, colour)
@@ -101,17 +104,28 @@ class HistoryView(QWidget):
         it.setToolTip(time.strftime("%H:%M:%S", time.localtime(now)) +
                       "  ·  double-click to hear it again")
         self.list.addItem(it)
-        while self.count() > MAX_ENTRIES:
-            self.list.takeItem(0)
-            if self.list.count() and self.list.item(0).data(_HEADER) and \
-                    self.list.count() > 1 and self.list.item(1).data(_HEADER):
+        # Lines = rows minus headings (counted as they come: no walk over every row).
+        while self.list.count() - self._headers > MAX_ENTRIES:
+            if self.list.takeItem(0).data(_HEADER):
+                self._headers -= 1
+            if self.list.count() > 1 and self.list.item(0).data(_HEADER) and \
+                    self.list.item(1).data(_HEADER):
                 self.list.takeItem(0)              # a heading left with no lines
+                self._headers -= 1
         self.stack.setCurrentWidget(self.list)
         if hasattr(self, "who") and self.who.findData(speaker) < 0:
             self.who.addItem("Narrator" if speaker == NARRATOR else speaker, speaker)
         self._apply_filter(it)
-        if at_bottom:
-            self.list.scrollToBottom()
+        if at_bottom and not self._scroll_due:
+            # Once per event-loop pass, not per row: a scroll lays out every row.
+            self._scroll_due = True
+            QTimer.singleShot(0, self, self._scroll_end)
+
+    _scroll_due = False
+
+    def _scroll_end(self):
+        self._scroll_due = False
+        self.list.scrollToBottom()
 
     def _add_header(self, t: float):
         it = QListWidgetItem()
@@ -119,6 +133,7 @@ class HistoryView(QWidget):
         it.setData(_HEADER, f"{day}, {time.strftime('%H:%M', time.localtime(t))}")
         it.setFlags(Qt.NoItemFlags)
         self.list.addItem(it)
+        self._headers += 1
 
     # ---- reading the list
     def _lines(self) -> list[QListWidgetItem]:
@@ -190,6 +205,7 @@ class HistoryView(QWidget):
                 "the list (nothing else is deleted).", ok="Clear history"):
             return
         self.list.clear()
+        self._headers = 0
         self._new_session = True
         self.stack.setCurrentWidget(self.empty)
 
