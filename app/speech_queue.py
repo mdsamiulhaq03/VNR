@@ -68,6 +68,14 @@ def chunks(parts: list[str]) -> list[list[int]]:
     return out
 
 
+def _char_speed(line: "Line") -> float:
+    """A character's own speed (Cast page: some talk faster or slower), 1.0 by default."""
+    try:
+        return max(0.5, min(2.0, float((line.char or {}).get("speed") or 1.0)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
 def _join(parts: list[str], idx: list[int]) -> str:
     return " ".join(parts[i] for i in idx)
 
@@ -178,7 +186,7 @@ class SpeechQueue:
             if not d.spoken:                 # only stage directions: nothing to say
                 self._wait_played(line, gen)
                 continue
-            speed = self.speed_getter() * d.speed
+            speed = self.speed_getter() * d.speed * _char_speed(line)
             override = (line.char or {}).get("voice_override") or ""
 
             profile_id = ""
@@ -351,7 +359,7 @@ class SpeechQueue:
         # full quality, so say() finds each one ready.
         jobs = [self._prepared(engine, opts, _join(sentences, g), quick if c == 0 else None)
                 for c, g in enumerate(groups if whole else groups[:1])]
-        speed = self.speed_getter() * d.speed
+        speed = self.speed_getter() * d.speed * _char_speed(line)
 
         tier = tier or ("bg" if background else "")
         if tier != "idle":

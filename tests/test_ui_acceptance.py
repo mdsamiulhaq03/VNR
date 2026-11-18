@@ -15,7 +15,7 @@ from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome
 # (sidebar, status bar) is checked from phase 1 on.
-READY: set[str] = {"read", "screenshot"}
+READY: set[str] = {"read", "screenshot", "cast"}
 # Pages still known to scroll sideways until their phase fixes them (must shrink to empty).
 OVERFLOW_PENDING: set[str] = {"games"}
 WIDTHS = (1000, 1280, 1920)
@@ -189,3 +189,27 @@ def test_screenshot_fixup_opens_fixups_prefilled(win, app):  # noqa: F811
     assert win.tabs.currentWidget() is win.fixups
     assert win.fixups.table.rowCount() == n + 1
     assert win.fixups.table.item(n, 0).text() == "Eldoria"
+
+
+# ------------------------------------------------------------------ Cast page
+def test_cast_selects_a_character_on_load(win, app):  # noqa: F811
+    win.cfg.character(win.game, "Mila")
+    win._reload_characters()
+    assert win.chars.md.current() is not None             # never an empty detail pane
+
+
+def test_reassign_voices_asks_first(win, app, monkeypatch):  # noqa: F811
+    from app.ui import main_window as mw
+    win.cfg.character(win.game, "Mila")
+    before = dict(win.cfg.characters(win.game)["Mila"])
+    asked = []
+    monkeypatch.setattr(mw, "confirm_destructive", lambda *a, **k: asked.append(a) or False)
+    win._reassign_all()
+    assert asked and win.cfg.characters(win.game)["Mila"].get("preset") == before.get("preset")
+
+
+def test_character_speed_scales_speech():
+    from app.speech_queue import Line, _char_speed
+    assert _char_speed(Line("G", "A", "x", {"speed": 1.2})) == 1.2
+    assert _char_speed(Line("G", "A", "x", {})) == 1.0
+    assert _char_speed(Line("G", "A", "x", {"speed": "bad"})) == 1.0

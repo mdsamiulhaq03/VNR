@@ -2826,8 +2826,14 @@ class MainWindow(QMainWindow):
         self._char_refresh(name)
         self._preview(name)
 
-    def _reassign_all(self):
+    def _reassign_all(self, confirmed: bool = False):
         chars = self.cfg.characters(self.game)
+        if not confirmed and not confirm_destructive(
+                self, "Re-assign every voice?",
+                f"All {len(chars)} characters of {self.game} get a fresh voice that suits "
+                "their gender and role. The voices you chose by hand are replaced too.",
+                ok="Re-assign voices"):
+            return
         for name in list(chars):
             if name == NARRATOR:
                 continue

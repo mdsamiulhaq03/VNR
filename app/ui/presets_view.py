@@ -11,9 +11,9 @@ from .. import voices
 from ..presets import CATEGORIES, best_for, category_of
 from ..voice_bank import VIBES
 from . import theme
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QIcon
 
-from .components import (ColorDot, EmptyState, SearchField, button, icon_button, label,
+from .components import (ColorDot, ElidedLabel, EmptyState, SearchField, button, icon_button, label,
                          section)
 
 
@@ -83,32 +83,60 @@ def form_label(text: str) -> QLabel:
 
 
 class ListRow(QWidget):
-    """A list row: optional leading widget, title, mono subtitle, trailing mono text."""
+    """A list row: optional leading widget, title, a subtitle (elided on a word),
+    trailing text (right-aligned) and trailing buttons that show on hover / focus."""
 
     def __init__(self, title: str, subtitle: str = "", trailing: str = "", lead=None):
         super().__init__()
         self.setObjectName("transparent")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(6, 4, 8, 4)
+        lay.setContentsMargins(6, 4, 10, 4)       # clear of the scrollbar's gutter
         lay.setSpacing(10)
         if lead is not None:
             lay.addWidget(lead)
         col = QVBoxLayout()
-        col.setSpacing(0)
-        self.t = QLabel(title)
-        self.t.setObjectName("strong")
-        self.t.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.s = label(subtitle, "footnote")
-        self.s.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        col.setSpacing(1)
+        self.t = ElidedLabel(title, "strong")
+        self.s = ElidedLabel(subtitle, "footnote")
         col.addWidget(self.t)
         if subtitle:
             col.addWidget(self.s)
         lay.addLayout(col, 1)
         self.r = label(trailing, "number")
+        self.r.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         lay.addWidget(self.r)
         self.trail = QHBoxLayout()           # extra trailing widgets (e.g. a play button)
         self.trail.setSpacing(2)
         lay.addLayout(self.trail)
+        self._hover_icons: dict = {}
+
+    def hover_only(self, b):
+        """b shows its icon only while the row is hovered or b has keyboard focus (its
+        space is kept, so the row doesn't jump)."""
+        self._hover_icons[b] = b.icon()
+        b.setIcon(QIcon())
+        b.installEventFilter(self)
+
+    def _reveal(self, on: bool):
+        for b, ic in self._hover_icons.items():
+            b.setIcon(ic if on else QIcon())
+
+    def enterEvent(self, e):
+        self._reveal(True)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        if not any(b.hasFocus() for b in self._hover_icons):
+            self._reveal(False)
+        super().leaveEvent(e)
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        if e.type() == QEvent.FocusIn:
+            self._reveal(True)
+        elif e.type() == QEvent.FocusOut and not self.underMouse():
+            self._reveal(False)
+        return False
 
 
 class MasterDetail(QSplitter):
@@ -134,6 +162,7 @@ class MasterDetail(QSplitter):
         self.list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.list.currentItemChanged.connect(self._changed)
         ll.addWidget(self.list, 1)
+        self.left_layout = ll
         left.setMinimumWidth(230)
         self.addWidget(left)
         self.stack = QStackedWidget()
@@ -157,6 +186,10 @@ class MasterDetail(QSplitter):
 
     def _on_theme(self, _mode: str):
         self.retheme()
+
+    def add_footer(self, w: QWidget):
+        """Something under the list (a legend, a count)."""
+        self.left_layout.addWidget(w)
 
     def clear_all(self):
         self.list.clear()

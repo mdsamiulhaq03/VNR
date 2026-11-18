@@ -15,7 +15,7 @@ from .. import voices
 from ..config import NARRATOR
 from ..presets import CATEGORIES, CATEGORY, category_of
 from . import theme
-from .components import Avatar, button, icon_button, label, section
+from .components import Avatar, ColorDot, ElidedLabel, button, icon_button, label, section
 from .presets_view import (ListRow, MasterDetail, combo, form_label, gender_toggle,
                            shrinkable)
 
@@ -31,6 +31,22 @@ def _hue(hex_colour: str) -> float:
     return 2.0 if h < 0 or c.hslSaturationF() < 0.12 else h      # greys last
 
 __all__ = ["Avatar", "CharactersView", "CharacterCard", "CUSTOM", "voice_value"]
+
+
+SPEEDS = (0.8, 0.9, 1.0, 1.1, 1.2, 1.3)
+
+
+def _day(ts: float) -> str:
+    import time
+    return time.strftime("%d %b %Y", time.localtime(float(ts))).lstrip("0")
+
+
+def ring_meaning(rec: dict) -> str:
+    """What the ring colour around an avatar means (its tooltip)."""
+    if isinstance(rec.get("name_colour"), (list, tuple)):
+        return "Ring: this character's name colour in the game"
+    return {"female": "Ring: female voice", "male": "Ring: male voice"}.get(
+        rec.get("gender", ""), "Ring: gender not set yet")
 
 
 def voice_value(rec: dict) -> str:
@@ -78,17 +94,17 @@ class CharacterCard(QWidget):
         lay.setSpacing(16)
 
         top = QHBoxLayout()
-        top.setSpacing(12)
-        self.avatar = Avatar(name, 48)
-        top.addWidget(self.avatar)
+        top.setSpacing(16)
+        self.avatar = Avatar(name, 64)
+        top.addWidget(self.avatar, 0, Qt.AlignTop)
         info = QVBoxLayout()
-        info.setSpacing(2)
-        self.lbl_name = QLabel("Narrator" if name == NARRATOR else name)
-        self.lbl_name.setObjectName("pageTitle")
-        self.lbl_name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.lbl_sub = label("", "footnote", wrap=True)
-        info.addWidget(self.lbl_name)
-        info.addWidget(self.lbl_sub)
+        info.setSpacing(3)
+        self.lbl_name = ElidedLabel("Narrator" if name == NARRATOR else name, "pageTitle")
+        self.lbl_sub = label("", "muted", wrap=True)          # gender, lines, role
+        self.lbl_seen = label("", "footnote", wrap=True)      # first / last seen
+        self.lbl_alias = label("", "footnote", wrap=True)     # also called
+        for w in (self.lbl_name, self.lbl_sub, self.lbl_seen, self.lbl_alias):
+            info.addWidget(w)
         top.addLayout(info, 1)
         self.btn_moods = button("Moods", "audio-lines",
                                 tip="Hear this character in every mood: normal, seductive, "
@@ -168,6 +184,25 @@ class CharacterCard(QWidget):
         self.cb_effect.currentIndexChanged.connect(
             lambda _=0: self._field("effect", self.cb_effect.currentData()))
         form.addRow(form_label("Sound"), self.cb_effect)
+        # Per-character speed (playback) and pitch (a new voice is made).
+        self.cb_speed = QComboBox()
+        for v in SPEEDS:
+            self.cb_speed.addItem("Normal" if v == 1.0 else f"{v:g}×", v)
+        self.cb_speed.setMaximumWidth(420)
+        self.cb_speed.setToolTip("How fast this character talks, on top of the speed on the "
+                                 "Read page")
+        self.cb_speed.currentIndexChanged.connect(
+            lambda _=0: self._field("speed", self.cb_speed.currentData()))
+        form.addRow(form_label("Speed"), self.cb_speed)
+        self.cb_pitch_ov = combo(voices.PITCHES, rec.get("pitch_override", ""),
+                                 ("Voice's own pitch", ""))
+        self.cb_pitch_ov.setMaximumWidth(420)
+        self.cb_pitch_ov.setToolTip("Higher or lower than the voice's own pitch: VoiceStudio "
+                                    "makes a new voice on the next line (a few seconds, once)")
+        self.cb_pitch_ov.currentIndexChanged.connect(
+            lambda _=0: self._field("pitch_override", self.cb_pitch_ov.currentData()))
+        self.pitch_label = form_label("Pitch")
+        form.addRow(self.pitch_label, self.cb_pitch_ov)
         lay.addLayout(form)
 
         self.custom_row = QWidget()
@@ -204,11 +239,16 @@ class CharacterCard(QWidget):
         self._loading = True
         g = rec.get("gender", "unknown")
         self.gbtn.get(g, self.gbtn["unknown"]).setChecked(True)
-        self.avatar.set_name(self.name, 48, "" if self.name == NARRATOR else theme.char_colour(rec))
+        ring = "" if self.name == NARRATOR else theme.char_colour(rec)
+        self.avatar.set_name(self.name, 64, ring)
+        self.avatar.setToolTip(ring_meaning(rec) if self.name != NARRATOR else "The narrator")
         j = self.cb_role.findData(rec.get("role", "")) if rec.get("role") else 0
         self.cb_role.setCurrentIndex(max(0, j))
+        k = self.cb_speed.findData(float(rec.get("speed") or 1.0))
+        self.cb_speed.setCurrentIndex(k if k >= 0 else self.cb_speed.findData(1.0))
         for cb, key in ((self.cb_accent, "accent"), (self.cb_age, "age_override"),
-                        (self.cb_pitch, "pitch"), (self.cb_style, "style")):
+                        (self.cb_pitch, "pitch"), (self.cb_style, "style"),
+                        (self.cb_pitch_ov, "pitch_override")):
             j = cb.findData(rec.get(key, ""))
             if j >= 0:
                 cb.setCurrentIndex(j)
@@ -216,6 +256,9 @@ class CharacterCard(QWidget):
         preset = self.presets.get(rec.get("preset") or "") if not override else None
         custom = not override and not preset
         self.custom_row.setVisible(custom)
+        self.cb_pitch_ov.setVisible(not custom)        # custom voices set pitch below
+        self.pitch_label.setVisible(not custom)
+        self.cb_pitch_ov.setEnabled(not override)
         self.cb_accent.setEnabled(not override)
         self.cb_age.setEnabled(not override)
         self.btn_moods.setEnabled(not override)       # your own / Windows voice: no moods
@@ -250,8 +293,20 @@ class CharacterCard(QWidget):
         gname = {"female": "female", "male": "male"}.get(g, "gender unknown")
         n = int(rec.get("lines", 0))
         role = rec.get("role", "")
-        self.lbl_sub.setText(f"{gname.capitalize()}{auto}, {n} line{'s' if n != 1 else ''}" +
-                             (f", {role}" if role else ""))
+        plural = "s" if n != 1 else ""
+        self.lbl_sub.setText(f"{gname.capitalize()}{auto}  ·  {n:,} line{plural}"
+                             + (f"  ·  {role}" if role else ""))
+        first, last = rec.get("first_seen"), rec.get("last_seen")
+        seen = []
+        if first:
+            seen.append("First seen " + _day(first))
+        if last:
+            seen.append(("last seen " if seen else "Last seen ") + _day(last))
+        self.lbl_seen.setText(", ".join(seen))
+        self.lbl_seen.setVisible(bool(seen))
+        aliases = [a for a in rec.get("aliases", []) if a]
+        self.lbl_alias.setText("Also called " + ", ".join(aliases) if aliases else "")
+        self.lbl_alias.setVisible(bool(aliases))
         self._loading = False
 
 
@@ -279,12 +334,30 @@ class CharactersView(QWidget):
             "users", "No character selected",
             "Characters appear when they first speak and are remembered for this game."))
         lay.addWidget(self.md)
+        self.md.add_footer(self._legend())
         self.cards: dict[str, CharacterCard] = {}
         self.sources: list[tuple[str, str | None]] = []
         self.presets: dict[str, dict] = {}
         self.group = group
         self._chars: dict[str, dict] = {}
         self._designs: dict[str, dict] = {}
+
+    @staticmethod
+    def _legend() -> QWidget:
+        """What the avatar rings mean."""
+        w = QWidget()
+        w.setObjectName("transparent")
+        hl = QHBoxLayout(w)
+        hl.setContentsMargins(4, 2, 4, 0)
+        hl.setSpacing(6)
+        for role, text in (("FEMALE", "Female"), ("MALE", "Male"), ("UNKNOWN", "Not set")):
+            hl.addWidget(ColorDot(role, 8))
+            hl.addWidget(label(text, "footnote"))
+            hl.addSpacing(6)
+        hl.addStretch(1)
+        w.setToolTip("Avatar rings: the character's name colour in the game when known, "
+                     "else their voice's gender")
+        return w
 
     def install_toolbar(self, header):
         self.cb_group = QComboBox()
@@ -354,12 +427,17 @@ class CharactersView(QWidget):
                  if ov.startswith("vs:") else (design.get("label") if rec.get("preset")
                                                else "Custom voice") if design else "")
         if rec.get("role"):
-            voice = f"{voice}, {rec['role']}" if voice else rec["role"]
+            voice = f"{voice}  ·  {rec['role']}" if voice else rec["role"]
+        av.setToolTip(ring_meaning(rec) if name != NARRATOR else "The narrator")
+        n_lines = int(rec.get("lines", 0))
         row = ListRow("Narrator" if name == NARRATOR else name, voice or "",
-                      str(int(rec.get("lines", 0))), av)
-        # Hear the voice without opening the card.
-        row.trail.addWidget(icon_button("play", f"Hear {'the narrator' if name == NARRATOR else name}",
-                                        lambda _=False, n=name: self.preview.emit(n), size=14))
+                      f"{n_lines:,}", av)
+        # Hear the voice without opening the card (shown on hover / keyboard focus).
+        who = "the narrator" if name == NARRATOR else name
+        b = icon_button("play", f"Hear {who}", lambda _=False, n=name: self.preview.emit(n),
+                        size=14)
+        row.trail.addWidget(b)
+        row.hover_only(b)
         return row
 
     def load(self, chars: dict[str, dict], designs: dict[str, dict]):
@@ -391,6 +469,8 @@ class CharactersView(QWidget):
             self._add(name, chars[name], designs.get(name, {}))
         if keep in self.cards:
             self.md.select(keep)
+        elif names:                         # never an empty detail pane
+            self.md.select(names[0])
 
     def _add(self, name, rec, design):
         card = CharacterCard(name, rec, self.presets)

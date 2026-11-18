@@ -287,6 +287,7 @@ class Config:
             rec = self.character(game, speaker)
             rec["lines"] = int(rec.get("lines", 0)) + 1
             rec["last_seen"] = time.time()
+            rec.setdefault("first_seen", rec["last_seen"])
             self.save()
 
     def delete_game(self, game: str) -> None:
