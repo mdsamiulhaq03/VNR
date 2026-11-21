@@ -61,7 +61,7 @@ Source: `%APPDATA%\VNReader` logs, 16–21 Nov 2026 sessions, `python tools/log_
 | 0.3 | Stall sampler: stall warnings name the code that blocked | done |
 | 2.1 | Look-ahead for variable-named speakers | done |
 | 2.2 | Coalesce voice-ready card refreshes | done |
-| 2.3 | Blocking work off the UI thread | |
+| 2.3 | Blocking work off the UI thread | first pass done |
 | 2.4 | Reference QA calibration | |
 | 2.5 | OCR loop: adaptive polling | |
 | 2.6 | Cache/dedupe counters and key audit | |
@@ -109,6 +109,29 @@ single-shot timer, and the preset lookup is built once instead of once per prese
 | Time per call | 271–460 ms | 2–9 ms (33 ms when one card changes) |
 
 Tests: `tests/test_perf.py` (only changed cards rebuilt, forced card, signals coalesced).
+
+### 2.3 Blocking work off the UI thread (first pass)
+- **Cast cards built lazily.** The Cast page built a full editor card (~100 ms each,
+  with combo boxes listing every voice) for every character, twice at startup and again
+  on every voice-list refresh. `CharactersView.cards` is now a `LazyCards` mapping: a
+  card is built the first time it's shown or asked for, from the newest record.
+- **Starting VoiceStudio** (`tasklist` + launch) runs in a `vs-start` worker; the
+  result comes back through `Bridge.vs_started`. A second click while busy is ignored.
+- `_refresh_voices` no longer raises `RuntimeError` when the window closed meanwhile
+  (the traceback seen in the test run).
+
+Startup bench: offscreen `MainWindow` on a copy of the real settings (Eden, 40
+characters, 111 presets), VoiceStudio pointed at a dead port, 6 s of event loop.
+
+| Measure | Before | After |
+|---|---|---|
+| `MainWindow()` construction | 5.23 s | 2.23 s |
+| First show | 0.99 s | 0.23 s |
+| Stalls in the first 6 s | 853 ms, 1,607 ms (Cast load), 552 ms | one 295 ms |
+
+Tests: `tests/test_vs_launcher.py` (start never blocks, busy guard),
+`tests/test_cast_games_v10.py` (cards built only when shown, newest record used).
+Note: running two Qt test processes at once crashed once; never run them in parallel.
 
 ## Outstanding / out of scope for now
 

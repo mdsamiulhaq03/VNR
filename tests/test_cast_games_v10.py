@@ -87,3 +87,24 @@ def test_milestone_toast_once(win):
     info["milestones_seen"] = []
     assert "100 lines" in win._check_milestones()
     assert win._check_milestones() == []                 # only once
+
+
+def test_cast_cards_are_built_only_when_shown(win, app):
+    """Building every character's editor up front took seconds with a big cast."""
+    from app.ui.characters_view import CharactersView
+    v = CharactersView()
+    chars = {f"Char{i}": {"gender": "female", "preset": "", "lines": i} for i in range(12)}
+    v.load(chars, {n: {} for n in chars})
+    assert len(v.cards) == 12 and "Char3" in v.cards
+    built = v.cards.values()
+    assert len(built) <= 1                       # at most the selected one
+    card = v.cards["Char3"]                      # asking for one builds it
+    assert card is v.cards["Char3"] and card in v.cards.values()
+    # A record changed before its card was built: the card shows the new one.
+    v.ensure("Char5", {"gender": "male", "preset": "", "voice_override": "vs:abc123",
+                       "lines": 99}, {})
+    assert v.cards.built("Char5") is None
+    assert v.cards["Char5"].lbl_voice.text() == "Your VoiceStudio voice"
+    v.ensure("New", {"gender": "male", "preset": ""}, {})
+    assert "New" in v.cards and v.cards.get("Nope") is None
+    v.deleteLater()

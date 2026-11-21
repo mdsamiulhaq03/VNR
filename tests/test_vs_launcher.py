@@ -5,6 +5,7 @@ import time
 import pytest
 
 from app import vs_launcher
+from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 from app.tts.base import TTSError
 from app.tts.voicestudio import VoiceStudioEngine
 from tests.test_voicestudio_gate import FakeSession, Resp
@@ -93,3 +94,26 @@ def test_health_info_is_kept():
     e = VoiceStudioEngine()
     e._session = S()
     assert e.available() and e.info["device"] == "cuda (RTX)"
+
+
+def test_starting_voicestudio_never_blocks_the_window(win, app, monkeypatch):
+    """tasklist + launching took up to ~2 s on the UI thread; now it's a worker."""
+    import threading
+    import time
+    gate = threading.Event()
+    monkeypatch.setattr(win.vs_starter, "maybe_start",
+                        lambda url, exe="", enabled=True: (gate.wait(5), "not-found")[1])
+    msgs = []
+    monkeypatch.setattr(win, "_status_msg", lambda m, ms=0: msgs.append(m))
+    monkeypatch.setattr(win, "_check_health", lambda: None)
+    t = time.perf_counter()
+    win._start_voicestudio()
+    assert time.perf_counter() - t < 0.1           # returned at once
+    win._start_voicestudio()                       # a second click while busy: ignored
+    gate.set()
+    end = time.time() + 3
+    while not msgs and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert len(msgs) == 1 and "isn't installed" in msgs[0]
+    assert not win._vs_start_busy

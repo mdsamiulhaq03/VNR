@@ -379,6 +379,53 @@ class CharacterCard(QWidget):
         self._loading = False
 
 
+class LazyCards:
+    """The characters' editor cards, built the first time each one is shown (or asked
+    for). Building every card up front took ~100 ms per character: seconds at startup
+    and every time the voice list was refreshed."""
+
+    def __init__(self, md: "MasterDetail"):
+        self._md = md
+        self._built: dict[str, CharacterCard] = {}
+        self._names: dict[str, None] = {}          # every character (ordered)
+
+    def register(self, name: str) -> None:
+        self._names[name] = None
+
+    def built(self, name: str) -> "CharacterCard | None":
+        return self._built.get(name)
+
+    def _store(self, name: str, card: "CharacterCard") -> None:
+        self._built[name] = card
+
+    def __contains__(self, name) -> bool:
+        return name in self._names
+
+    def __getitem__(self, name: str) -> "CharacterCard":
+        if name not in self._names:
+            raise KeyError(name)
+        if name not in self._built:
+            self._md.detail(name)                    # runs the factory, which stores it
+        return self._built[name]
+
+    def get(self, name: str, default=None):
+        return self[name] if name in self._names else default
+
+    def __iter__(self):
+        return iter(self._names)
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+    def values(self):
+        """The cards built so far (the rest get the current state when built)."""
+        return list(self._built.values())
+
+    def clear(self) -> None:
+        self._built.clear()
+        self._names.clear()
+
+
 class CharactersView(QWidget):
     changed = Signal(str, dict)
     voice_chosen = Signal(str, str)
@@ -404,7 +451,8 @@ class CharactersView(QWidget):
             "Characters appear when they first speak and are remembered for this game."))
         lay.addWidget(self.md)
         self.md.add_footer(self._legend())
-        self.cards: dict[str, CharacterCard] = {}
+        self.cards = LazyCards(self.md)
+        self._latest: dict[str, dict] = {}
         self.sources: list[tuple[str, str | None]] = []
         self.presets: dict[str, dict] = {}
         self.group = group
@@ -527,6 +575,7 @@ class CharactersView(QWidget):
         keep = self.md.current()
         self.md.clear_all()
         self.cards.clear()
+        self._latest.clear()
         names = list(chars)
         lines = lambda n: -int(chars[n].get("lines", 0))      # noqa: E731
         if self.group == "name":
@@ -554,6 +603,13 @@ class CharactersView(QWidget):
             self.md.select(names[0])
 
     def _add(self, name, rec, design):
+        self.cards.register(name)
+        self.md.add(name, self._row(name, rec, design), lambda n=name: self._build(n),
+                    f"{name} {rec.get('role', '')} {self.group_of(name, rec)}")
+
+    def _build(self, name: str) -> "CharacterCard":
+        rec = self._latest.pop(name, None) or self._chars.get(name, {})
+        design = self._designs.get(name, {})
         card = CharacterCard(name, rec, self.presets)
         card.update_rec(rec, design)
         card.changed.connect(self.changed.emit)
@@ -566,9 +622,8 @@ class CharactersView(QWidget):
         card.preview_moods.connect(self.preview_moods.emit)
         card.menu.connect(self.menu.emit)
         card.set_emotion_master(self.emotion_master)
-        self.md.add(name, self._row(name, rec, design), card,
-                    f"{name} {rec.get('role', '')} {self.group_of(name, rec)}")
-        self.cards[name] = card
+        self.cards._store(name, card)
+        return card
 
     emotion_master = True          # Settings > Voice > Emotion
 
@@ -580,10 +635,12 @@ class CharactersView(QWidget):
     def ensure(self, name: str, rec: dict, design: dict):
         self._chars.setdefault(name, rec)
         self._designs[name] = design
+        self._latest[name] = rec                     # what a card built later must show
         self._update_merge_button()
-        card = self.cards.get(name)
-        if card:
-            card.update_rec(rec, design)
+        if name in self.cards:
+            card = self.cards.built(name)
+            if card is not None:                     # not built yet: it'll be built fresh
+                card.update_rec(rec, design)
             self.md.set_row(name, self._row(name, rec, design))
             return
         self._add(name, rec, design)

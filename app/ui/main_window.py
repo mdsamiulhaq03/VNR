@@ -69,6 +69,7 @@ class Bridge(QObject):
     candidate = Signal(list, list, object)   # same, first (unconfirmed) read: prefetch
     preview = Signal(object, list, object)   # captured image, line boxes, name image
     status = Signal(str)
+    vs_started = Signal(str, bool)   # what starting VoiceStudio did, by hand?
     tags = Signal(list)              # VoiceStudio expression tags
     line_done = Signal()             # a line finished playing
     voices = Signal(list, list)      # VoiceStudio profiles, SAPI voices
@@ -178,6 +179,7 @@ class MainWindow(QMainWindow):
                                     self.preview.set_frame(img, boxes, name_img))
         self.bridge.tags.connect(lambda t: setattr(self.queue, "expression_tags", set(t)))
         self.bridge.status.connect(self._set_status)
+        self.bridge.vs_started.connect(self._on_vs_started)
         self.bridge.voices.connect(self._on_voices)
         self.bridge.health.connect(self._on_health)
         self._ready_timer = QTimer(self, singleShot=True, interval=150,
@@ -3630,12 +3632,23 @@ class MainWindow(QMainWindow):
                     # Clones no voice uses any more (e.g. the old built-in voice set).
                     n += len(self.bank.prune(self.cfg.used_voice_keys()))
                     if n:
-                        self.bridge.status.emit(f"Removed {n} old voice(s) from "
-                                                "VoiceStudio")
+                        try:
+                            self.bridge.status.emit(f"Removed {n} old voice(s) from "
+                                                    "VoiceStudio")
+                        except RuntimeError:
+                            return
                 profiles = self.vs.profiles()
-                self.bridge.tags.emit(sorted(self.vs.expression_tags()))
-            self.bridge.voices.emit(profiles, self.sapi.voices())
-        threading.Thread(target=work, daemon=True).start()
+                tags = sorted(self.vs.expression_tags())
+            else:
+                tags = None
+            sapi = self.sapi.voices()
+            try:                                     # the window may have closed meanwhile
+                if tags is not None:
+                    self.bridge.tags.emit(tags)
+                self.bridge.voices.emit(profiles, sapi)
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, name="vs-voices", daemon=True).start()
 
     def _on_voices(self, profiles: list, sapi: list):
         self._vs_profiles, self._sapi_voices = profiles, sapi
@@ -3660,15 +3673,9 @@ class MainWindow(QMainWindow):
                 self._toast("VoiceStudio is ready")
             st.ready()
         else:
-            s = self.cfg.settings
             if getattr(self, "_vs_autostart_armed", False):
                 self._vs_autostart_armed = False
-                res = st.maybe_start(s.voicestudio_url, s.vs_exe, s.vs_autostart)
-                if res == "started":
-                    self._status_msg("Starting VoiceStudio…", 6000)
-                elif res == "not-found":
-                    self._status_msg("VoiceStudio isn't installed where expected: set its "
-                                     "program in Settings → Voice", 8000)
+                self._start_vs_async(manual=False)
             if st.timed_out():
                 st.ready()
                 self._toast("VoiceStudio didn't start. Open it yourself, then VN Reader "
@@ -3683,18 +3690,50 @@ class MainWindow(QMainWindow):
 
     def _start_voicestudio(self):
         """Status light menu: start it now (also when auto-start is off)."""
-        s = self.cfg.settings
         self.vs_starter.started_at = 0.0
-        res = self.vs_starter.maybe_start(s.voicestudio_url, s.vs_exe, True)
-        msg = {"started": "Starting VoiceStudio…",
-               "running": "VoiceStudio is open and still loading",
-               "not-found": "VoiceStudio isn't installed where expected: set its program in "
-                            "Settings → Voice",
-               "not-local": "VoiceStudio runs on another computer: start it there",
-               "failed": "Couldn't start VoiceStudio"}.get(res, "")
+        self._start_vs_async(manual=True)
+
+    def _start_vs_async(self, manual: bool):
+        """Start VoiceStudio from a worker: checking whether it already runs (tasklist)
+        and launching it took up to ~2 s of frozen window on the UI thread."""
+        if getattr(self, "_vs_start_busy", False):
+            return
+        self._vs_start_busy = True
+        s = self.cfg.settings
+        url, exe = s.voicestudio_url, s.vs_exe
+        enabled = True if manual else s.vs_autostart
+
+        def work():
+            try:
+                res = self.vs_starter.maybe_start(url, exe, enabled)
+            except Exception as e:                    # never lose the busy flag
+                applog.error("voice", f"couldn't start VoiceStudio: {e}")
+                res = "failed"
+            try:
+                self.bridge.vs_started.emit(res, manual)
+            except RuntimeError:                      # the window closed meanwhile
+                pass
+        threading.Thread(target=work, name="vs-start", daemon=True).start()
+
+    def _on_vs_started(self, res: str, manual: bool):
+        self._vs_start_busy = False
+        if manual:
+            msg = {"started": "Starting VoiceStudio…",
+                   "running": "VoiceStudio is open and still loading",
+                   "not-found": "VoiceStudio isn't installed where expected: set its "
+                                "program in Settings → Voice",
+                   "not-local": "VoiceStudio runs on another computer: start it there",
+                   "failed": "Couldn't start VoiceStudio"}.get(res, "")
+        else:
+            msg = {"started": "Starting VoiceStudio…",
+                   "not-found": "VoiceStudio isn't installed where expected: set its "
+                                "program in Settings → Voice"}.get(res, "")
         if msg:
-            self._status_msg(msg, 6000)
-        self._check_health()
+            self._status_msg(msg, 8000 if res == "not-found" else 6000)
+        self._health_timer.setInterval(1000 if self.vs_starter.starting else 5000)
+        self._update_vs_light()
+        if manual:
+            self._check_health()
 
     def _update_vs_light(self):
         """The VoiceStudio status light: ready, making a voice, starting or offline."""
