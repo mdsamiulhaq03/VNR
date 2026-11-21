@@ -30,7 +30,7 @@ def test_palette_keyboard_only(win):
     assert pal.visible_titles()[0] == "Go to Games"
     QTest.keyClick(pal.search, Qt.Key_Return)
     QApplication.processEvents()
-    assert win.tabs.currentIndex() == 6 and not pal.isVisible()
+    assert win.tabs.currentWidget() is win.games_view and not pal.isVisible()
 
 
 def test_palette_toggle_emotion(win):
@@ -43,7 +43,7 @@ def test_palette_toggle_emotion(win):
 
 
 def test_focus_mode(win):
-    win.tabs.setCurrentIndex(3)
+    win.tabs.setCurrentWidget(win.presets_view)
     assert win.sidebar.isVisible()
     win._toggle_focus_mode()
     assert win.tabs.currentIndex() == 0

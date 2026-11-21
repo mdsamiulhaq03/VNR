@@ -354,6 +354,26 @@ After:
 
 Tests: `tests/test_read_layout.py`.
 
+### Fewer pages: Screenshot in Read, Fix-ups in Cast
+Before: there were 8 sidebar pages, two of them for occasional jobs (reading a
+screenshot, word fixes). After: 5 pages (Read, Cast, Voices, History, Games) plus
+Settings.
+- **Screenshot** is a tab of the Read page: the "Screenshot" button beside the
+  Transcript title, or "Back to reading". An image dropped anywhere on the Read page
+  is read, and so is Ctrl+V on the reading side (text fields keep their own paste).
+  `_read_screenshot` and `Bridge.shot` are unchanged.
+- **Fix-ups** is a tab of Cast ("Characters | Fix-ups" in the header). Each tab's
+  toolbar sits in a `ToolRow` above it.
+- **Shortcuts keep their old numbers**: Ctrl+2 opens the Screenshot tab, Ctrl+5 the
+  Fix-ups tab, and Ctrl+1/3/4/6/7 the same pages as before, so nothing needs
+  relearning.
+- `TabsAdapter.register` takes `reveal` / `shown` for tabs inside a page, so
+  `setCurrentWidget(win.fixups)` / `currentWidget() is win.shots` keep working.
+- Every index-based page switch now goes by content widget. Palette "Go to
+  Screenshot / Fix-ups" still work.
+
+Tests: `tests/test_fewer_pages.py` (+ page-index tests updated).
+
 ## Outstanding / out of scope for now
 
 CosyVoice routing, LICENSE, audiobook export, choice-menu reading, preparing every

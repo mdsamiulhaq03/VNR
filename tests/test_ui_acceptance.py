@@ -12,6 +12,10 @@ from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea
 from app.ui import theme
 
 PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
+# Screenshot is a tab of the Read page and Fix-ups a tab of Cast: reach each by its view.
+VIEW = {"read": "read_body", "screenshot": "shots", "cast": "chars", "voices": "presets_view",
+        "fixups": "fixups", "history": "history", "games": "games_view",
+        "settings": "settings_view"}
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome
 # (sidebar, status bar) is checked from phase 1 on.
 READY: set[str] = set(PAGES)                  # every page has had its phase
@@ -51,8 +55,8 @@ def test_no_horizontal_scrolling_on_any_page(win, app, mode):  # noqa: F811
     for width in WIDTHS:
         win.resize(width, 760)
         _pump(app)
-        for i, name in enumerate(PAGES):
-            win.tabs.setCurrentIndex(i)
+        for name in PAGES:
+            win.tabs.setCurrentWidget(getattr(win, VIEW[name]))
             _pump(app)
             sb = _scrollbars(win)
             if sb and name not in OVERFLOW_PENDING:
@@ -75,7 +79,7 @@ def test_icon_buttons_have_tooltips_and_names(win, app, name):  # noqa: F811
         pytest.skip(f"{name}: its redesign phase hasn't landed yet")
     win.show()
     win.resize(1280, 800)
-    win.tabs.setCurrentIndex(PAGES.index(name))
+    win.tabs.setCurrentWidget(getattr(win, VIEW[name]))
     _pump(app)
     assert _unlabelled(win.stack.currentWidget()) == []
 

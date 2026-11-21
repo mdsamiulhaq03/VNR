@@ -416,7 +416,7 @@ class GamesMixin:
             self._sync_ocr_pause()
 
     def _refresh_games_view(self):
-        if hasattr(self, "games_view") and self.tabs.currentIndex() == 6:
+        if hasattr(self, "games_view") and self.tabs.currentWidget() is self.games_view:
             self.games_view.refresh()
 
     def _switch_game(self, game: str):
@@ -431,7 +431,7 @@ class GamesMixin:
 
     def _continue_game(self, game: str):
         self._switch_game(game)
-        self.tabs.setCurrentIndex(0)
+        self.tabs.setCurrentWidget(self.read_body)
         if not self.ocr.running:
             self._toggle_ocr()
 

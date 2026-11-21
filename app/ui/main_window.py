@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFil
                                QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu,
                                QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter,
-                               QSystemTrayIcon, QVBoxLayout, QWidget)
+                               QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from .. import presets as presets_mod
 from .. import applog, emotion, latency, name_colour, perf, text_fixes, voices, winapi
@@ -50,12 +50,12 @@ from .components import (Avatar, CollapsibleSection, ColorDot, Dialog, ElidedLab
 from .dashboard import (AreaPreview, CastList, LevelMeter, ProgressEdge, ReadingLabel,
                         StatsLabel, Toast, Transcript, character_menu, fade_in, match_sentence,
                         sentence_html, stats_chips)
-from .shell import FadeStack, Page, Sidebar, StatusSegment, TabsAdapter
+from .shell import FadeStack, Page, Sidebar, StatusSegment, TabsAdapter, ToolRow
 from .fixups_view import FixupsView
 from .history_view import HistoryView
 from .presets_view import PresetsView
 from .region_picker import RegionPicker
-from .screenshot_view import ScreenshotView
+from .screenshot_view import ScreenshotView, images_from_mime
 from .settings_view import QUALITY_STEPS, QUICK_STEPS, SettingsView
 from .settings_view import SECTIONS as _SETTINGS_SECTIONS
 from .games_view import GamesView
@@ -291,9 +291,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.stack = FadeStack()
         outer.addWidget(self.stack, 1)
 
-        nav = [("book-open", "Read", "Ctrl+1"), ("image", "Screenshot", "Ctrl+2"),
-               ("users", "Cast", "Ctrl+3"), ("audio-lines", "Voices", "Ctrl+4"),
-               ("replace", "Fix-ups", "Ctrl+5"), ("history", "History", "Ctrl+6"),
+        # Five pages (Screenshot is a tab of Read, Fix-ups a tab of Cast). The shortcuts
+        # keep their old numbers, so Ctrl+2 / Ctrl+5 still open Screenshot / Fix-ups.
+        nav = [("book-open", "Read", "Ctrl+1"), ("users", "Cast", "Ctrl+3"),
+               ("audio-lines", "Voices", "Ctrl+4"), ("history", "History", "Ctrl+6"),
                ("gamepad-2", "Games", "Ctrl+7")]
         for ic, text, sc in nav:
             self.sidebar.add(ic, text, sc)
@@ -344,8 +345,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self._update_reading_state()
 
         # ---- pages
-        self.read_page = self._build_read_page()
-
+        # Screenshot reading lives on the Read page (a tab beside the transcript).
         self.shots = ScreenshotView(lambda: self.game)
         self.shots.read_request.connect(self._read_screenshot)
         self.shots.replay.connect(self._speak)
@@ -353,9 +353,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.shots.game_chip_clicked.connect(self._pick_game_menu)
         self.bridge.shot.connect(self._on_shot)
         self.bridge.line_done.connect(self._shot_spoken)
-        shots_page = Page("Screenshot")
-        self.shots.install_toolbar(shots_page.header)
-        shots_page.set_body(self.shots)
+        self.read_page = self._build_read_page()
 
         self.chars = CharactersView(s.cast_group)
         self.chars.set_sources(s.presets, [], [])
@@ -373,8 +371,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.chars.menu.connect(self._char_menu)
         self.chars.merge_tagged.connect(self._merge_tagged)
         chars_page = Page("Cast")
-        self.chars.install_toolbar(chars_page.header)
-        chars_page.set_body(self.chars)
+        chars_row = ToolRow()
+        self.chars.install_toolbar(chars_row)
 
         self.presets_view = PresetsView()
         self.presets_view.changed.connect(self._preset_changed)
@@ -395,9 +393,26 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.fixups = FixupsView(self.cfg, lambda: self.game,
                                  lambda: self.lbl_text.selectedText())
         self.fixups.speak = lambda text: self._speak(NARRATOR, text)   # "Hear it"
-        fix_page = Page("Fix-ups")
-        self.fixups.install_toolbar(fix_page.header)
-        fix_page.set_body(self.fixups)
+        # Cast page: Characters | Fix-ups (word fixes are about how the cast is read)
+        fix_row = ToolRow()
+        self.fixups.install_toolbar(fix_row)
+        self.cast_stack = QStackedWidget()
+        for row, view in ((chars_row, self.chars), (fix_row, self.fixups)):
+            box = QWidget()
+            box.setObjectName("transparent")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(0, 0, 0, 0)
+            bl.setSpacing(0)
+            bl.addWidget(row)
+            bl.addWidget(view, 1)
+            self.cast_stack.addWidget(box)
+        self.cast_tabs = SegmentedControl([("chars", "Characters"), ("fixups", "Fix-ups")],
+                                          "chars")
+        self.cast_tabs.setToolTip("Characters (Ctrl+3) or word fix-ups (Ctrl+5)")
+        self.cast_tabs.changed.connect(
+            lambda k: self.cast_stack.setCurrentIndex(1 if k == "fixups" else 0))
+        chars_page.header.add(self.cast_tabs)
+        chars_page.set_body(self.cast_stack)
 
         self.history = HistoryView()
         self.history.replay_requested.connect(self._speak)
@@ -449,27 +464,33 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         games_page = Page("Games")
         games_page.set_body(self.games_view)
 
-        pages = [self.read_page, shots_page, chars_page, voices_page, fix_page, hist_page,
-                 games_page, settings_page]
+        pages = [self.read_page, chars_page, voices_page, hist_page, games_page, settings_page]
         for p in pages:
             self.stack.addWidget(p)
         self.tabs = TabsAdapter(self.stack, self.sidebar, pages, {})
         self.tabs._widgets = {}
-        for content, i in ((self.read_body, 0), (self.shots, 1), (self.chars, 2),
-                           (self.presets_view, 3), (self.fixups, 4), (self.history, 5),
-                           (self.games_view, 6), (self.settings_view, 7)):
+        self.tabs.register(self.read_body, 0, reveal=lambda: self._read_tab("live"),
+                           shown=lambda: self.read_stack.currentIndex() == 0)
+        self.tabs.register(self.shots, 0, reveal=lambda: self._read_tab("shot"),
+                           shown=lambda: self.read_stack.currentIndex() == 1)
+        self.tabs.register(self.chars, 1, reveal=lambda: self.cast_tabs.set_value("chars", True),
+                           shown=lambda: self.cast_stack.currentIndex() == 0)
+        self.tabs.register(self.fixups, 1,
+                           reveal=lambda: self.cast_tabs.set_value("fixups", True),
+                           shown=lambda: self.cast_stack.currentIndex() == 1)
+        for content, i in ((self.presets_view, 2), (self.history, 3), (self.games_view, 4),
+                           (self.settings_view, 5)):
             self.tabs.register(content, i)
         self.sidebar.page_requested.connect(self.tabs.setCurrentIndex)
         self.tabs.setCurrentIndex(0)
         self.tabs.currentChanged.connect(
-            lambda _i: self.tabs.currentWidget() is self.shots and self._warm_shot_engine())
-        self.tabs.currentChanged.connect(
-            lambda i: i == 6 and self.games_view.refresh())
+            lambda _i: self.tabs.currentWidget() is self.games_view
+            and self.games_view.refresh())
 
-        # Keyboard: pages, sidebar, inspector, start/stop, setup.
-        for i, key in enumerate(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6",
-                                 "Ctrl+7", "Ctrl+,"]):
-            QShortcut(QKeySequence(key), self, activated=lambda i=i: self.tabs.setCurrentIndex(i))
+        # Keyboard: pages (the old numbers), sidebar, inspector, start/stop, setup.
+        for key, attr in self.PAGE_KEYS:
+            QShortcut(QKeySequence(key), self,
+                      activated=lambda a=attr: self.tabs.setCurrentWidget(getattr(self, a)))
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.sidebar.toggle)
         QShortcut(QKeySequence("Ctrl+I"), self, activated=self._toggle_inspector)
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self._toggle_ocr)
@@ -781,6 +802,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         wl = QVBoxLayout(ws)
         wl.setContentsMargins(0, 0, 0, 0)
         wl.setSpacing(0)
+        live = QWidget()
+        live.setObjectName("workspace")
+        ll = QVBoxLayout(live)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(0)
         # The line being read: who speaks (in their colour), their voice as a chip, the
         # line in reading type (21 px, 1.6 line-height, ~70 characters wide), a live
         # waveform while it's spoken and a progress line along the bottom edge.
@@ -849,12 +875,18 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.progress = ProgressEdge()
         cl.addWidget(self.progress)
         nl.addWidget(card)
-        wl.addWidget(now)
+        ll.addWidget(now)
         # Transcript: search and a character filter.
         tr_head = QHBoxLayout()
         tr_head.setContentsMargins(28, 14, 28, 6)
         tr_head.setSpacing(8)
         tr_head.addWidget(section("Transcript"))
+        tr_head.addSpacing(6)
+        self.btn_shot_tab = button("Screenshot", "image", "ghost",
+                                   tip="Read a screenshot instead: drop an image on this page "
+                                       "or press Ctrl+V   Ctrl+2",
+                                   slot=lambda: self._read_tab("shot"))
+        tr_head.addWidget(self.btn_shot_tab)
         tr_head.addStretch(1)
         self.tr_search = SearchField("Search lines")
         self.tr_search.setMaximumWidth(220)
@@ -865,13 +897,38 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.tr_who.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         tr_head.addWidget(self.tr_search)
         tr_head.addWidget(self.tr_who)
-        wl.addLayout(tr_head)
+        ll.addLayout(tr_head)
         self.transcript = Transcript()
         self.transcript.replay.connect(self._speak)
         self.transcript.line_action.connect(self._line_action)
         self.tr_search.textChanged.connect(lambda _t: self._filter_transcript())
         self.tr_who.currentIndexChanged.connect(lambda _i: self._filter_transcript())
-        wl.addWidget(self.transcript, 1)
+        ll.addWidget(self.transcript, 1)
+
+        # Screenshot tab: drop / paste an image, it's read aloud (was its own page)
+        shot = QWidget()
+        shot.setObjectName("workspace")
+        shl = QVBoxLayout(shot)
+        shl.setContentsMargins(0, 0, 0, 0)
+        shl.setSpacing(0)
+        back = button("Back to reading", "book-open", "ghost",
+                      tip="The line card and the transcript   Ctrl+1",
+                      slot=lambda: self._read_tab("live"))
+        shot_row = ToolRow(back)
+        self.shots.install_toolbar(shot_row)
+        shl.addWidget(shot_row)
+        shl.addWidget(self.shots, 1)
+        self.read_stack = QStackedWidget()
+        self.read_stack.addWidget(live)
+        self.read_stack.addWidget(shot)
+        wl.addWidget(self.read_stack, 1)
+        # Ctrl+V on the reading side reads a screenshot from the clipboard (text fields
+        # keep their own paste), and an image dropped anywhere on the page is read too.
+        paste = QShortcut(QKeySequence.Paste, live)
+        paste.setContext(Qt.WidgetWithChildrenShortcut)
+        paste.activated.connect(self._paste_screenshot)
+        page.setAcceptDrops(True)
+        page.installEventFilter(self)
 
         # Playback bar: [pause | stop | replay]  volume  speed (1x 1.25x 1.5x)
         tb = QWidget()
@@ -1781,7 +1838,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
 
     def _show_cast_character(self, game: str, name: str):
         self._switch_game(game)
-        self.tabs.setCurrentIndex(2)
+        self.tabs.setCurrentWidget(self.chars)
         self.chars.select(name)
 
     # ------------------------------------------------------- play time
@@ -1874,6 +1931,40 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             m.addAction("No games yet").setEnabled(False)
         m.exec(pos)
         self.shots.refresh_game()
+
+    # ---- Read page tabs: the live line + transcript, or a screenshot ----
+    def _read_tab(self, which: str):
+        shot = which == "shot"
+        self.read_stack.setCurrentIndex(1 if shot else 0)
+        if shot:
+            self.shots.refresh_game()
+            self._warm_shot_engine()
+
+    def _paste_screenshot(self):
+        imgs = images_from_mime(QApplication.clipboard().mimeData())
+        if not imgs:
+            self._toast("The clipboard has no image: take a screenshot first (Win+Shift+S),"
+                        " then press Ctrl+V.")
+            return
+        self.tabs.setCurrentWidget(self.shots)
+        self.shots.add_images(imgs)
+
+    def eventFilter(self, obj, e):
+        if obj is getattr(self, "read_page", None):
+            t = e.type()
+            if t in (QEvent.DragEnter, QEvent.DragMove):
+                md = e.mimeData()
+                if md.hasImage() or md.hasUrls():
+                    e.acceptProposedAction()
+                    return True
+            elif t == QEvent.Drop:
+                imgs = images_from_mime(e.mimeData())
+                if imgs:
+                    e.acceptProposedAction()
+                    self.tabs.setCurrentWidget(self.shots)
+                    self.shots.add_images(imgs)
+                    return True
+        return super().eventFilter(obj, e)
 
     def _warm_shot_engine(self):
         """Start the whole-screenshot OCR engine in the background (~3 s, once), so the
@@ -2501,10 +2592,16 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
                     action=("Undo", lambda: self._reassign_line(new, text, old)))
 
     # ===================================================== command palette
-    PAGES = [("Read", "book-open", "Ctrl+1"), ("Screenshot", "image", "Ctrl+2"),
-             ("Cast", "users", "Ctrl+3"), ("Voices", "audio-lines", "Ctrl+4"),
-             ("Fix-ups", "replace", "Ctrl+5"), ("History", "history", "Ctrl+6"),
-             ("Games", "gamepad-2", "Ctrl+7"), ("Settings", "settings", "Ctrl+,")]
+    # Pages and the tabs inside them: (title, icon, shortcut, content attribute)
+    PAGES = [("Read", "book-open", "Ctrl+1", "read_body"),
+             ("Screenshot", "image", "Ctrl+2", "shots"),
+             ("Cast", "users", "Ctrl+3", "chars"),
+             ("Voices", "audio-lines", "Ctrl+4", "presets_view"),
+             ("Fix-ups", "replace", "Ctrl+5", "fixups"),
+             ("History", "history", "Ctrl+6", "history"),
+             ("Games", "gamepad-2", "Ctrl+7", "games_view"),
+             ("Settings", "settings", "Ctrl+,", "settings_view")]
+    PAGE_KEYS = [(k, a) for _t, _i, k, a in PAGES]
 
     def _commands(self) -> list:
         from .command_palette import Command
@@ -2534,12 +2631,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         ]
         for title, fn, ic, keys, words in acts:
             out.append(Command(title, "Action", fn, ic, keys, words))
-        for i, (title, ic, keys) in enumerate(self.PAGES):
+        for title, ic, keys, attr in self.PAGES:
             out.append(Command(f"Go to {title}", "Page",
-                               lambda i=i: self.tabs.setCurrentIndex(i), ic, keys, title))
+                               lambda a=attr: self.tabs.setCurrentWidget(getattr(self, a)),
+                               ic, keys, title))
         for i, (title, ic, _d) in enumerate(_SETTINGS_SECTIONS):
             out.append(Command(f"Settings: {title}", "Setting",
-                               lambda i=i: (self.tabs.setCurrentIndex(7),
+                               lambda i=i: (self.tabs.setCurrentWidget(self.settings_view),
                                             self.settings_view.show_section(i)), ic))
         for name in self.cfg.characters(self.game):
             shown = "Narrator" if name == NARRATOR else name
@@ -2560,7 +2658,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self._palette.popup()
 
     def _show_voice(self, pid: str):
-        self.tabs.setCurrentIndex(3)
+        self.tabs.setCurrentWidget(self.presets_view)
         try:
             self.presets_view.md.select(pid)
         except Exception:
@@ -2576,7 +2674,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self._focus = not getattr(self, "_focus", False)
         if self._focus:
             self._focus_restore = (self.sidebar.isVisible(), self.inspector.isVisible())
-            self.tabs.setCurrentIndex(0)
+            self.tabs.setCurrentWidget(self.read_body)
             self.sidebar.setVisible(False)
             self.inspector.setVisible(False)
             self._status_msg("Focus mode: F12 to leave", 3000)
@@ -2590,14 +2688,14 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         from .shortcuts import ShortcutsDialog
 
         def change():
-            self.tabs.setCurrentIndex(7)
+            self.tabs.setCurrentWidget(self.settings_view)
             for i, (title, _ic, _d) in enumerate(_SETTINGS_SECTIONS):
                 if title == "Hotkeys":
                     self.settings_view.show_section(i)
         ShortcutsDialog(self, self.cfg.settings.hotkeys, HOTKEY_LABELS, change).exec()
 
     def _open_voice_settings(self):
-        self.tabs.setCurrentIndex(7)
+        self.tabs.setCurrentWidget(self.settings_view)
         for i, (title, _ic, _d) in enumerate(_SETTINGS_SECTIONS):
             if title == "Voice":
                 self.settings_view.show_section(i)

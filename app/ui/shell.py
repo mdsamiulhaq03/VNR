@@ -192,6 +192,32 @@ class Page(QWidget):
         self.body_layout.addWidget(body, 1)
 
 
+class ToolRow(QWidget):
+    """A toolbar row inside a page (for a tab within the page). Same add() and order as
+    the page header: primary, secondary, icon buttons, destructive; right-aligned."""
+
+    def __init__(self, lead: QWidget | None = None):
+        super().__init__()
+        self.setObjectName("transparent")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(24, 10, 16, 4)
+        lay.setSpacing(8)
+        if lead is not None:
+            lay.addWidget(lead)
+        lay.addStretch(1)
+        self._groups = {}
+        for k in ("primary", "secondary", "icon", "danger"):
+            g = QHBoxLayout()
+            g.setSpacing(4 if k in ("icon", "danger") else 8)
+            lay.addLayout(g)
+            self._groups[k] = g
+
+    def add(self, *widgets):
+        for w in widgets:
+            if w is not None:
+                self._groups[PageHeader.kind_of(w)].addWidget(w)
+
+
 class FadeStack(QStackedWidget):
     """Page stack with a short fade when switching (180 ms; none with reduced motion)."""
 
@@ -222,6 +248,8 @@ class TabsAdapter:
                  content_of: dict):
         self.stack, self.sidebar, self.pages = stack, sidebar, pages
         self._content_of = content_of       # inner widget -> page index
+        self._reveal: dict = {}             # inner tab -> open it
+        self._shown: dict = {}              # inner tab -> is it open
         self.currentChanged = stack.currentChanged
 
     def setCurrentIndex(self, i: int):
@@ -241,20 +269,39 @@ class TabsAdapter:
         i = self.indexOf(w)
         if i >= 0:
             self.setCurrentIndex(i)
+            reveal = self._reveal.get(id(w))
+            if reveal:
+                reveal()                         # a tab inside the page (Fix-ups in Cast)
 
     def currentWidget(self):
-        """The page's main content widget (e.g. the Screenshot view), like QTabWidget."""
+        """The content widget being shown, like QTabWidget: the page's main content, or
+        the tab inside the page that is open (e.g. Screenshot on the Read page)."""
         i = self.stack.currentIndex()
+        default = None
         for wid, idx in self._content_of.items():
-            if idx == i:
+            if idx != i:
+                continue
+            shown = self._shown.get(wid)
+            if shown is None:
+                default = default or self._widgets[wid]
+            elif shown():
                 return self._widgets[wid]
+        if default is not None:
+            return default
         return self.pages[i] if 0 <= i < len(self.pages) else None
 
     _widgets: dict = {}
 
-    def register(self, content, index: int):
+    def register(self, content, index: int, reveal=None, shown=None):
+        """reveal / shown: for a tab inside a page, open it / is it open."""
+        if not hasattr(self, "_reveal"):
+            self._reveal, self._shown = {}, {}
         self._content_of[id(content)] = index
         self._widgets[id(content)] = content
+        if reveal:
+            self._reveal[id(content)] = reveal
+        if shown:
+            self._shown[id(content)] = shown
 
     def count(self) -> int:
         return len(self.pages)
