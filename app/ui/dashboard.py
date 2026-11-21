@@ -185,6 +185,16 @@ class AreaPreview(QLabel):
         self._img: Image.Image | None = None
         self._boxes: list = []
         self._name_on_top = False
+        self.idle = False                  # reading is off: the last frame, dimmed
+
+    def set_idle(self, idle: bool):
+        """Reading stopped: keep the last frame, dimmed, instead of a blank box."""
+        if idle == self.idle:
+            return
+        self.idle = idle
+        self.setToolTip("The last captured frame. Start reading to see it live."
+                        if idle else "")
+        self._render()
 
     def set_frame(self, img: Image.Image, boxes: list | None = None,
                   name_img: Image.Image | None = None):
@@ -238,6 +248,10 @@ class AreaPreview(QLabel):
             p.setPen(QPen(QColor(theme.NAME if name_line else theme.DIALOGUE), 1.5))
             p.drawRoundedRect(QRectF((left - 3) * k, (top - 3) * k, (bw + 6) * k, (bh + 6) * k),
                               3, 3)
+        if self.idle:
+            veil = QColor(theme.BG)
+            veil.setAlphaF(0.55)
+            p.fillRect(scaled.rect(), veil)
         p.end()
         self.setPixmap(scaled)
 

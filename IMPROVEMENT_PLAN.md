@@ -321,6 +321,21 @@ as their scale, so bars compare across windows. Bars grow in over 220 ms (none w
 reduced motion). Keys: Left/Right step through the windows, PageUp/PageDown change the
 month. New `PlayLog.history_months` / `month_days`; no data or format change.
 
+### Read inspector built around the game hook
+Before: Live area, a row of status dots and two separate area rule rows were always
+shown, even though 7,492 of 7,505 timed lines came through the hook, where the areas
+are unused. "Setup guide" stayed visible when everything was ready, and the Live area
+was a blank box until reading started. After:
+- While the hook delivers (`text_source` auto or hook), one row reads "Text: game
+  (live) ✓" and Live area + Areas fold away. "Show areas" opens them.
+- Areas is one list: a status dot, the item, its rule, and edit/show buttons for
+  VoiceStudio, Game window, Dialogue and Name.
+- "Setup guide" hides once all four are ready.
+- With reading off, the Live area keeps the last frame under a `BG` veil. A single
+  background capture (`PrintWindow` mode only) fills it when the areas are set.
+
+Tests: `tests/test_read_inspector.py`.
+
 ## Outstanding / out of scope for now
 
 CosyVoice routing, LICENSE, audiobook export, choice-menu reading, preparing every

@@ -600,6 +600,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         if not hasattr(self, "pill_reading"):
             return
         text, role, pulse = self._reading_state()
+        if hasattr(self, "preview"):
+            self.preview.set_idle(text == "Stopped")
         look = (text, role, pulse, theme.MODE)
         if look == self._reading_look:
             return
@@ -926,51 +928,82 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         il = QVBoxLayout(insp)
         il.setContentsMargins(16, 16, 16, 12)
         il.setSpacing(14)
+        # While the game hook delivers the text, the areas don't matter: one row says so
+        # and folds Live area + Areas away (the user can still open them).
+        self.hook_row = QWidget()
+        self.hook_row.setObjectName("hookRow")
+        self.hook_row.setAttribute(Qt.WA_StyledBackground, True)
+        hr = QHBoxLayout(self.hook_row)
+        hr.setContentsMargins(10, 6, 6, 6)
+        hr.setSpacing(6)
+        hr.addWidget(ColorDot("OK", 8))
+        hr.addWidget(label("Text: game (live) ✓", "footnote"), 1)
+        self.btn_hook_areas = button("Show areas", "", "link",
+                                     tip="The game hook sends the exact text, so the screen "
+                                         "areas aren't used. Show them anyway.",
+                                     slot=self._toggle_hook_areas)
+        hr.addWidget(self.btn_hook_areas)
+        self.hook_row.hide()
+        self._hook_areas_open = False
+        il.addWidget(self.hook_row)
+
         self.preview = AreaPreview()
         self.preview.setMinimumHeight(72)
         self.preview.setMaximumHeight(170)         # compact: the Cast below gets the room
-        sec_live = CollapsibleSection("Live area", self.preview)
+        self.sec_live = sec_live = CollapsibleSection("Live area", self.preview)
         for role, text in (("NAME", "Name"), ("DIALOGUE", "Dialogue")):
             sec_live.extra.addWidget(ColorDot(role, 8))
             sec_live.extra.addWidget(label(text, "footnote"))
         il.addWidget(sec_live)
 
+        # Areas: one list, each row = status dot + what + its rule (+ edit / show buttons)
         areas = QWidget()
         areas.setObjectName("transparent")
         al = QVBoxLayout(areas)
         al.setContentsMargins(0, 0, 0, 0)
-        al.setSpacing(6)
-        self.check_row = QWidget()
-        self.check_row.setObjectName("transparent")
-        self.check_flow = FlowLayout(self.check_row, spacing=10)
-        al.addWidget(self.check_row)
+        al.setSpacing(4)
         self.lbl_name_area = ElidedLabel("", "footnote")
         self.lbl_region = ElidedLabel("", "footnote")
-        for lbl, which, tip in ((self.lbl_name_area, "name", "name"),
-                                (self.lbl_region, "text", "dialogue")):
+        self._check_rows = {}
+        for key, title in (("vs", "VoiceStudio"), ("window", "Game window"),
+                           ("text", "Dialogue"), ("name", "Name")):
             r = QHBoxLayout()
-            r.setSpacing(4)
-            r.addWidget(ColorDot("NAME" if which == "name" else "DIALOGUE", 8))
-            r.addSpacing(4)
-            r.addWidget(lbl, 1)
-            r.addWidget(icon_button("pencil", f"Draw the {tip} area",
-                                    lambda _=False, w=which: self._pick_region(w), size=14))
-            if which == "name":
+            r.setSpacing(6)
+            dot = ColorDot("TEXT_3", 8)
+            r.addWidget(dot)
+            t = label(title, "footnote")
+            t.setFixedWidth(92)
+            r.addWidget(t)
+            rule = (self.lbl_region if key == "text" else
+                    self.lbl_name_area if key == "name" else ElidedLabel("", "faint"))
+            r.addWidget(rule, 1)
+            if key in ("text", "name"):
+                which = key
+                what = "name" if key == "name" else "dialogue"
+                r.addWidget(icon_button("pencil", f"Draw the {what} area",
+                                        lambda _=False, w=which: self._pick_region(w), size=14))
+            if key == "name":
                 self.btn_clear_name = icon_button("x", "Remove the name area (the name is "
                                                   "then taken from the dialogue's top line)",
                                                   self._clear_name_area, size=14)
                 r.addWidget(self.btn_clear_name)
-            else:
+            elif key == "text":
                 r.addWidget(icon_button("eye", "Show both areas on the screen",
                                         self._flash_region, size=14))
+            elif key == "vs":
+                r.addSpacing(2)
             al.addLayout(r)
+            self._check_rows[key] = (dot, t, rule)
         self.lbl_check = QLabel()                 # (the setup dialog shows the full list)
         self.lbl_check.hide()
         al.addWidget(self.lbl_check)
-        al.addWidget(button("Setup guide", "sparkles", "ghost",
-                            tip="Step by step: game window, text areas, VoiceStudio, a test "
-                                "line", slot=self._open_setup_guide), 0, Qt.AlignLeft)
-        il.addWidget(CollapsibleSection("Areas", areas))
+        self.btn_setup_guide = button("Setup guide", "sparkles", "ghost",
+                                      tip="Step by step: game window, text areas, "
+                                          "VoiceStudio, a test line",
+                                      slot=self._open_setup_guide)
+        al.addWidget(self.btn_setup_guide, 0, Qt.AlignLeft)
+        self.sec_areas = CollapsibleSection("Areas", areas)
+        il.addWidget(self.sec_areas)
         self.cast = CastList()
         self.cast.preview.connect(self._preview)
         self.cast.menu.connect(self._char_menu)
@@ -1214,19 +1247,58 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.ocr.spec = self._spec()
         spec = self.ocr.spec
         where = "follows the game window" if spec.mode == "window" else "fixed on screen"
-        self.lbl_region.setText(("Dialogue: " + ("follows the game window"
-                                                 if spec.mode == "window" else "on screen"))
-                                if spec.text else "Dialogue: not set")
+        self.lbl_region.setText(("follows the game window" if spec.mode == "window"
+                                 else "fixed on screen") if spec.text else "not set")
         self.lbl_region.setToolTip(f"Dialogue area: {where}" if spec.text else
                                    "No dialogue area yet: press F6 in the game")
         if hasattr(self, "btn_clear_name"):
             self.btn_clear_name.setEnabled(bool(spec.name))
-            self.lbl_name_area.setText("Name: its own area" if spec.name
-                                       else "Name: top line of the dialogue")
+            self.lbl_name_area.setText("its own area" if spec.name
+                                       else "top line of the dialogue")
             self.lbl_name_area.setToolTip(
                 "Names are read only from the name area" if spec.name else
                 "No name area: the name is taken from the top line of the dialogue area")
         self._update_checklist()
+        self._snap_preview()
+
+    # ---- inspector: the game hook makes the areas moot ----
+    def _hook_delivers(self) -> bool:
+        return bool(getattr(self, "_hook_live", False)) and self._text_source() in ("auto", "hook")
+
+    def _sync_hook_layout(self):
+        if not hasattr(self, "hook_row"):
+            return
+        live = self._hook_delivers()
+        self.hook_row.setVisible(live)
+        show = not live or self._hook_areas_open
+        self.sec_live.setVisible(show)
+        self.sec_areas.setVisible(show)
+        self.btn_hook_areas.setText("Hide areas" if self._hook_areas_open else "Show areas")
+
+    def _toggle_hook_areas(self):
+        self._hook_areas_open = not self._hook_areas_open
+        self._sync_hook_layout()
+
+    def _snap_preview(self):
+        """While not reading, show one frame of the areas (dimmed) so the Live area isn't
+        blank. Only with background capture of the game window: a screen grab could catch
+        this window instead of the game."""
+        spec = self.ocr.spec
+        if (self.ocr.running or not spec.text or spec.mode != "window"
+                or not spec.background):
+            return
+
+        def work():
+            cap = Capturer()
+            try:
+                img, name_img = cap.grab_pair(spec)
+                if img is not None:
+                    self.bridge.preview.emit(img, [], name_img)
+            except Exception:
+                pass                              # game closed / minimised: stay blank
+            finally:
+                cap.close()
+        threading.Thread(target=work, name="preview-snap", daemon=True).start()
 
     def _update_checklist(self):
         """One line under Setup: what's ready and what's missing."""
@@ -1247,18 +1319,18 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             (f"<span style='color:{theme.TEXT_2}'>: {h}</span>" if h else "")
             for b, t, h in rows)
         self.lbl_check.setText(html)
-        if hasattr(self, "check_flow"):            # side panel: one row of status dots
-            self.check_flow.clear()
-            for b, t, h in rows:
-                item = QWidget()
-                item.setObjectName("transparent")
-                hl = QHBoxLayout(item)
-                hl.setContentsMargins(0, 0, 0, 0)
-                hl.setSpacing(5)
-                hl.addWidget(ColorDot("OK" if b else "TEXT_3", 8))
-                hl.addWidget(label(t, "footnote" if b else "faint"))
-                item.setToolTip(f"{t}: " + ("ready" if b else h or "not set"))
-                self.check_flow.addWidget(item)
+        if hasattr(self, "_check_rows"):           # side panel: one row per check
+            for key, (b, t, h) in zip(("vs", "window", "text", "name"), rows):
+                dot, title, rule = self._check_rows[key]
+                dot.set_color("OK" if b else "TEXT_3")
+                title.setObjectName("footnote" if b else "faint")
+                title.style().unpolish(title)
+                title.style().polish(title)
+                title.setToolTip(f"{t}: " + ("ready" if b else h or "not set"))
+                if key in ("vs", "window"):
+                    rule.setText("ready" if b else h)
+                    rule.setToolTip(rule.text())
+            self.btn_setup_guide.setVisible(not all(b for b, _t, _h in rows))
         if hasattr(self, "lbl_setup_areas"):
             self.lbl_setup_areas.setText(html)
         if hasattr(self, "st_ocr"):

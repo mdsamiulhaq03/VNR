@@ -407,6 +407,8 @@ class ReadingMixin:
         self._update_source_chip()
 
     def _update_source_chip(self):
+        if hasattr(self, "_sync_hook_layout"):
+            self._sync_hook_layout()
         if not hasattr(self, "st_src"):
             return
         src = self._text_source()
