@@ -295,6 +295,7 @@ class VoiceBank:
             if ok:
                 best = wav
                 break
+            audio_qa.dump_rejected(wav, f"{design.get('label')} {mood}", why)
             self.on_status(f"{design.get('label')} ({mood}): trying again ({why})")
         if best is None:
             raise TTSError("every take came out whispery or squeaky")
@@ -317,6 +318,7 @@ class VoiceBank:
             if not ok and whisper and why.startswith("whispery"):
                 ok = True
             if not ok:
+                audio_qa.dump_rejected(wav, str(design.get("label")), why)
                 self.on_status(f"Voice '{design.get('label')}': trying again ({why})")
                 continue
             voiced = audio_qa.analyse(wav)["voiced"]   # clearest take wins (also for
@@ -325,7 +327,8 @@ class VoiceBank:
             good += 1
             # Keep the clearest of up to GOOD_TAKES clean takes: a clone copies any
             # breathiness in its reference into every line.
-            if good >= GOOD_TAKES or (not whisper and voiced >= 0.85):
+            if good >= GOOD_TAKES or (not whisper and audio_qa.clear_enough(
+                    voiced, design.get("gender", "unknown"))):
                 break
         if best is None:
             raise TTSError("every reference clip came out whispery or squeaky")

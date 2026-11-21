@@ -62,7 +62,7 @@ Source: `%APPDATA%\VNReader` logs, 16–21 Nov 2026 sessions, `python tools/log_
 | 2.1 | Look-ahead for variable-named speakers | done |
 | 2.2 | Coalesce voice-ready card refreshes | done |
 | 2.3 | Blocking work off the UI thread | first pass done |
-| 2.4 | Reference QA calibration | |
+| 2.4 | Reference QA calibration | done (estimator + limits); UI reasons in Phase 4 |
 | 2.5 | OCR loop: adaptive polling | |
 | 2.6 | Cache/dedupe counters and key audit | |
 | 2.7 | `vs_model` setting (default `tts-1`) | |
@@ -132,6 +132,34 @@ characters, 111 presets), VoiceStudio pointed at a dead port, 6 s of event loop.
 Tests: `tests/test_vs_launcher.py` (start never blocks, busy guard),
 `tests/test_cast_games_v10.py` (cards built only when shown, newest record used).
 Note: running two Qt test processes at once crashed once; never run them in parallel.
+
+### 2.4 Reference-voice QA no longer rejects deep voices as "whispery"
+Ground truth without touching VoiceStudio: the Windows SAPI voices (always clearly
+voiced) at pitch -6/0/+6, plus "whisper" versions of the same clips made by
+randomising the STFT phase (same spectrum, no periodicity).
+
+Estimator fixes in `audio_qa.analyse`:
+- anti-aliased decimation to 8 kHz (plain sample-dropping folded hiss into the pitch
+  band)
+- 45 ms frames (at least 3 periods of a 70 Hz voice)
+- pitch search down to 60 Hz
+- the first strong correlation peak is taken as the period (argmax often picked two
+  periods, giving half the pitch)
+
+Accept and stop limits are now per gender (`voiced_min`, `clear_enough`).
+
+| Clip (voiced share) | Old estimator | New estimator | Limit |
+|---|---|---|---|
+| David (male) pitch -6 / 0 / +6 | **47 %** / 69 % / 72 % (47 % rejected) | 51 % / 60 % / 67 % | male 35 % |
+| Zira, Hazel (female) | 85–96 % | 91–98 % | female 50 % |
+| Phase-randomised whispers (all) | 0–20 % | 0–15 % | rejected everywhere |
+
+Male takes can now stop at 60 % voiced instead of always making 3 takes (0.85 was
+unreachable for deep voices). `VNR_QA_DUMP=1` keeps rejected takes in
+`%APPDATA%\VNReader\qa\` so the limits can be checked on real VoiceStudio takes.
+Tests: new `tests/test_audio_qa.py` (clean voices pass at 80–280 Hz with the right
+pitch, whispers fail for every gender, squeaky male rejected, dump opt-in).
+Still to confirm in a real session: QA retries and failures in `log_stats`.
 
 ## Outstanding / out of scope for now
 
