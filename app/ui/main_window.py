@@ -2796,8 +2796,10 @@ class MainWindow(QMainWindow):
         now = time.perf_counter()
         late = (now - self._wd_last) * 1000 - 100
         self._wd_last = now
+        sampler = perf.sampler()
+        sampler.beat()
         if late > 150:
-            perf.stall(late + 100)
+            perf.stall(late + 100, sampler.take())
 
     # ======================================================== auto-advance
     def _auto_toggled(self, on: bool):

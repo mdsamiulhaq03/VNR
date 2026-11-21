@@ -1,0 +1,92 @@
+# VN Reader improvement plan and progress
+
+Living document for the performance, reliability, architecture and UI work on
+`ui-redesign`. Every change here is measured with `tools/log_stats.py` (spoken-line
+timings and UI stalls from the app's own logs) and covered by tests.
+
+Decisions: no CosyVoice/`model` routing (only a model-name setting), no LICENSE yet
+(only third-party notices), Phase 5 features are limited to seen-line skip/speed-up and
+cast export/import.
+
+## Baseline (before any change, commit `3b90e94`)
+
+Source: `%APPDATA%\VNReader` logs, 16–21 Nov 2026 sessions, `python tools/log_stats.py`.
+
+| Metric | Baseline |
+|---|---|
+| Tests | 341 passed (10 min 9 s) |
+| Spoken lines timed | 7,505 (7,492 game hook, 13 OCR) |
+| Hook path: voice ready instantly (made ahead) | 43.6 % |
+| Hook path: waited for a prefetch | 7.9 % |
+| Hook path: **made on the spot** | **48.5 %** |
+| Hook path: voice delay p50 / p90 / p99 | 0.64 s / 1.98 s / 9.78 s |
+| Hook path: lines waiting >= 1 s | 48 % |
+| OCR path: delay p50 / p90 (13 lines, small sample) | 1.33 s / 12.2 s |
+| UI stalls (> 250 ms) | 94; p50 359 ms, p90 1,453 ms, max 4,159 ms; 15 over 1 s |
+| Voice QA retries | whispery 76, unnatural pitch 14, too short 4 |
+| Voices that failed QA (fell back to a drifting design) | 13 |
+| Per-line UI time | avg 10 ms, max 159 ms (fine) |
+| settings.json / playlog.json serialize | 1 ms / 4 ms (fine, not a bottleneck) |
+
+## The five biggest bottlenecks
+
+1. **Look-ahead never prepares lines of characters whose name is a variable** (often
+   the protagonist). `_ahead_line` drops a script line when `script.speaker(tag)` is
+   empty, so all their lines are made on the spot: about half of all hook lines.
+2. **~300 ms UI stall each time a voice finishes**: `_refresh_ready` rebuilds the
+   preset lookup once per preset (111 × 111) and updates every card.
+3. **Reference-voice QA rejects most takes as "whispery"**: up to 5 × ~2 s of GPU time
+   per voice, and 13 voices gave up and used the drifting design voice.
+4. **UI thread blocked at startup and when starting VoiceStudio**: `tasklist` runs on
+   the UI thread; the other blockers are now named by the stall sampler.
+5. **OCR path**: about 0.55 s from a change to a confirmed read before the voice is
+   requested (fixed 80 ms polling, two reads). Few OCR lines in the logs, so this comes
+   after 1–4.
+
+## Architectural risks
+
+- `MainWindow` is 4,130 lines and holds every pipeline.
+- A corrupt `settings.json` loads as defaults and the next save would overwrite the
+  real data.
+- 16 test files import fixtures from `tests/test_v9_ui.py`.
+- A background thread emits `bridge.tags` after the window closed without catching
+  `RuntimeError` (seen in the test run).
+
+## Tasks
+
+| # | Task | Status |
+|---|---|---|
+| 0.1 | Baseline tests + commit game-versions work | done (`3b90e94`) |
+| 0.2 | `tools/log_stats.py` | done |
+| 0.3 | Stall sampler: stall warnings name the code that blocked | done |
+| 2.1 | Look-ahead for variable-named speakers | |
+| 2.2 | Coalesce voice-ready card refreshes | |
+| 2.3 | Blocking work off the UI thread | |
+| 2.4 | Reference QA calibration | |
+| 2.5 | OCR loop: adaptive polling | |
+| 2.6 | Cache/dedupe counters and key audit | |
+| 2.7 | `vs_model` setting (default `tts-1`) | |
+| 2.8 | RAM/VRAM in diagnostics | |
+| 3.x | Fixtures to conftest, controllers out of MainWindow, worker shutdown, data safety, diagnostics export, notices | |
+| 4.x | UI refinement (stat cards, mini player, cover-art library, Read page focus) | |
+| 5.1 | Already-seen lines: skip / speed up | |
+| 5.2 | Cast export/import | |
+
+## Completed changes
+
+### 0.3 Stall sampler
+`perf.StallSampler`: a daemon thread watches the UI heartbeat (the existing 100 ms
+watchdog) and samples the UI thread's stack while it is stuck. A stall is now logged as
+`UI stall 812ms (the window didn't respond) in ui.main_window._refresh_ready:3364 < …`.
+The last 50 stalls are kept in `perf.recent_stalls` for diagnostics.
+Tests: `tests/test_perf.py` (sampler names the blocking function; message format).
+
+## Outstanding / out of scope for now
+
+CosyVoice routing, LICENSE, audiobook export, choice-menu reading, preparing every
+character's voice, translation mode, other engines, multilingual PaddleOCR, Mica.
+
+## Known limitations
+
+- Baseline OCR numbers come from only 13 lines; an OCR session is needed for a real
+  OCR baseline.

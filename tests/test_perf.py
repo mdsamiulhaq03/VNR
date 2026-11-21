@@ -287,3 +287,42 @@ def test_logs_page_shows_entries_live(qtbot=None):
     v.ed_find.setText("nothing matches this")
     assert v.view.toPlainText() == ""
     v.close()
+
+
+# ------------------------------------------------------------ stall sampler
+def test_stall_sampler_names_the_function_that_blocked():
+    from app import perf as perf_mod
+    ready = threading.Event()
+    box = {}
+
+    def stuck_in_slow_thing():
+        time.sleep(0.6)
+
+    def ui():
+        box["s"] = perf_mod.StallSampler(threading.get_ident(), threshold=0.15, period=0.02)
+        ready.set()
+        for _ in range(5):
+            box["s"].beat()
+            time.sleep(0.02)
+        stuck_in_slow_thing()
+        box["s"].beat()
+
+    t = threading.Thread(target=ui)
+    t.start()
+    t.join(5)
+    assert ready.is_set()
+    s = box["s"]
+    try:
+        assert "stuck_in_slow_thing" in s.take()
+        assert s.take() == ""                       # taken: forgotten
+    finally:
+        s.stop()
+
+
+def test_stall_message_says_where(monkeypatch):
+    from app import applog, perf as perf_mod
+    got = []
+    monkeypatch.setattr(applog, "warn", lambda src, text: got.append(text))
+    perf_mod.stall(420, "ui.main_window._refresh_ready:3364")
+    assert got and "420ms" in got[0] and "_refresh_ready" in got[0]
+    assert perf_mod.recent_stalls[-1][1:] == (420, "ui.main_window._refresh_ready:3364")
