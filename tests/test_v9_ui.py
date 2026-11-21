@@ -26,24 +26,23 @@ def test_icons_and_fonts(app):
         used |= set(re.findall(r'''button\([^)]*?,\s*["']([a-z0-9-]+)["']''', f.read_text("utf-8")))
     missing = [u for u in used if u and "-" in u or u.isalpha()]
     missing = [u for u in missing if u not in names and not theme.has_icon(u) and len(u) > 2
-               and u not in ("primary", "ghost", "danger", "icon")]
+               and u not in ("primary", "ghost", "danger", "icon", "link")]
     assert not missing, missing
 
 
 def test_pages_and_shortcuts(win, app):
-    assert win.tabs.count() == 8
-    for i, key in enumerate(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6",
-                             "Ctrl+7"]):
+    assert win.tabs.count() == 6                 # Screenshot and Fix-ups are tabs now
+    for key, attr in win.PAGE_KEYS[:-1]:         # the old Ctrl+1..7 still reach each one
         QTest.keySequence(win, key)
         app.processEvents()
-        assert win.tabs.currentIndex() == i
+        assert win.tabs.currentWidget() is getattr(win, attr), key
     win.tabs.setCurrentWidget(win.games_view)
-    assert win.tabs.currentIndex() == 6
+    assert win.tabs.currentIndex() == 4
     win.tabs.setCurrentWidget(win.settings_view)
-    assert win.tabs.currentIndex() == 7
+    assert win.tabs.currentIndex() == 5
     win.tabs.setCurrentWidget(win.shots)
     assert win.tabs.currentWidget() is win.shots
-    assert win.sidebar.items[1].isChecked()
+    assert win.sidebar.items[0].isChecked()      # on the Read page
 
 
 def test_sidebar_and_inspector_toggle(win, app):
@@ -110,7 +109,7 @@ def test_setup_dialog_uses_the_same_handlers(win, app):
 def test_wheel_never_changes_a_setting(win, app):
     from PySide6.QtCore import QPoint, QPointF
     from PySide6.QtGui import QWheelEvent
-    win.tabs.setCurrentIndex(6)
+    win.tabs.setCurrentWidget(win.settings_view)
     win.settings_view.show_section(2)                 # Text recognition
     app.processEvents()
     cb = win.settings_view.cb_engine
