@@ -534,8 +534,10 @@ class CharactersView(QWidget):
             src += [(v.split(":", 1)[1].replace("Microsoft ", "").replace(" Desktop", ""), v)
                     for v in sapi_voices]
         self.sources = src
-        if self._chars:                      # voice cards and groups depend on the presets
-            self.load(self._chars, self._designs)
+        sig = repr(presets)                  # by value: presets are edited in place
+        if self._chars and sig != getattr(self, "_presets_sig", None):
+            self.load(self._chars, self._designs)   # groups and labels follow the presets
+        self._presets_sig = sig
 
     def group_of(self, name: str, rec: dict) -> str:
         if name == NARRATOR:
@@ -571,6 +573,7 @@ class CharactersView(QWidget):
 
     def load(self, chars: dict[str, dict], designs: dict[str, dict]):
         self._chars, self._designs = chars, designs
+        self._presets_sig = repr(list(self.presets.values()))
         self._update_merge_button()
         keep = self.md.current()
         self.md.clear_all()
