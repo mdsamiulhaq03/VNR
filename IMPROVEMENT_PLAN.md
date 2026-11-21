@@ -241,6 +241,13 @@ folder).
 CosyVoice routing, LICENSE, audiobook export, choice-menu reading, preparing every
 character's voice, translation mode, other engines, multilingual PaddleOCR, Mica.
 
+### 3.7 Third-party notices
+`THIRD_PARTY_NOTICES.md` lists the bundled assets and every bundled Python package with
+its licence, read from the installed package metadata (not from memory). Two points
+found: **gender-guesser is GPLv3** and is bundled into the exe, and PySide6 (LGPLv3)
+in a single-file exe makes library replacement hard. Both are flagged for a decision
+(no code changed).
+
 ## Known limitations
 
 - Baseline OCR numbers come from only 13 lines; an OCR session is needed for a real
