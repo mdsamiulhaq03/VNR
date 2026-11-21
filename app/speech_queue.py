@@ -13,7 +13,7 @@ from __future__ import annotations
 import contextlib
 import threading
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -123,6 +123,10 @@ class SpeechQueue:
         # None = same quality as the rest.
         self.quick_steps: Callable[[], int | None] = lambda: None
         self._inflight: dict[tuple, threading.Event] = {}
+        # Cache counters for diagnostics: lines found ready ("hit"), made on the spot
+        # ("made"), prefetches made/found, waits that joined a request in flight,
+        # evictions.
+        self.stats: Counter = Counter()
         self._wanted: dict[tuple, int] = {}    # in-flight keys a line is waiting for
         self.speed_getter = speed_getter
         self.on_status = on_status
@@ -520,7 +524,9 @@ class SpeechQueue:
 
     @staticmethod
     def _key(engine: TTSEngine, voice: str, opts: dict, text: str, speed: float) -> tuple:
-        return (engine.name, voice, tuple(sorted(opts.items())), round(speed, 2), text)
+        tag = getattr(engine, "cache_tag", None)
+        return (engine.name, tag() if callable(tag) else (), voice,
+                tuple(sorted(opts.items())), round(speed, 2), text)
 
     def _synth(self, engine: TTSEngine, voice: str, opts: dict, text: str,
                speed: float, how: list | None = None) -> bytes:
@@ -531,6 +537,9 @@ class SpeechQueue:
             with self._cache_lock:
                 if key in self._cache:
                     self._cache.move_to_end(key)
+                    self.stats["hit" if how is not None else "prefetch_hit"] += 1
+                    if note != "ready":
+                        self.stats["joined"] += 1
                     if how is not None:
                         how.append(note)
                         applog.log("speech", f"{note}: {applog.short(text, 50)!r}")
@@ -538,6 +547,7 @@ class SpeechQueue:
                 busy = self._inflight.get(key)
                 if busy is None:                 # nobody is making it: we do
                     busy = self._inflight[key] = threading.Event()
+                    self.stats["made" if how is not None else "prefetch_made"] += 1
                     if how is not None:
                         how.append("made now")
                     break
@@ -573,6 +583,7 @@ class SpeechQueue:
                 while len(self._cache) > 1 and (len(self._cache) > self._cache_size
                                                 or self._cache_bytes > self.cache_budget):
                     self._cache_bytes -= len(self._cache.popitem(last=False)[1])
+                    self.stats["evicted"] += 1
             return audio
         finally:
             with self._cache_lock:

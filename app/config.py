@@ -41,6 +41,7 @@ class Settings:
     voicestudio_api_key: str = ""
     vs_autostart: bool = True             # start VoiceStudio when it isn't running
     vs_exe: str = ""                      # its program ("" = where its installer puts it)
+    vs_model: str = "tts-1"               # the "model" sent with each request (advanced)
     save_vs_profiles: bool = True         # store each character's voice in VoiceStudio
     vs_quality: str = "best"              # "fast" | "balanced" | "best"
     quick_start: bool = True              # first sentence on fast quality: starts ~1 s sooner

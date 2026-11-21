@@ -63,9 +63,9 @@ Source: `%APPDATA%\VNReader` logs, 16–21 Nov 2026 sessions, `python tools/log_
 | 2.2 | Coalesce voice-ready card refreshes | done |
 | 2.3 | Blocking work off the UI thread | first pass done |
 | 2.4 | Reference QA calibration | done (estimator + limits); UI reasons in Phase 4 |
-| 2.5 | OCR loop: adaptive polling | |
-| 2.6 | Cache/dedupe counters and key audit | |
-| 2.7 | `vs_model` setting (default `tts-1`) | |
+| 2.5 | OCR loop: adaptive polling | measured, not changed (see below) |
+| 2.6 | Cache/dedupe counters and key audit | done (key bug fixed) |
+| 2.7 | `vs_model` setting (default `tts-1`) | done |
 | 2.8 | RAM/VRAM in diagnostics | |
 | 3.x | Fixtures to conftest, controllers out of MainWindow, worker shutdown, data safety, diagnostics export, notices | |
 | 4.x | UI refinement (stat cards, mini player, cover-art library, Read page focus) | |
@@ -160,6 +160,37 @@ unreachable for deep voices). `VNR_QA_DUMP=1` keeps rejected takes in
 Tests: new `tests/test_audio_qa.py` (clean voices pass at 80–280 Hz with the right
 pitch, whispers fail for every gender, squeaky male rejected, dump opt-in).
 Still to confirm in a real session: QA retries and failures in `log_stats`.
+
+### 2.5 OCR loop: measured, deliberately not changed
+The loop already skips OCR for identical frames. Measured idle cost per 80 ms poll
+(1300×260 area, screen capture):
+
+| Step | CPU per poll |
+|---|---|
+| `mss` grab (wall 8 ms is DWM sync, on the OCR thread only) | 0.9 ms |
+| BGRX decode (already in C) | ~0.5 ms |
+| crop + `tobytes` + compare | ~1.1 ms |
+| Whole idle iteration | 3.75 ms, about 4.7 % of one core |
+
+Adaptive back-off to 200 ms would save about 2–3 % of one core but delay noticing the
+next line by up to 120 ms. Speech delay is the priority, so it isn't done. Comparing
+raw bytes before decoding could save about 1.5 ms per poll; that's deferred, since it's
+not a bottleneck. An OCR accuracy fixture set (`tests/data/ocr/`) still needs real
+dialogue crops from your games.
+
+### 2.6 / 2.7 Cache key fix, cache counters, model setting
+- **Bug fixed:** the speech cache key didn't include VoiceStudio's engine-wide
+  diffusion steps (the Quality setting), so after changing Quality a repeated line
+  could play audio made at the old quality. `VoiceStudioEngine.cache_tag()` (model +
+  steps) is now part of every key.
+- `SpeechQueue.stats` counts lines found ready (`hit`), made on the spot (`made`),
+  prefetches made and found, joined in-flight requests, and evictions, for the
+  diagnostics report.
+- New setting **Voice model** (Settings → Voices, default `tts-1`), sent as `model`.
+  There is no routing between engines.
+
+Tests: `tests/test_perf.py` (Quality/model change never reuses audio, model sent,
+counters).
 
 ## Outstanding / out of scope for now
 

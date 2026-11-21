@@ -194,6 +194,7 @@ class MainWindow(QMainWindow):
         self.bridge.latency.connect(self._on_latency)
         self.vs = VoiceStudioEngine(s.voicestudio_url, s.voicestudio_api_key)
         self.vs.num_step = QUALITY_STEPS.get(s.vs_quality)
+        self.vs.model = s.vs_model.strip() or "tts-1"
         self.vs_starter = AutoStarter()
         self._vs_autostart_armed = True        # start VoiceStudio if it's off at launch
         self.sapi = SapiEngine()
@@ -3618,6 +3619,7 @@ class MainWindow(QMainWindow):
         self.vs.base_url = s.voicestudio_url.rstrip("/")
         self.vs.api_key = s.voicestudio_api_key
         self.vs.num_step = QUALITY_STEPS.get(s.vs_quality)
+        self.vs.model = s.vs_model.strip() or "tts-1"
         self.vs._ok_until = 0
         self._refresh_voices()
         self._check_health()

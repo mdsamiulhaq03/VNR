@@ -43,6 +43,7 @@ class VoiceStudioEngine(TTSEngine):
         self._ok_until = 0.0
         self._ok = False
         self.num_step: int | None = None    # diffusion steps: 6 instant, 12 balanced, None = best
+        self.model = "tts-1"                # sent as "model" ("tts-1" = the active engine)
         self._gate = threading.Condition()
         self._busy = False
         self._waiting: list[dict] = []       # requests waiting for their turn
@@ -252,6 +253,11 @@ class VoiceStudioEngine(TTSEngine):
             threading.Thread(target=refresh, name="vs-health", daemon=True).start()
         return self._ok
 
+    def cache_tag(self) -> tuple:
+        """Engine-wide settings that change the audio: part of every cached line's key,
+        so audio made before a Quality or model change is never reused after it."""
+        return (self.model or "tts-1", self.num_step)
+
     def mark_offline(self) -> None:
         self._ok, self._ok_until = False, time.monotonic() + 3
 
@@ -259,7 +265,7 @@ class VoiceStudioEngine(TTSEngine):
     def synth(self, text: str, voice: str, speed: float = 1.0, *, instruct: str = "",
               seed: int | None = None, language: str = "", steps: int | None = None,
               **_opts) -> bytes:
-        body: dict = {"model": "tts-1", "input": text, "voice": voice or "default",
+        body: dict = {"model": self.model or "tts-1", "input": text, "voice": voice or "default",
                       "response_format": "wav"}
         if abs(speed - 1.0) > 1e-3:
             body["speed"] = round(speed, 2)

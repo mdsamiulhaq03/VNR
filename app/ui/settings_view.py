@@ -518,6 +518,12 @@ class SettingsView(QWidget):
         b_browse.clicked.connect(self._browse_vs_exe)
         exe_row.addWidget(b_browse)
         vf.addRow("VoiceStudio program:", exe_row)
+        self.ed_model = QLineEdit(s.vs_model)
+        self.ed_model.setPlaceholderText("tts-1")
+        self.ed_model.setToolTip("Advanced. The model name sent with every request. "
+                                 "“tts-1” uses whatever engine VoiceStudio has active.")
+        self.ed_model.editingFinished.connect(self._vs_changed)
+        vf.addRow("Voice model:", self.ed_model)
         self.cb_narr = QCheckBox("Read lines with no speaker name (narration)")
         self.cb_narr.setChecked(s.read_narrator)
         self.cb_narr.toggled.connect(self._narr)
@@ -858,6 +864,8 @@ class SettingsView(QWidget):
     def _vs_changed(self):
         self.cfg.settings.voicestudio_url = self.ed_url.text().strip() or "http://127.0.0.1:3900"
         self.cfg.settings.voicestudio_api_key = self.ed_key.text().strip()
+        if hasattr(self, "ed_model"):
+            self.cfg.settings.vs_model = self.ed_model.text().strip() or "tts-1"
         self.cfg.save()
         self.voicestudio_changed.emit()
 

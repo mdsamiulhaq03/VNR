@@ -371,3 +371,55 @@ def test_voice_ready_signals_are_coalesced(win, monkeypatch, app):
     _t.sleep(0.2)
     app.processEvents()
     assert calls == [1]                                # five voices ready -> one refresh
+
+
+# ------------------------------------------------------- cache key and counters
+def test_quality_or_model_change_never_reuses_old_audio():
+    """The engine's diffusion steps (Quality) and model weren't in the cache key: after
+    changing Quality, lines could still play the old quality's audio."""
+    s = FakeSession(delay=0)
+    e = _engine(s)
+    pl = SplitPlayer()
+    q = SpeechQueue(e, None, pl)
+    try:
+        q._synth(e, "v", {}, "Same line.", 1.0)
+        q._synth(e, "v", {}, "Same line.", 1.0)
+        assert s.order == ["Same line."]                  # second one from the cache
+        e.num_step = 6                                    # Quality: Instant
+        q._synth(e, "v", {}, "Same line.", 1.0)
+        assert len(s.order) == 2
+        e.model = "cosyvoice3"
+        q._synth(e, "v", {}, "Same line.", 1.0)
+        assert len(s.order) == 3
+        assert q.stats["prefetch_made"] == 3 and q.stats["prefetch_hit"] == 1
+    finally:
+        q.shutdown()
+
+
+def test_model_setting_is_sent():
+    sent = []
+
+    class S(FakeSession):
+        def post(self, url, json=None, **kw):
+            sent.append(json)
+            return super().post(url, json=json, **kw)
+    e = _engine(S(delay=0))
+    e.synth("Hi.", "v")
+    e.model = "omnivoice"
+    e.synth("Hi.", "v")
+    e.model = ""
+    e.synth("Hi.", "v")
+    assert [b["model"] for b in sent] == ["tts-1", "omnivoice", "tts-1"]
+
+
+def test_line_cache_counters():
+    vs, pl = FakeVS(delay=0), SplitPlayer()
+    q = SpeechQueue(vs, None, pl)
+    try:
+        q._synth(vs, "v", {}, "Made ahead.", 1.0)                   # a prefetch
+        q._synth(vs, "v", {}, "Made ahead.", 1.0, how=[])           # the line: ready
+        q._synth(vs, "v", {}, "Made now.", 1.0, how=[])
+        assert q.stats["prefetch_made"] == 1 and q.stats["hit"] == 1
+        assert q.stats["made"] == 1
+    finally:
+        q.shutdown()
