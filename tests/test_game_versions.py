@@ -9,7 +9,6 @@ from app.config import Config
 from app.game_scripts import renpy_hook
 from app.game_scripts.detect import best_exe, exe_stem
 from app.playtime import PlayClock, PlayLog
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 def _renpy_game(folder: Path, exe: str, title: str = "Studio Hearts") -> Path:

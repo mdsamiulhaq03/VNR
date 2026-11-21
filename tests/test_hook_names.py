@@ -5,7 +5,6 @@ import threading
 
 from app.config import NARRATOR
 from app.text_clean import looks_wrong
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 def test_looks_wrong():

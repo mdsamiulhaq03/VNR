@@ -2,7 +2,6 @@
 from app.config import NARRATOR
 from app.game_scripts.renpy_script import Matcher, parse
 from tests.test_game_scripts import SCRIPT
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 def test_next_line_follows_the_script():

@@ -5,7 +5,6 @@ import time
 import pytest
 
 from app import vs_launcher
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 from app.tts.base import TTSError
 from app.tts.voicestudio import VoiceStudioEngine
 from tests.test_voicestudio_gate import FakeSession, Resp

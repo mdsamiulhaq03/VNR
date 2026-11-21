@@ -3,7 +3,6 @@ from app import emotion
 from app.config import NARRATOR
 from app.speech_queue import Line, SpeechQueue
 from tests.test_skipping import NullPlayer, SlowEngine
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 def test_plain_strips_directions_without_mood():

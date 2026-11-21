@@ -6,7 +6,6 @@ from app.playtime import current_streak, lines_per_hour
 from app.ui import theme
 from app.ui.characters_view import matches_filter
 from app.ui.games_view import Heatmap
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 def test_filter_predicates():

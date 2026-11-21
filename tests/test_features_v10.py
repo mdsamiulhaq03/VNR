@@ -6,7 +6,6 @@ from PySide6.QtWidgets import QApplication
 from app import export
 from app.config import NARRATOR
 from app.ui.command_palette import Command, ranked
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 def test_palette_ranking():

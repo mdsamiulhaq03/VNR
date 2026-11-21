@@ -2,7 +2,6 @@
 import json
 
 from app import text_fixes
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 def test_regex_rule_and_counts():

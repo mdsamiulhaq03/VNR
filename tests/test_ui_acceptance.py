@@ -10,7 +10,6 @@ import pytest
 from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea
 
 from app.ui import theme
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome

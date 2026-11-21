@@ -4,7 +4,6 @@ from PySide6.QtWidgets import QApplication
 from app.config import NARRATOR
 from app.ui.dashboard import match_sentence, sentence_html
 from app.ui.shortcuts import rows
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 def test_setup_guide_steps_and_finish(win, app, monkeypatch):

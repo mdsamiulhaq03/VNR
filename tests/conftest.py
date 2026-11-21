@@ -11,3 +11,55 @@ os.environ.setdefault("VNR_NO_SETUP_GUIDE", "1")
 from app import applog  # noqa: E402
 
 applog.to_file = False
+
+
+# ---- shared Qt fixtures: the application and an invisible main window ----
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import pytest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from app.config import Config  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    from app.ui import theme
+    a = QApplication.instance() or QApplication([])
+    theme.apply(a)
+    return a
+
+
+@pytest.fixture()
+def win(app):
+    from app.ui.main_window import MainWindow
+    cfg = Config(Path(tempfile.mkdtemp()) / "s.json")
+    cfg.settings.muted = True
+    cfg.settings.show_tray = False
+    cfg.settings.show_chat_head = False
+    # Tests send lines back to back, which is "skipping" (app/skip_gate.py): keep
+    # speaking each one; tests/test_skipping.py turns quiet skipping on.
+    cfg.settings.quiet_skip = False
+    w = MainWindow(cfg)
+    w.bank.enabled = lambda: False
+    w.setWindowOpacity(0.0)           # a real window, but invisible during tests
+    w.resize(1100, 720)
+    w.show()
+    app.processEvents()
+    yield w
+    w._quitting = True
+    w.ocr.stop()
+    w.hotkeys.clear()
+    w.queue.shutdown()
+    w.chat_head.set_shown(False)
+    w.hide()
+    # Delete it: windows left alive make every later theme switch restyle them all.
+    w.hook.stop()
+    for top in (getattr(w, "_guide", None), w.chat_head, getattr(w.chat_head, "pill", None),
+                w):
+        if top is not None:
+            top.deleteLater()
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)   # really delete now
+    app.processEvents()

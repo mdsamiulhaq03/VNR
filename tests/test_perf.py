@@ -14,7 +14,6 @@ from app.sources import preprocess
 from app.tts.base import TTSCancelled
 from tests.test_ocr_loop import _wait, loop  # noqa: F401  (fixture)
 from tests.test_voicestudio_gate import FakeSession, _engine
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 # ------------------------------------------------------------ requests per line

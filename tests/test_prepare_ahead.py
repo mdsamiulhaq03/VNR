@@ -9,7 +9,6 @@ from app.game_scripts.renpy_script import Matcher, parse
 from app.speech_queue import Line, SpeechQueue
 from app.tts.base import TTSCancelled
 from tests.test_ocr_loop import _wait
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 from tests.test_voicestudio_gate import FakeSession, _engine
 
 

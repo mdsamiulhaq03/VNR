@@ -9,7 +9,6 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
 from app.ui import theme
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 @pytest.fixture(autouse=True)

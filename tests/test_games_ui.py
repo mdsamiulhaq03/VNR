@@ -7,7 +7,6 @@ from app import winapi
 from app.config import NARRATOR
 from app.game_scripts.renpy_script import Matcher, parse
 from app.playtime import PlayClock
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 SCRIPT = '''\
 define Mila = Character("Mila", color="#26d55c")

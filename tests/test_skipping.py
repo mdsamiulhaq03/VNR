@@ -5,7 +5,6 @@ import time
 from app.skip_gate import SkipGate
 from app.speech_queue import Line, SpeechQueue
 from app.tts.base import TTSCancelled, TTSEngine
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 class Clock:

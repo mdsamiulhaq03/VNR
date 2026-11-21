@@ -5,7 +5,6 @@ import zipfile
 import pytest
 
 from app import backup
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 def test_settings_search_finds_rows_and_sections(win):

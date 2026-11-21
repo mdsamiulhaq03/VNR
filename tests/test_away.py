@@ -1,6 +1,5 @@
 """Pause voice + reading while another program is in front of the game."""
 from app import winapi
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 def test_is_away():

@@ -9,7 +9,6 @@ from app.playtime import PlayClock
 from app.ui import components
 from app.ui.settings_view import QUALITY_STEPS, QUICK_STEPS
 from app.ui.voice_picker import VoicePicker, suggestions
-from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 # ------------------------------------------------------------------ quality
