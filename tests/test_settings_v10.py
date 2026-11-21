@@ -11,10 +11,10 @@ def test_settings_search_finds_rows_and_sections(win):
     sv = win.settings_view
     assert sv.search("skip detection") >= 1
     cur = sv.stack.currentIndex()
-    assert sv._nav[cur].text() == "Auto-advance"
+    assert sv._nav[cur].text().startswith("Auto-advance")     # (+ how many rows match)
     assert not sv._nav[0].isVisible() or sv._nav[0].isHidden()      # Appearance hidden
     assert sv.search("emotion") >= 1
-    assert sv._nav[sv.stack.currentIndex()].text() == "Voice"
+    assert sv._nav[sv.stack.currentIndex()].text().startswith("Voice")
     assert sv.search("zzzz nothing") == 0
     sv.search("")
     assert all(not b.isHidden() for b in sv._nav)
@@ -67,3 +67,15 @@ def test_skip_settings_controls(win):
     sv.sp_short.setValue(3)
     assert win.cfg.settings.skip_short == 3
     sv.sp_short.setValue(0)
+
+
+def test_settings_search_finds_options_and_says_when_nothing_matches(win):
+    sv = win.settings_view
+    assert sv.search("balanced") >= 1                 # an option of the Quality drop-down
+    assert sv._nav[sv.stack.currentIndex()].text().startswith("Voice")
+    assert sv.lbl_no_match.isHidden()
+    sv.search("zzzz nothing")
+    assert not sv.lbl_no_match.isHidden()
+    sv.search("")
+    assert sv.lbl_no_match.isHidden()
+    assert all(b.text() == b.text().split("   ")[0] for b in sv._nav)

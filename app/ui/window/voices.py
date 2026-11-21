@@ -70,10 +70,35 @@ class VoicesMixin:
         self.queue.say(Line(self.game, name, text, dict(rec),
                             iso_lang(self.cfg.settings.ocr_language), design))
 
+    def _last_line_of(self, name: str) -> str:
+        """The character's most recent line this session (History, else the transcript):
+        a preview in the voice they'll really be heard saying."""
+        from ..dashboard import _SPEAKER
+        for view in (getattr(self, "history", None), getattr(self, "transcript", None)):
+            lst = getattr(view, "list", view)
+            if lst is None or not hasattr(lst, "count"):
+                continue
+            for i in range(lst.count() - 1, -1, -1):
+                d = lst.item(i).data(_SPEAKER)
+                if d and tuple(d)[0] == name and tuple(d)[1].strip():
+                    return tuple(d)[1]
+        return ""
+
+    def _sample_for(self, name: str, pid: str = "") -> str:
+        """Preview text: their last line, else the voice's sample line."""
+        last = self._last_line_of(name)
+        if last:
+            return last
+        p = self._find_preset(pid or self.cfg.character(self.game, name).get("preset") or "")
+        if p:
+            who = "the narrator" if name == NARRATOR else name
+            return presets_mod.sample_line({**p, "name": who})
+        who = "the narrator" if name == NARRATOR else name
+        return f"Hi, I'm {who}. This is what my voice sounds like."
+
     def _preview(self, name: str):
         self._mood_demo.clear()
-        who = "the narrator" if name == NARRATOR else name
-        line = f"Hi, I'm {who}. This is what my voice sounds like."
+        line = self._sample_for(name)
         self._show_line(name, line, self.cfg.character(self.game, name),
                         self.cfg.design(self.game, name))
         self.queue.say(Line(self.game, name, line, dict(self.cfg.character(self.game, name)),
@@ -204,9 +229,11 @@ class VoicesMixin:
         for n, r in self.cfg.characters(self.game).items():
             if r.get("preset") and not r.get("voice_override"):
                 used.setdefault(r["preset"], []).append("Narrator" if n == NARRATOR else n)
+        # Previews in the picker say this character's own last line (or the sample).
         dlg = VoicePicker(self, "the narrator" if name == NARRATOR else name, rec,
                           self.cfg.settings.presets, used, self.chars.sources,
-                          self._preset_preview)
+                          lambda pid, n=name: self._preset_preview(pid,
+                                                                   self._sample_for(n, pid)))
         if dlg.exec() and dlg.choice:
             self._char_voice(name, dlg.choice)
 
@@ -392,9 +419,31 @@ class VoicesMixin:
             self.cast.set_busy(busy)
         if hasattr(self, "chars"):
             for n in names:
-                card = self.chars.cards.built(n)
-                if card is not None:
-                    card.avatar.set_busy(n in busy)
+                if self.chars.cards.built(n) is not None:
+                    self._card_status(n, n in busy)
+
+    def _voice_status(self, name: str) -> str | None:
+        """A character's made voice: 'ready' / 'making' / 'failed' / '' (not made yet);
+        None when they use a Windows voice or one of your own VoiceStudio voices."""
+        rec = self.cfg.characters(self.game).get(name) or {}
+        if rec.get("voice_override"):
+            return None
+        try:
+            return self.bank.status(self.cfg.design(self.game, name))
+        except Exception:
+            return ""
+
+    def _card_status(self, name: str, busy: bool | None = None):
+        card = self.chars.cards.built(name)
+        if card is None:
+            return
+        st = self._voice_status(name)
+        card.set_voice_status(st)
+        card.avatar.set_busy(st == "making" if busy is None else busy)
+
+    def _char_retry(self, name: str):
+        self.bank.retry(self.cfg.design(self.game, name))
+        self._refresh_ready()
 
     def _on_prep_progress(self, done: int, total: int):
         text = f"Preparing main cast: {done}/{total}" if total else ""

@@ -117,7 +117,7 @@ def test_hotkey_hints_hide_instead_of_clipping(win, app):  # noqa: F811
 def test_reading_state_pill_and_dot(win, app):  # noqa: F811
     win._reading_look = None
     win._update_reading_state()
-    assert win.pill_reading.text() == "Stopped"
+    assert win.st_state.text.text() == "Stopped" and not hasattr(win, "pill_reading")
     win._status_msg("Couldn't make a stable voice for Mila: HTTP 500")
     assert win._reading_state()[1] == "DANGER"
     win._clear_status()
@@ -387,6 +387,7 @@ def test_hotkey_conflicts_are_flagged(win, app):  # noqa: F811
     finally:
         sv.hk_edits["replay"].setKeySequence(old)
         sv._save_hotkeys()
+    sv.set_hotkey_problems([])          # (a running VN Reader may hold the real keys)
     assert not any(sv._check_hotkeys().values())
 
 

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QHBoxLayout, QLabe
 from ..config import NARRATOR
 from . import theme
 from .chat_head import _FLAGS, _overlay
-from .components import Avatar, icon_button, label
+from .components import Avatar, button, icon_button, label
 from .dashboard import ProgressEdge
 
 W, H = 430, 148
@@ -142,6 +142,20 @@ class MiniPlayer(QWidget):
         self.text.setMaximumHeight(40)          # two lines
         self.text.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         info.addWidget(self.text)
+        nrow = QHBoxLayout()                     # "Paused: the game isn't in front  Resume"
+        nrow.setSpacing(8)
+        self.note = label("", "footnote")
+        nrow.addWidget(self.note)
+        self.b_resume = button("Resume", kind="link", tip="Read on anyway",
+                               slot=lambda: self._fire("resume"))
+        self.b_resume.setFocusPolicy(Qt.NoFocus)
+        nrow.addWidget(self.b_resume)
+        nrow.addStretch(1)
+        self.note_row = QWidget()
+        self.note_row.setObjectName("transparent")
+        self.note_row.setLayout(nrow)
+        self.note_row.hide()
+        info.addWidget(self.note_row)
         mid.addLayout(info, 1)
         lay.addLayout(mid)
 
@@ -171,6 +185,14 @@ class MiniPlayer(QWidget):
         small("open", "app-window")
         row.addStretch(1)
         lay.addLayout(row)
+        # Always shown: pause/resume, replay, auto-advance, open. On hover: stop, mute and
+        # the reading switch (kept in place, so nothing jumps). Every one is also in the
+        # right-click menu, so nothing needs hover.
+        self.hover = False
+        for name in self.HOVER_ONLY:
+            sp = self.buttons[name].sizePolicy()
+            sp.setRetainSizeWhenHidden(True)
+            self.buttons[name].setSizePolicy(sp)
 
         self.progress = ProgressEdge(3)
         lay.addWidget(self.progress)
@@ -199,6 +221,8 @@ class MiniPlayer(QWidget):
             b[name].blockSignals(True)
             b[name].setChecked(on)
             b[name].blockSignals(False)
+        if hasattr(self, "hover"):
+            self._sync_hover()
         self.set_state_tips()
 
     def set_state_tips(self):
@@ -278,14 +302,51 @@ class MiniPlayer(QWidget):
         if fn:
             fn()
 
+    HOVER_ONLY = ("toggle", "stop", "mute")
+
+    def set_note(self, note: str):
+        """Why reading is held ("Paused: the game isn't in front", "Skipping…")."""
+        self.note.setText(note)
+        self.note_row.setVisible(bool(note))
+        self.text.setVisible(not note)
+
+    def _sync_hover(self):
+        for name in self.HOVER_ONLY:
+            # Not reading: the reading switch is the one thing to press, keep it shown.
+            keep = name == "toggle" and not self.reading
+            self.buttons[name].setVisible(self.hover or keep)
+
+    def enterEvent(self, e):
+        self.hover = True
+        self._sync_hover()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.hover = False
+        self._sync_hover()
+        super().leaveEvent(e)
+
+    def menu_items(self) -> list:
+        """Every control, for the right-click menu: (text, action) or (None, None)."""
+        return [("Stop reading" if self.reading else "Start reading", "toggle"),
+                ("Resume" if self.paused else "Pause", "pause"),
+                ("Replay the last line", "replay"),
+                ("Stop the voice", "stop"),
+                ("Auto-advance off" if self.auto else "Auto-advance on", "auto"),
+                ("Unmute" if self.muted else "Mute", "mute"),
+                (None, None),
+                ("Open VN Reader", "open"), ("Hide mini-player", "hide"), (None, None),
+                ("Quit VN Reader", "quit")]
+
     def _menu(self, at: QPoint):
         m = QMenu(self)
-        for text, name in (("Open VN Reader", "open"), ("Hide mini-player", "hide"), (None, None),
-                           ("Quit VN Reader", "quit")):
+        for text, name in self.menu_items():
             if text is None:
                 m.addSeparator()
             else:
-                m.addAction(text, lambda n=name: self._fire(n))
+                a = m.addAction(text, lambda n=name: self._fire(n))
+                if name == "pause":
+                    a.setEnabled(self.reading)
         m.exec(at)
 
     # ------------------------------------------------------------ paint

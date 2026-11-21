@@ -17,6 +17,8 @@ from ..presets import CATEGORIES, CATEGORY, category_of
 from . import theme
 from .components import (Avatar, CollapsibleSection, ColorDot, ElidedLabel, button,
                          icon_button, label, section)
+from .components import set_tone
+from .presets_view import STATUS as VOICE_STATUS
 from .presets_view import (ListRow, MasterDetail, combo, form_label, gender_toggle,
                            shrinkable)
 
@@ -100,6 +102,7 @@ class CharacterCard(QWidget):
     preview = Signal(str)
     preview_moods = Signal(str)
     menu = Signal(str, object)           # name, global position
+    retry = Signal(str)                  # name: try making the voice again
 
     def __init__(self, name: str, rec: dict, presets: dict[str, dict] | None = None):
         super().__init__()
@@ -167,6 +170,18 @@ class CharacterCard(QWidget):
         self.lbl_tags = label("", "footnote", wrap=True)
         for w in (self.lbl_voice, self.lbl_kind, self.lbl_tags):
             txt.addWidget(w)
+        # The voice's state, the same badge as on the Voices page (+ Retry when failed)
+        srow = QHBoxLayout()
+        srow.setSpacing(6)
+        self.voice_badge = label("", "pill")
+        self.voice_badge.hide()
+        srow.addWidget(self.voice_badge)
+        self.b_retry = button("Retry", "refresh-cw", "ghost", tip="Try making this voice again",
+                              slot=lambda: self.retry.emit(self.name))
+        self.b_retry.hide()
+        srow.addWidget(self.b_retry)
+        srow.addStretch(1)
+        txt.addLayout(srow)
         vb.addLayout(txt, 1)
         vb.addWidget(button("Preview", "play", tip="Hear this character's voice",
                             slot=lambda: self.preview.emit(self.name)), 0, Qt.AlignTop)
@@ -312,6 +327,18 @@ class CharacterCard(QWidget):
                                   f"{self.name}'s colour")
         if c.isValid():
             self._field("colour", c.name().upper())
+
+    def set_voice_status(self, status: str | None):
+        """'ready' / 'making' / 'failed' / '' (not made yet); None: not a made voice
+        (Windows or your own VoiceStudio voice), no badge."""
+        self.voice_badge.setVisible(status is not None)
+        self.b_retry.setVisible(status == "failed")
+        if status is None:
+            return
+        text, tone, tip = VOICE_STATUS.get(status, VOICE_STATUS[""])
+        self.voice_badge.setText(text)
+        self.voice_badge.setToolTip(tip)
+        set_tone(self.voice_badge, tone)
 
     def set_emotion_master(self, on: bool):
         """Settings > Voice > Emotion: off disables the per-character switch."""
@@ -467,6 +494,8 @@ class CharactersView(QWidget):
     menu = Signal(str, object)
     group_changed = Signal(str)
     merge_tagged = Signal()              # merge "X (thinking)" records into X
+    retry = Signal(str)                  # name: make the voice again
+    card_built = Signal(str)             # a card was built (lazily): give it its state
 
     def __init__(self, group: str = "voice"):
         super().__init__()
@@ -651,8 +680,10 @@ class CharactersView(QWidget):
         card.preview.connect(self.preview.emit)
         card.preview_moods.connect(self.preview_moods.emit)
         card.menu.connect(self.menu.emit)
+        card.retry.connect(self.retry.emit)
         card.set_emotion_master(self.emotion_master)
         self.cards._store(name, card)
+        self.card_built.emit(name)
         return card
 
     emotion_master = True          # Settings > Voice > Emotion

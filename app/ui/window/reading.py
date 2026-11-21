@@ -557,6 +557,8 @@ class ReadingMixin:
     def _set_skipping(self, on: bool):
         if hasattr(self, "skip_pill"):
             self.skip_pill.setVisible(on)
+        if hasattr(self, "_update_chat_head"):
+            self._update_chat_head()
         if on:
             self._status_msg("Skipping… (lines are logged, not read aloud)", 1500)
 

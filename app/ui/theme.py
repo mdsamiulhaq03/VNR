@@ -30,7 +30,7 @@ PALETTES: dict[str, dict[str, str]] = {
     "light": {
         "BG": "#F5F6F8", "BG_2": "#FAFBFC", "PANEL": "#FFFFFF", "ELEVATED": "#F1F2F5",
         "CARD": "#FFFFFF", "HOVER": "#EBEDF0", "BORDER": "#E3E5EA", "BORDER_HOVER": "#CDD1D8",
-        "TEXT": "#12141A", "TEXT_2": "#5B6170", "TEXT_3": "#959AA5",
+        "TEXT": "#12141A", "TEXT_2": "#5B6170", "TEXT_3": "#656B7A",   # 4.5:1+ on every surface
         "ACCENT": "#3B82F6", "ACCENT_HOVER": "#2F74E8", "ACCENT_PRESSED": "#2563EB",
         "ACCENT_SOFT": "rgba(59, 130, 246, 0.12)", "ON_ACCENT": "#FFFFFF",
         "OK": "#16A34A", "WARN": "#D97706", "DANGER": "#DC2626",
@@ -44,7 +44,7 @@ PALETTES: dict[str, dict[str, str]] = {
     "dark": {
         "BG": "#0E0E11", "BG_2": "#121216", "PANEL": "#16161A", "ELEVATED": "#1D1D22",
         "CARD": "#1D1D22", "HOVER": "#25252B", "BORDER": "#26262B", "BORDER_HOVER": "#34343B",
-        "TEXT": "#ECECF1", "TEXT_2": "#9A9AA5", "TEXT_3": "#6B6B75",
+        "TEXT": "#ECECF1", "TEXT_2": "#9A9AA5", "TEXT_3": "#8B8B96",   # 4.5:1+ on every surface
         "ACCENT": "#3B82F6", "ACCENT_HOVER": "#5B9BFF", "ACCENT_PRESSED": "#2F6FD6",
         "ACCENT_SOFT": "rgba(59, 130, 246, 0.18)", "ON_ACCENT": "#FFFFFF",
         "OK": "#22C55E", "WARN": "#F59E0B", "DANGER": "#EF4444",
@@ -480,6 +480,7 @@ QPushButton#swatchBtn:hover {{ border-color: {BORDER_HOVER}; }}
 QPushButton#swatchBtn:checked {{ border-color: {TEXT}; background: transparent; }}
 QLabel#rowTitle {{ font-size: {FS_SM}px; font-weight: 500; color: {TEXT}; }}
 QLabel#rowWarn {{ font-size: {FS_XS}px; color: {WARN}; }}
+QLabel#rowWarn[tone="danger"] {{ color: {DANGER}; }}
 
 QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER_HOVER};
             padding: 6px 8px; border-radius: 8px; font-size: {FS_XS}px; }}

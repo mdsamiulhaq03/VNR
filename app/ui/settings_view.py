@@ -31,6 +31,12 @@ QUALITY_STEPS = {"fast": 6, "balanced": 12, "best": None}
 QUICK_STEPS = 16       # quick start on Best: first sentence about 1.7 s instead of 3 s (no crackle)
 NAME_MODES = [("auto", "Auto-detect (recommended)"), ("always", "Always: top line is the name"),
               ("never", "Never: no names in this game")]
+# Keys visual novels themselves use (advance, skip, menu, rollback, hide, quick save…):
+# a global hotkey on one of them would take it away from the game.
+GAME_KEYS = {"Space", "Return", "Enter", "Tab", "Esc", "Escape", "Ctrl", "Shift", "Alt",
+             "PgUp", "PgDown", "Up", "Down", "Left", "Right", "Del", "Delete", "Backspace",
+             "H", "S", "F", "A", "Q", "L", "M", "R", "C"}
+
 HOTKEY_LABELS = {"toggle": "Start / stop reading", "replay": "Replay last line",
                  "pause": "Pause / resume", "stop": "Stop speaking",
                  "advance": "Auto-advance on / off",
@@ -465,6 +471,13 @@ class SettingsView(QWidget):
         hf = QFormLayout(hk)
         self.hk_edits: dict[str, QKeySequenceEdit] = {}
         self.hk_warn: dict[str, QLabel] = {}
+        self._hk_taken: dict[str, str] = {}        # action -> "used by another app"
+        hk_note = QLabel("F6–F11 are free in most games. If a key also does something in "
+                         "your game, or another app has it, pick another one here: it works "
+                         "at once.")
+        hk_note.setObjectName("footnote")
+        hk_note.setWordWrap(True)
+        hf.addRow("", hk_note)
         for action, label in HOTKEY_LABELS.items():
             row = QHBoxLayout()
             ed = QKeySequenceEdit(s.hotkeys.get(action, DEFAULT_HOTKEYS[action]))
@@ -829,21 +842,46 @@ class SettingsView(QWidget):
         self._check_hotkeys()
         self.hotkeys_changed.emit()
 
+    def set_hotkey_problems(self, errors: list[str]):
+        """Hotkeys Windows refused ('toggle: 'F9' is already used by another app'): the
+        row says so, so it can be changed right there."""
+        self._hk_taken = {}
+        for e in errors or []:
+            action, _, msg = e.partition(": ")
+            if action in self.hk_edits:            # (shown only while that key is set)
+                self._hk_taken[action] = (self.hk_edits[action].keySequence().toString(),
+                                          "Used by another app" if "another app" in msg
+                                          else "Can't be a hotkey")
+        self._check_hotkeys()
+
     def _check_hotkeys(self) -> dict[str, str]:
-        """Two actions on the same key: both rows say so. Returns {action: warning}."""
+        """Each row's warning: the same key twice (both rows say so), a key another app
+        already has, or a key games use themselves (a softer note). {action: warning}."""
         keys = {a: e.keySequence().toString() for a, e in self.hk_edits.items()}
         out = {}
         for a, k in keys.items():
             same = [HOTKEY_LABELS[b].lower() for b, kb in keys.items() if b != a and k and kb == k]
-            out[a] = f"Also {same[0]}" if same else ""
+            got = self._hk_taken.get(a)
+            taken = got[1] if got and k and got[0] == k else ""
+            game = bool(k) and k in GAME_KEYS
+            out[a] = (f"Also {same[0]}" if same else taken or
+                      ("Games use this key" if game else ""))
+            bad = bool(same or taken)
             w = self.hk_warn.get(a)
             if w is not None:
                 w.setText(out[a])
                 w.setVisible(bool(out[a]))
                 w.setToolTip(f"{k} is used for {' and '.join(same)} too: one of them won't "
-                             "work" if same else "")
+                             "work" if same else
+                             f"Windows won't give {k} to VN Reader: another program has it. "
+                             "Pick another key." if taken else
+                             f"Most games use {k} themselves (advance, skip, menu…): as a "
+                             "hotkey it stops working in the game." if game else "")
+                w.setProperty("tone", "danger" if bad else "")     # red: it won't work
+                w.style().unpolish(w)
+                w.style().polish(w)
             ed = self.hk_edits[a]
-            ed.setProperty("invalid", bool(out[a]))
+            ed.setProperty("invalid", bad)
             ed.style().unpolish(ed)
             ed.style().polish(ed)
         return out
@@ -971,34 +1009,60 @@ class SettingsView(QWidget):
         self.restart()
 
     # ---- search
+    @staticmethod
+    def _row_words(r: QWidget) -> str:
+        """Everything a setting row can be found by: labels, names, tooltips and the
+        options of its drop-downs ("quality" finds the Speed / quality row, "balanced"
+        too)."""
+        from PySide6.QtWidgets import QComboBox
+        parts = [lab.text() for lab in r.findChildren(QLabel)]
+        for c in r.findChildren(QWidget):
+            parts += [c.accessibleName(), c.toolTip()]
+            if isinstance(c, QComboBox):
+                parts += [c.itemText(k) for k in range(c.count())]
+            elif hasattr(c, "text") and callable(c.text) and not isinstance(c, QLabel):
+                try:
+                    parts.append(c.text())
+                except TypeError:
+                    pass
+        return " ".join(p for p in parts if p)
+
     def search(self, query: str) -> int:
-        """Show only the settings whose name or description matches; returns how many
-        rows match. An empty query shows everything."""
-        q = query.strip().lower()
-        first = None
+        """Show only the settings that match, in every section at once: the nav shows
+        how many rows match in each section, sections without one are hidden, and the
+        best-matching section opens. Matching is the command palette's (every word must
+        appear; a word start in the row's own label ranks first). Returns the rows
+        shown; an empty query shows everything."""
+        from .command_palette import Command, score
+        q = query.strip()
+        best = (None, -1)
         total = 0
         for i in range(self.stack.count()):
             page = self.stack.widget(i)
             rows = page.findChildren(QWidget, "settingRow")
-            hits = 0
+            title = SECTIONS[i][0] if i < len(SECTIONS) else "About"
+            hits, top = 0, -1
             for r in rows:
-                text = " ".join(lab.text() for lab in r.findChildren(QLabel)).lower()
-                text += " " + " ".join(c.accessibleName() for c in r.findChildren(QWidget)
-                                       if c.accessibleName()).lower()
-                ok = not q or all(w in text for w in q.split())
-                r.setVisible(ok)
-                hits += ok
-            title = self._nav[i].text().lower()
-            match = not q or hits or (q in title)
-            if q and q in title and not hits:
+                head = " ".join(lab.text() for lab in r.findChildren(QLabel)[:1])
+                sc = score(Command(head, title, lambda: None, words=self._row_words(r)), q)
+                r.setVisible(sc is not None)
+                if sc is not None:
+                    hits += 1
+                    top = max(top, sc)
+            named = bool(q) and score(Command(title, "", lambda: None), q) is not None
+            if named and not hits:                  # "voice": the whole Voice section
                 for r in rows:
                     r.setVisible(True)
+            match = not q or hits or named
             self._nav[i].setVisible(bool(match))
-            if match and first is None and q:
-                first = i
+            self._nav[i].setText(f"{title}   {hits}" if q and hits else title)
+            if q and match and (top if hits else 0) > best[1]:
+                best = (i, top if hits else 0)
             total += hits
-        if first is not None:
-            self.show_section(first)
+        if hasattr(self, "lbl_no_match"):
+            self.lbl_no_match.setVisible(bool(q) and best[0] is None)
+        if best[0] is not None:
+            self.show_section(best[0])
         return total
 
     def _skip_ms(self, v: int):
@@ -1076,11 +1140,17 @@ class SettingsView(QWidget):
         nl.setSpacing(2)
         self.stack = QStackedWidget()
         self._nav: list[QPushButton] = []
-        from .components import SearchField
+        from .components import SearchField, label
         self.ed_search = SearchField("Search settings")
         self.ed_search.setAccessibleName("Search settings")
         self.ed_search.textChanged.connect(self.search)
+        self.ed_search.setToolTip("Find a setting in every section: words from its name, "
+                                  "its options or its description")
         nl.addWidget(self.ed_search)
+        self.lbl_no_match = label("No setting matches. Try fewer or other words.",
+                                  "footnote", wrap=True)
+        self.lbl_no_match.hide()
+        nl.addWidget(self.lbl_no_match)
         nl.addSpacing(6)
         items = list(zip(SECTIONS, groups)) + [(("About", "info", ""), None)]
         for i, ((title, icon, desc), grp) in enumerate(items):

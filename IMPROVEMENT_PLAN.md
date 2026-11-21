@@ -479,6 +479,100 @@ the same controls:
 
 Tests: `tests/test_cast_sections.py`.
 
+### Previews say the character's own line
+Before: a character's Preview said "Hi, I'm Mila. This is what my voice sounds like."
+In the voice picker, each voice said its own sample, so you never heard the line you'd
+actually get. After: the Cast Preview, the picker's ▶ on every voice, and the preview
+after a voice change all say the character's most recent line this session (History,
+else the transcript). With nothing heard yet, they say the voice's sample line with
+the character's name.
+
+Tests: `tests/test_preview_lines.py`.
+
+### Cast cards show the voice's state
+Before: only the Voices page showed whether a voice was made, being made or had failed.
+The Cast card, where you look at one character, didn't. After: the voice card on the
+Cast page carries the same badge as the Voices page ("Ready", "Generating…", "Failed",
+"Not made"), with a Retry button when it failed (`bank.retry`). Characters on a Windows
+voice or your own VoiceStudio voice have no badge. Lazily built cards get their state
+through a `card_built` signal (no stored callback, so no reference cycle).
+
+Tests: `tests/test_card_status.py`.
+
+### Floating controls: fewer buttons, and why reading is held
+- **Mini-player** (before: seven buttons always shown). After: pause/resume (the round
+  primary), replay, auto-advance and open are always there. Stop, mute and the reading
+  switch appear on hover, keeping their space so nothing jumps. The reading switch
+  stays shown while not reading. The right-click menu now has every control.
+- **Paused and skipping** (before: only the status dot changed colour). After: the
+  mini-player shows "Paused: the game isn't in front" or "Skipping…" in place of the
+  line, and the bubble's pill opens with the same note. Both have **Resume**:
+  - After an away pause, it reads on until the game is in front again
+    (`_away_override`; `_check_away` doesn't pause again meanwhile).
+  - While skipping, it stops skipping and reads the line on screen.
+
+Tests: `tests/test_floating_v11.py`.
+
+### Settings search: across sections, palette matching
+Before: "Search settings" matched row labels and accessible names, then opened the
+first section with a hit. After:
+- It matches like the command palette (`command_palette.score`): every word must
+  appear, and a word start in the row's own label ranks first. The section with the
+  best match opens.
+- It also finds rows by their tooltips and drop-down options ("balanced" finds Speed /
+  quality).
+- Each section in the nav shows how many rows match ("Voice   3"); sections with none
+  are hidden.
+- "No setting matches. Try fewer or other words." shows when nothing does.
+
+Tests: `tests/test_settings_v10.py`.
+
+### Hotkeys: warnings on the row, fixed in place
+Before: the editor only caught two actions on the same key. A key Windows refused
+(`RegisterHotKey` failed) showed once in the status bar and never in Settings. After:
+- A refused key's row says "Used by another app" (red, field marked invalid), so it can
+  be rebound right there. The warning clears once a working key is saved.
+- A key that games use themselves (Space, Enter, Ctrl, Tab, Esc, PgUp/PgDn, arrows,
+  Del, H/S/F/A/Q/L/M/R/C) gets a softer amber "Games use this key".
+- The section notes that F6–F11 are free in most games.
+
+The F6–F11 defaults aren't flagged themselves: that would put a warning on every row by
+default.
+
+Tests: `tests/test_hotkey_warnings.py`.
+
+### One reading state, not two
+Before: "Stopped" / "Reading" showed twice, as a pill at the bottom of the sidebar (a
+dot when compact) and as the first status-bar segment. After: only the status-bar
+segment remains. It's clickable (start / stop reading), with the same tooltip and
+colours. Ctrl+Enter and the toggle hotkey are unchanged. This is item 2 of the 15-item
+list.
+
+### Contrast: the faintest text now passes WCAG AA
+Before: `TEXT_3` (placeholders, faint labels, captions) reached only 2.4–2.8:1 in light
+mode and 2.9–3.7:1 in dark mode, which fails AA (4.5:1). After: `TEXT_3` is light
+`#656B7A` / dark `#8B8B96`, at least 4.5:1 on every surface (BG, PANEL, CARD, ELEVATED,
+HOVER) in both themes. These are the dimmest greys that pass, so the TEXT > TEXT_2 >
+TEXT_3 order is kept. Qt's placeholder colour is `TEXT_3`, so search and input
+placeholders follow. This is item 4 of the 15-item list.
+
+Tests: `tests/test_contrast.py`.
+
+### Fix: the voice now follows a switch from speakers to headphones
+Reported: after switching Windows' sound output from the speakers to headphones, the
+voice kept playing on the speakers. Cause: the player keeps one low-latency PortAudio
+stream open, PortAudio picks the device when the stream opens, and it keeps its device
+list from startup. After:
+- `audio/devices.DeviceWatcher` (thread `audio-device`) asks Windows Core Audio for the
+  default playback device every 1.5 s. The call takes under 1 ms, and the device-ID
+  string is freed each time.
+- On a change, `Player.reopen()` closes the stream, refreshes PortAudio's device list
+  and reopens it. Queued audio carries on, on the new device.
+
+The stream stays open between lines, so this adds no delay per line.
+
+Tests: `tests/test_audio_device.py`.
+
 ### Fix: two reference cycles that could crash at garbage collection
 Found when a test run crashed with an access violation during `Garbage-collecting` on a
 worker thread. `TabsAdapter` held lambdas capturing the window (task 3), and

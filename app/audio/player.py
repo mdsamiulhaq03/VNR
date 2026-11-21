@@ -35,6 +35,7 @@ class Player:
         self._cur: np.ndarray | None = None
         self._pos = 0
         self._stream: sd.OutputStream | None = None
+        self._stream_lock = threading.RLock()   # opening / closing / reopening the stream
         self._sr: int | None = None
         self._idle = threading.Event()
         self._idle.set()
@@ -115,7 +116,8 @@ class Player:
 
     def close(self) -> None:
         self.stop()
-        s, self._stream = self._stream, None
+        with self._stream_lock:
+            s, self._stream = self._stream, None
         if s is not None:
             try:
                 s.abort()
@@ -123,15 +125,39 @@ class Player:
             except Exception:
                 pass
 
-    # ---- internals ----
-    def _ensure_stream(self, sr: int) -> None:
-        if self._stream is not None and self._stream.active:
-            return
-        if self._stream is not None:
+    def reopen(self) -> None:
+        """Windows' default output changed (speakers -> headphones): reopen the stream on
+        it. PortAudio's device list is refreshed first (it's kept from startup). What is
+        queued keeps playing, now on the new device."""
+        with self._stream_lock:
+            s, self._stream = self._stream, None
+            if s is not None:
+                try:
+                    s.abort()                 # (never hold self._lock here: the callback
+                    s.close()                 #  takes it, and close() waits for it)
+                except Exception:
+                    pass
             try:
-                self._stream.close()
+                sd._terminate()
+                sd._initialize()
             except Exception:
                 pass
+            if s is not None and self._sr:
+                self._open(self._sr)
+
+    # ---- internals ----
+    def _ensure_stream(self, sr: int) -> None:
+        with self._stream_lock:
+            if self._stream is not None and self._stream.active:
+                return
+            if self._stream is not None:
+                try:
+                    self._stream.close()
+                except Exception:
+                    pass
+            self._open(sr)
+
+    def _open(self, sr: int) -> None:
         self._sr = sr
         self._stream = sd.OutputStream(samplerate=sr, channels=1, dtype="float32",
                                        callback=self._callback, latency="low")

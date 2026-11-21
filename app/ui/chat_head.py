@@ -10,11 +10,11 @@ from typing import Callable
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QMenu, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QMenu, QWidget
 
 from .. import winapi
 from . import theme
-from .components import icon_button, vline
+from .components import button, icon_button, vline
 
 _FLAGS = (Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
           | Qt.WindowDoesNotAcceptFocus)
@@ -47,6 +47,15 @@ class ControlPill(QWidget):
         lay.setContentsMargins(6, 4, 6, 4)
         lay.setSpacing(2)
 
+        self.note = QLabel("")
+        self.note.setObjectName("footnote")
+        self.note.hide()
+        lay.addWidget(self.note)
+        self.b_resume = button("Resume", kind="link", tip="Read on anyway",
+                               slot=lambda: self._fire("resume"))
+        self.b_resume.setFocusPolicy(Qt.NoFocus)
+        self.b_resume.hide()
+        lay.addWidget(self.b_resume)
         self.buttons: dict = {}
         spec = [("toggle", "play", False), ("pause", "pause", False),
                 ("replay", "rotate-ccw", False), ("stop", "x", False), None,
@@ -101,6 +110,12 @@ class ControlPill(QWidget):
                                          "advance" if name == "auto" else ""))
         self._icon(b["mute"], "volume-x" if muted else "volume-2")
         b["open"].setToolTip("Open VN Reader")
+
+    def set_note(self, note: str):
+        self.note.setText(f"  {note}" if note else "")
+        self.note.setVisible(bool(note))
+        self.b_resume.setVisible(bool(note))
+        self.adjustSize()
 
     def popup_beside(self, g: QRect):
         """Open next to the bubble's window geometry, on the side facing the screen."""
@@ -193,6 +208,16 @@ class ChatHead(QWidget):
         self._phase = (self._phase + 14) % 360
         self.update()
 
+    def set_note(self, note: str):
+        """Why reading is held: shown in the pill (opened by itself so it's seen)."""
+        if note == getattr(self, "_note", ""):
+            return
+        self._note = note
+        self.pill.set_note(note)
+        self._update_tip()
+        if note and self.isVisible() and not self.pill.isVisible():
+            self.pill.popup_beside(self.geometry())
+
     def set_level(self, level: float):
         """Voice loudness (0..1, like Player.level). Drives the pulsing ring."""
         v = min(1.0, level * 6)
@@ -206,6 +231,8 @@ class ChatHead(QWidget):
         who = f" · {self.speaker}" if self.speaker else ""
         if getattr(self, "busy", False):
             who += " (making the voice, first time only)"
+        if getattr(self, "_note", ""):
+            who += f"\n{self._note}"
         self.setToolTip(f"VN Reader · {state}{who}\nClick: controls · Drag: move · "
                         "Double-click: open · Right-click: more")
 

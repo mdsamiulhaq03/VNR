@@ -185,6 +185,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.bridge.detected.connect(self._on_detected)
 
         self.player = Player()
+        # Follow Windows' default sound output (speakers <-> headphones) while running.
+        from ..audio.devices import DeviceWatcher
+        self.audio_watch = DeviceWatcher(self.player.reopen)   # (the player's method: no
+        self.audio_watch.start()                                #  cycle through the window)
         self.player.volume = 0.0 if s.muted else s.volume
         self.player.on_start = latency.audio_started      # timing log (latency.log)
         latency.on_result = lambda total, _text: self.bridge.latency.emit(total)
@@ -333,18 +337,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.sidebar.bottom.addSpacing(4)
         self.sidebar.add("settings", "Settings", "Ctrl+,", bottom=True)
         # Reading status (Stopped / Reading / Paused); the theme lives in Settings.
-        self.pill_reading = QPushButton("Stopped")
-        self.pill_reading.setObjectName("statusPill")
-        self.pill_reading.setCursor(Qt.PointingHandCursor)
-        self.pill_reading.setAccessibleName("Reading status")
-        self.pill_reading.clicked.connect(self._toggle_ocr)
-        self.sidebar.bottom.addSpacing(6)
-        self.sidebar.bottom.addWidget(self.pill_reading)
-        self.dot_reading = icon_button("circle", "Stopped: click to start reading",
-                                       self._toggle_ocr, size=12)
-        self.sidebar.bottom.addWidget(self.dot_reading, 0, Qt.AlignHCenter)
-        self.sidebar.compact_hide = [self.game_box, self.pill_reading]
-        self.sidebar.compact_show = [self.dot_reading]
+        # The reading state is shown once, in the status bar (click it to start / stop);
+        # the sidebar's own "Stopped" pill said the same thing twice.
+        self.sidebar.compact_hide = [self.game_box]
+        self.sidebar.compact_show = []
         self._reading_look = None
         self._update_reading_state()
 
@@ -374,6 +370,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.chars.refresh.connect(self._refresh_voices)
         self.chars.menu.connect(self._char_menu)
         self.chars.merge_tagged.connect(self._merge_tagged)
+        self.chars.retry.connect(self._char_retry)
+        self.chars.card_built.connect(self._card_status)
         chars_page = Page("Cast")
         chars_row = ToolRow()
         self.chars.install_toolbar(chars_row)
@@ -553,6 +551,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         sb.addWidget(self.st_msg, 1)
         sb.addPermanentWidget(self.st_keys)
         self._msg_tone = ""
+        self.st_state.set_clickable(True)
+        self.st_state.clicked.connect(lambda _pos: self._toggle_ocr())
+        self.st_state.setAccessibleName("Reading status: click to start or stop reading")
         self._reading_look = None                  # paint the state segment now it exists
         self._update_reading_state()
         self.st_vs.set("VoiceStudio…", "TEXT_3")
@@ -622,7 +623,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         return state
 
     def _update_reading_state(self):
-        if not hasattr(self, "pill_reading"):
+        if not hasattr(self, "st_state"):
             return
         text, role, pulse = self._reading_state()
         if hasattr(self, "preview"):
@@ -634,13 +635,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         key = self.cfg.settings.hotkeys.get("toggle", "")
         tip = (f"{text}: click to {'stop' if text != 'Stopped' else 'start'} reading"
                + (f" ({key})" if key else ""))
-        self.pill_reading.setText(text)
-        self.pill_reading.setIcon(dot_icon(role, 9))
-        self.pill_reading.setToolTip(tip)
-        self.dot_reading.setIcon(dot_icon(role, 11))
-        self.dot_reading.setToolTip(tip)
-        if hasattr(self, "st_state"):
-            self.st_state.set(text, theme.resolve(role), pulse=pulse)
+        self.st_state.set(text, theme.resolve(role), pulse=pulse, tip=tip)
 
     def _game_tip(self):
         i = self.cb_recent.currentIndex()
@@ -2273,7 +2268,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             self._timer_ticks = getattr(self, "_timer_ticks", 0) + 1
             if self._timer_ticks % 4 == 0:
                 self._update_timer(counting)
-        away = bool(s.pause_when_away and exe and self.ocr.running and not front)
+        if front:
+            self._away_override = False             # "Resume" lasts until it's back
+        away = bool(s.pause_when_away and exe and self.ocr.running and not front
+                    and not getattr(self, "_away_override", False))
         if away and not self._auto_paused:
             self._auto_paused, self._was_paused = True, self.player.paused
             self._sync_ocr_pause()
@@ -2281,11 +2279,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
                 self._toggle_pause()
             self._status_msg("Paused: the game isn't in front (Settings → pause when I "
                              "switch to another program)", 4000)
+            self._update_chat_head()
         elif not away and self._auto_paused:
             self._auto_paused = False
             self._sync_ocr_pause()
             if self.player.paused and not self._was_paused:   # a manual pause stays
                 self._toggle_pause()
+            self._update_chat_head()
 
     # ============================================================ controls
     def _toggle_pause(self):
@@ -2340,6 +2340,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         }
         hk = {a: seq for a, (seq, _fn) in actions.items()}
         errors = self.hotkeys.set(actions)
+        if hasattr(self, "settings_view"):
+            self.settings_view.set_hotkey_problems(errors)
         parts = [f"{hk[a]} {label}" for a, label in
                  (("toggle", "start/stop"), ("replay", "replay"), ("pause", "pause"),
                   ("stop", "stop"), ("advance", "auto-advance"), ("areas", "areas"))
@@ -2975,6 +2977,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.playlog.save(force=True)
         self.hotkeys.clear()
         self.queue.shutdown(wait=0.5)
+        self.audio_watch.stop()
         self.player.close()
         self.cfg.save()
         super().closeEvent(e)

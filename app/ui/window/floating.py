@@ -49,6 +49,7 @@ class FloatingMixin:
             "open": lambda: self._show_window(),
             "hide": lambda: self._set_chat_head(False),
             "quit": lambda: self.quit_app(),
+            "resume": lambda: self._resume_held(),
         }
         self._float_actions = actions
         old = getattr(self, "chat_head", None)
@@ -78,6 +79,17 @@ class FloatingMixin:
         self.cfg.save()
         self._build_chat_head()
 
+    def _float_note(self) -> str:
+        """Why reading is held, for the bubble and the mini-player ("" = it isn't)."""
+        if not self.ocr.running:
+            return ""
+        if getattr(self, "_auto_paused", False):
+            return "Paused: the game isn't in front"
+        pill = getattr(self, "skip_pill", None)
+        if pill is not None and not pill.isHidden():
+            return "Skipping…"
+        return ""
+
     def _update_chat_head(self, speaker: str | None = None, ring: str | None = None,
                           busy: bool | None = None):
         if not hasattr(self, "chat_head"):
@@ -85,6 +97,24 @@ class FloatingMixin:
         s = self.cfg.settings
         self.chat_head.update_state(self.ocr.running, self.player.paused, s.auto_advance,
                                     s.muted, speaker, ring, busy)
+        self.chat_head.set_note(self._float_note())
+
+    def _resume_held(self):
+        """Resume from the bubble / mini-player: read on although the game isn't in front
+        (until it is again), or stop skipping and read the line on screen."""
+        if getattr(self, "_auto_paused", False):
+            self._away_override = True
+            self._auto_paused = False
+            self._sync_ocr_pause()
+            if self.player.paused:
+                self._toggle_pause()
+        elif self._float_note() == "Skipping…":
+            self._stop_skip()
+            self._set_skipping(False)
+            last = getattr(self, "_last_shown", None)
+            if last:
+                self._speak(last[0], last[1], last[4])
+        self._update_chat_head()
 
     def _apply_chat_head(self):
         if hasattr(self, "chat_head"):
