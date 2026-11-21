@@ -101,7 +101,7 @@
 | Voices | [VoiceStudio](https://github.com/debpalash/voicestudio) (local, OmniVoice) over its HTTP API; Windows SAPI as a fallback |
 | OCR | PaddleOCR PP-OCRv6 models via [RapidOCR](https://github.com/RapidAI/RapidOCR) + ONNX Runtime (DirectML); Windows.Media.Ocr via [winocr](https://pypi.org/project/winocr/) |
 | Capture & audio | [mss](https://pypi.org/project/mss/), Win32 / DWM via `ctypes`, [sounddevice](https://pypi.org/project/sounddevice/), [soundfile](https://pypi.org/project/soundfile/), NumPy |
-| Text | [pyspellchecker](https://pypi.org/project/pyspellchecker/), [gender-guesser](https://pypi.org/project/gender-guesser/) |
+| Text | [pyspellchecker](https://pypi.org/project/pyspellchecker/); gender guessing from public-domain US baby-name records plus our own name lists |
 | Packaging & tests | [PyInstaller](https://pyinstaller.org/), [pytest](https://pytest.org/) |
 
 ## Getting started
@@ -249,6 +249,7 @@ Game menu (**⋯** next to the game) → **Game folder (read its script)…**:
 | "VoiceStudio offline" | Click the status light → **Start VoiceStudio**, and wait for its model to load. |
 | Lines start slowly | Pick **Instant** or **Balanced**, keep **Quick start** on, and set the game's text speed to instant. Per-line timings: `%APPDATA%\VNReader\latency.log`. |
 | A word is pronounced wrong | Add a rule on the **Fix-ups** page. |
+| Anything else (slow, freezes, errors) | **Settings → Data & performance → Save a report…** writes a text file to share. It has versions, voice delays, memory, stalls and recent errors, but no dialogue, names, folders or keys. |
 
 ## Development
 
@@ -260,6 +261,11 @@ app/
   config.py                settings, per-game characters, merges, tagged-name folding
   emotion.py               stage directions and speaker tags -> mood, sounds, effects
   voices.py                gender guessing, presets -> voice designs, "Younger X" voices
+  name_data.py             given names by sex (public-domain US baby-name records)
+  covers.py                game cover art for the Games library (cached next to settings)
+  diagnostics.py           troubleshooting report, memory/GPU info, log statistics
+  jsonfile.py              reading settings/playlog safely (damaged files are kept)
+  perf.py                  per-line performance log, UI stall sampler
   voice_bank.py            one cloned VoiceStudio voice per design (+ mood variants)
   speech_queue.py          sentence-by-sentence synthesis, prefetch, effects, sentence tags
   vs_launcher.py           starts VoiceStudio when it isn't running
@@ -271,13 +277,14 @@ app/
   ui/                      PySide6 interface
     theme.py               light / dark tokens, stylesheet, theme-following icons
     components.py          buttons, sheets (dialogs), avatars, banners
-    main_window.py         the window and the Read page
+    main_window.py         the window, the Read page, shell wiring
+    window/                MainWindow's parts: reading pipeline, games, voices, floating
     setup_wizard.py        first-launch guide
     mini_player.py         floating mini-player
 assets/                    icons (Lucide), fonts (Inter), app icon
 docs/screenshots/          README images
 tests/                     pytest suite
-tools/                     voice checks, icon generation
+tools/                     log_stats.py (voice delays/stalls from the logs), voice checks, icon
 ```
 
 ### Run the tests
@@ -305,7 +312,7 @@ This builds `dist\VN Reader.exe` with PyInstaller (`vn_reader.spec`). Check it w
 ## Roadmap
 
 - [ ] Prepare every character's voice in advance from the Ren'Py script
-- [ ] Per-character volume and speed
+- [x] Per-character volume and speed
 - [ ] Skip or speed up lines already heard (second playthrough)
 - [ ] Read choice menus aloud
 - [ ] Export a session as an audiobook (MP3 with chapters)
@@ -329,7 +336,8 @@ and `%APPDATA%\VNReader\latency.log` if it's about speed.
 No license file yet. Until one is added, all rights are reserved by the author. Add a
 `LICENSE` file (for example MIT) to make the terms clear.
 
-Third-party parts keep their own licenses: Inter (SIL OFL 1.1), Lucide icons (ISC),
-PaddleOCR models via RapidOCR (Apache 2.0), ONNX Runtime (MIT), Qt for Python (LGPL v3).
+Third-party parts keep their own licenses: see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for every bundled asset and package.
 VoiceStudio is a separate application (AGPL-3.0); VN Reader only talks to its local API and
-includes none of its code.
+includes none of its code. Before sharing the single-file exe, note that Qt for Python is
+LGPL v3 (users must be able to swap the Qt libraries; a one-folder build makes that easy).

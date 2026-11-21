@@ -4,10 +4,10 @@ This document describes the whole VN Reader codebase so that someone (or an AI a
 who has never seen it can work on it. It covers what the app does, how the pieces fit,
 every module, the data on disk, the threading model, the conventions and the traps.
 
-Snapshot: branch `ui-redesign`, November 2026. Last commit `7e9fa72` ("Command palette,
-focus mode, line quick actions, Quotes, fix-up regex, data tools, game stats"). The
-working tree also has uncommitted work on **game versions** (relinking a game to a new
-folder or .exe, merging two game entries, automatic backups); see section 17.
+Snapshot: branch `ui-redesign`, 21 November 2026, after the performance / reliability /
+UI pass recorded in `IMPROVEMENT_PLAN.md` (latest commit `e096a1c`, "UI: mini-player
+card, bento stat cards, cover-art game library, line-card glow"). Section 17 lists what
+that pass changed.
 
 ---
 
@@ -62,12 +62,13 @@ always adult (`ADULT_AGES`); never introduce child or teen voices.
 | OCR | PaddleOCR PP-OCRv6 *small* models via `rapidocr` + `onnxruntime-directml` (GPU optional); Windows.Media.Ocr via `winocr` |
 | Capture | `mss` (screen grabs), Win32/DWM via `ctypes` (`PrintWindow` background capture) |
 | Audio | `sounddevice` (one low-latency output stream), `soundfile`, NumPy |
-| Text | `pyspellchecker` (OCR spell-fix), `gender-guesser` (name to gender) |
+| Text | `pyspellchecker` (OCR spell-fix); name to gender from `app/name_data.py` (public-domain US baby-name records) + own lists |
 | Packaging | PyInstaller single-file exe (`vn_reader.spec`, `build_exe.bat`) |
-| Tests | pytest, 333 test functions in `tests/`; they open real (invisible) Qt windows and need Windows |
+| Tests | pytest, 387 tests in `tests/`; they open real (invisible) Qt windows and need Windows |
 
 `requirements.txt`: PySide6, requests, numpy, sounddevice, soundfile, mss, Pillow, winocr,
-comtypes, gender-guesser, pyspellchecker, rapidocr, onnxruntime-directml.
+comtypes, pyspellchecker, rapidocr, onnxruntime-directml. (`gender-guesser` was removed:
+it is GPLv3; `vn_reader.spec` excludes it so it is never bundled.)
 `requirements-dev.txt`: pyinstaller, pytest.
 
 Platform: **Windows only** (Win32 APIs, DWM, Windows OCR, SAPI, `RegisterHotKey`).
@@ -116,12 +117,14 @@ Environment variables (all optional; `tests/conftest.py` sets them):
 
 ### PyInstaller (`vn_reader.spec`)
 
-Collects `winrt`, `winocr`, `sounddevice`, `soundfile`, `gender_guesser`, `spellchecker`,
+Collects `winrt`, `winocr`, `sounddevice`, `soundfile`, `spellchecker`,
 `comtypes`, `rapidocr`, `onnxruntime`, `omegaconf`, `pyclipper`, `shapely`. Only the two
 ONNX models the app uses are bundled: `PP-OCRv6_det_small.onnx` and
 `PP-OCRv6_rec_small.onnx`. Bundles `assets/vnr.ico`, `assets/vnr.png`, `assets/fonts`,
 `assets/icons`. `console=False`, `upx=False`. At run time, assets are found through
-`sys._MEIPASS` (see `theme.asset_dir`, `main_window.asset_path`, `paddle_ocr._models_dir`).
+`sys._MEIPASS` (see `theme.asset_dir`, `ui/window/common.asset_path`,
+`paddle_ocr._models_dir`). `excludes` has `gender_guesser` (GPLv3). To try a build
+without touching `dist\`, pass `--distpath dist-new --workpath build-new` to PyInstaller.
 
 ---
 
@@ -138,6 +141,7 @@ app/
   presets.py                60 built-in voice presets, 12 categories, roles, sample lines
   voices.py                 gender guessing, effective design, instruct string, voice key,
                             preset picking, "Younger X" age variants
+  name_data.py              given names by sex (public-domain US baby-name records)
   voice_bank.py             one VoiceStudio clone per design (+ emotional variants)
   voice_prep.py             makes the main cast's voices ahead, in quiet time
   emotion.py                stage directions, moods, speaker-name tags, expression tags
@@ -150,7 +154,10 @@ app/
   audio_qa.py               pitch/voicing analysis to reject bad reference clips
   playtime.py               PlayClock, PlayLog (playlog.json), stats, streaks, milestones
   latency.py                per-line timing trace -> latency.log
-  perf.py                   per-line performance entries -> applog "perf"
+  perf.py                   per-line performance entries -> applog "perf", UI stall sampler
+  diagnostics.py            troubleshooting report, RAM/GPU info, log statistics, redaction
+  jsonfile.py               safe reading of settings/playlog (damaged files are kept aside)
+  covers.py                 game cover art (menu background -> cached JPEG next to settings)
   applog.py                 in-memory ring buffer + vnreader.log writer
   backup.py                 zip backup/restore of settings.json + playlog.json, auto-backups
   export.py                 History export as txt / md / srt
@@ -179,7 +186,13 @@ app/
     rpa.py                  safe .rpa archive reader (restricted unpickler)
     renpy_hook.py           the hook template, install/uninstall/version
   ui/
-    main_window.py          MainWindow: owns everything, the Read page, all glue (4,130 lines)
+    main_window.py          MainWindow: services, Read page, shell wiring, status bar (~2,700 lines)
+    window/                 MainWindow's parts (mixins, see section 5)
+      reading.py            ReadingMixin: OCR/hook line pipeline, look-ahead, skipping, speaking
+      games.py              GamesMixin: library, folders/new versions, hook, script loading
+      voices.py             VoicesMixin: Cast and Voices page handlers, previews, mood demo
+      floating.py           FloatingMixin: bubble / mini-player, tray
+      common.py             asset_path, iso_lang
     shell.py                Sidebar, Page, FadeStack, StatusSegment, TabsAdapter
     theme.py                design tokens, light/dark palettes, QSS, icons, fonts
     components.py           buttons, dialogs/sheets, avatars, banners, layouts, switches
@@ -203,7 +216,10 @@ app/
 assets/                     icons (Lucide SVG), fonts, vnr.ico/png
 docs/screenshots/           README images
 tests/                      pytest suite (see section 15)
-tools/                      check_voices.py (tune preset seeds), emotion_demo.py, make_icon.py
+tools/                      log_stats.py (voice delays/stalls from the logs), check_voices.py,
+                            emotion_demo.py, make_icon.py
+IMPROVEMENT_PLAN.md         audit, baseline numbers, every change with before/after
+THIRD_PARTY_NOTICES.md      licences of bundled assets and packages
 ```
 
 ---
@@ -211,7 +227,15 @@ tools/                      check_voices.py (tune preset seeds), emotion_demo.py
 ## 5. Architecture and threading
 
 `MainWindow` (in `app/ui/main_window.py`) is the composition root and the glue. It
-creates and owns every service:
+creates and owns every service. Its behaviour is split by responsibility into mixins it
+inherits: `class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin,
+QMainWindow)` (`app/ui/window/`). The mixins are plain classes whose methods use the
+window's services through `self`; a method keeps its name wherever it lives
+(`win._on_hook_line`, `win._version_of`...). **Tests that patch a module-level name
+(`confirm`, `prompt`, `Capturer`...) must patch the module that owns the method**, e.g.
+`app.ui.window.games.confirm`; patching `app.ui.main_window.confirm` no longer reaches
+`_version_of` and leaves a real modal dialog waiting (the suite hangs). Run the suite
+with `-o faulthandler_timeout=120` to get every thread's stack when a test hangs.
 
 ```text
 MainWindow
@@ -235,13 +259,19 @@ MainWindow
 **Threads.** The UI thread runs Qt. Background threads: `ocr` (capture + OCR loop),
 `speech` (SpeechQueue worker), per-request helper threads (`_abandonable`), `prefetch`
 threads, `hook` (UDP), `cfg-save` (debounced settings writer), `latency-log` and the
-applog writer, `vs-health` refresh, `script` (parse a game's scripts), `voice-plan`,
-`screenshot`, `hook-name`, `warm-ocr`, and VoiceBank/VoicePrep workers.
+applog writer, `vs-health` refresh, `vs-voices` (voice list), `vs-start` (checking and
+launching VoiceStudio), `script` (parse a game's scripts), `voice-plan`, `screenshot`,
+`hook-name`, `warm-ocr`, `cover` (Games cover art), `report` (troubleshooting report),
+`stall-sampler` (one per process), and VoiceBank/VoicePrep workers.
+
+On close, `closeEvent` stops OCR (`ocr.stop(wait=0.5)`), the hook and VoicePrep, ends the
+session, saves the play log, then `queue.shutdown(wait=0.5)` and closes the player. The
+joins are bounded: closing never waits for VoiceStudio.
 
 **Thread to UI** always goes through `Bridge(QObject)` signals (queued connections):
 `lines`, `candidate`, `preview`, `status`, `tags`, `line_done`, `voices`, `health`,
 `voice_ready`, `shot`, `detected`, `moods_ready`, `latency`, `hook_line`, `hook_named`,
-`hook_live`, `script_ready`, `prep_plan`. Background code must never touch widgets
+`hook_live`, `script_ready`, `prep_plan`, `vs_started`. Background code must never touch widgets
 directly. Emitting after the window closed raises `RuntimeError`; callers catch it.
 
 **The UI thread must never block on the network.** Use
@@ -250,9 +280,16 @@ directly. Emitting after the window closed raises `RuntimeError`; callers catch 
 
 **Timers in MainWindow:** health check every 5 s, `_update_speaking` every 200 ms
 (now-playing highlight), `_check_away` every 250 ms (pause when the game isn't in front,
-ticks the play clock), the UI-stall watchdog every 100 ms (logs stalls > 250 ms), plus
-single-shot timers for skip settling, batched transcript rows (500 ms) and UI refresh
-while skipping (1 s).
+ticks the play clock), the UI-stall watchdog every 100 ms (logs stalls > 250 ms; it is
+also the heartbeat of `perf.StallSampler`), plus single-shot timers for skip settling,
+batched transcript rows (500 ms), UI refresh while skipping (1 s) and `_ready_timer`
+(150 ms: coalesces `voice_ready` signals into one Voices-card refresh that rebuilds only
+the cards whose state changed).
+
+**Startup.** The Cast page's editor cards are built lazily (`characters_view.LazyCards`):
+a card is built the first time it's shown or asked for. Building all of them up front
+took ~100 ms per character, twice at startup and on every voice-list refresh
+(`MainWindow()` 5.2 s -> 2.1 s with a 40-character game).
 
 ---
 
@@ -393,7 +430,10 @@ design (effective design), mood_hint, effect ("phone"/"radio"/""), uid`.
 - `_abandonable(fn, gen, cancel)`: runs fn in a helper thread; stops waiting as soon as
   a newer line arrives. With `cancel=True`, requests not yet sent are dropped
   (`TTSCancelled` via `vs.cancel_when`).
-- **Cache**: `OrderedDict` keyed by `(engine, voice, sorted opts, speed rounded, text)`,
+- **Cache**: `OrderedDict` keyed by `(engine name, engine.cache_tag(), voice, sorted opts,
+  speed rounded, text)`; `cache_tag()` is VoiceStudio's `(model, num_step)`, so audio
+  made before a Quality or model change is never reused after it. `SpeechQueue.stats`
+  counts `hit`, `made`, `prefetch_hit`, `prefetch_made`, `joined`, `evicted`. The cache is
   LRU by count (`cache_size` 256) and bytes (`cache_budget`, default 24 MB from
   `audio_cache_mb`). `_inflight` events dedupe identical requests: a line that needs a
   request already being prefetched waits for it (`"waited for prefetch"`), and marks it
@@ -422,11 +462,13 @@ priority tiers:
 
 A bg/idle request whose `urgent()` turns true (a line now waits for it) ranks 0. The tier
 is thread-local (context managers `background()`, `idle()`, `cancel_when(stale)`).
-`_post()` retries 429 for 30 s (line) or 120 s (background).
+`_post()` retries 429 for 30 s (line) or 120 s (background). `model` is
+`settings.vs_model` (default `"tts-1"` = VoiceStudio's active engine); there is no
+routing between engines.
 
 Endpoints used:
 - `GET /health` (cached 10 s when OK, 3 s when down; fills `info` with engine/device).
-- `POST /v1/audio/speech` JSON `{model:"tts-1", input, voice, response_format:"wav",
+- `POST /v1/audio/speech` JSON `{model, input, voice, response_format:"wav",
   speed?, instruct?, seed?, language?, num_step?}`. `voice` is a profile id or
   `"default"` (then `instruct` + `seed` design the voice).
 - `GET /profiles`, `POST /profiles` (multipart clone: `name, kind:"clone", ref_text,
@@ -521,7 +563,12 @@ return.
 ### 8.3 Designs and keys (`app/voices.py`)
 
 - `guess_gender(name)`: titles/family words (Mr, Onee-chan, Mother…), `-kun`/`-chan`,
-  Japanese given-name lists, `gender_guesser`, then name-ending heuristics.
+  Japanese given-name lists, then `_gg` (own international list `_INTL_FEMALE` /
+  `_INTL_MALE`, then `name_data.FEMALE` / `MALE`: US baby-name records, a name listed
+  when >= 80 % of uses are one sex), then a Western `-a`/`-ah` = female rule (with
+  `_A_MALE` exceptions: Luca, Nikita, Noah...), then Japanese name endings. Role words
+  (`_ROLE_WORDS`: bishop, captain, guard...) are skipped, so "Bishop Mara" goes by
+  Mara; a name made only of roles is "unknown". "man/guy" -> male, "woman" -> female.
 - `effective(rec, presets, accent_override, name)`: final design = preset (or custom
   fields) + character accent/age/pitch overrides + global `accent_override`.
 - `instruct(design)`: `"female, young adult, high pitch, japanese accent"`.
@@ -545,9 +592,14 @@ it drifts between sentences. A *clone* stays identical. For each design:
 1. Synthesize a ~7 s reference with the design (`REF_STEPS=16`, deterministic retry
    seeds `seed + attempt*7919`, up to `MAX_TRIES=5`), reading the vibe's script
    (`VIBE_SCRIPTS`, e.g. sultry, sweet, dominant…).
-2. Check it with `audio_qa.reference_ok` (>= 3 s, >= 50% voiced, median F0 in range for
-   the gender). Whisper presets may be unvoiced. Keep the clearest of up to
-   `GOOD_TAKES=3`.
+2. Check it with `audio_qa.reference_ok`: >= 3 s, voiced share at least
+   `voiced_min(gender)` (male 35 %, female 50 %, unknown 40 %), median F0 in range for
+   the gender. Whisper presets may be unvoiced. Keep the clearest of up to
+   `GOOD_TAKES=3`; stop early once `clear_enough()` (male 60 %, female 85 %).
+   The estimator low-pass filters before decimating to 8 kHz, uses 45 ms frames, finds
+   pitch down to 60 Hz and takes the first strong correlation peak (no octave errors).
+   Measured: clean deep male speech 51-67 % voiced, whispers at most 15 % for every
+   voice. `VNR_QA_DUMP=1` saves rejected takes to `%APPDATA%\VNReader\qa\`.
 3. Save as clone profile `"VNR - <label> [<instruct> #<seed>]"`; store
    `settings.vs_voice_bank[key] = {"id", "label"}`.
 
@@ -743,8 +795,18 @@ OCR" / "Text: OCR".
 
 When the hook delivers a line, `_prefetch_next()` makes the script's next lines ahead:
 with `prepare_ahead`, `AHEAD=3` lines (the next on tier `bg`, the rest `idle`); without,
-the first sentence of the next line only. Lines with `[variables]` are not prefetched. A
-new line bumps `_ahead_token`, which makes old guesses stale.
+the first sentence of the next line only. A new line bumps `_ahead_token`, which makes
+old guesses stale.
+
+**Learned names and variables** (`renpy_script.Learned`, saved per game as
+`games[g]["script_learned"]`): from the hook's exact lines only (never OCR), the app
+remembers the name the game showed for a tag defined as `Character("[player]")` (often
+the hero) and the values of `[variables]` in dialogue (only when the filled script line
+equals the shown text exactly). A tag or variable seen with two values is no longer
+trusted. The look-ahead uses it (`_ahead_line`) and skips, rather than stops at, a line
+it can't predict. Before this, every line of a variable-named character was made on
+the spot: replaying Eden's log, the next line was predicted 55.7 % of the time before,
+95.9 % after.
 
 ---
 
@@ -758,13 +820,16 @@ All in `%APPDATA%\VNReader\` (`config.config_dir()`):
 | `playlog.json` | play history `{"version": 1, "games": {name: {...}}}` |
 | `vnreader.log`, `vnreader.old.log` | app log (rolls at 1 MB) |
 | `latency.log`, `latency.old.log` | one line per spoken line with stage timings (rolls at 512 KB) |
-| `auto-backup-*.zip` | automatic backups before relinking a game (keeps 5) |
-| `*.before-restore` | copies kept when a backup is restored |
+| `auto-backup-*.zip` | automatic backups before relinking a game (keeps 5); written as `.zip.part`, then renamed; a failure shows a warning |
+| `*.before-restore` | copies kept when a backup is restored (every file in the zip is validated first) |
+| `*.corrupt-<time>.json` | a damaged `settings.json` / `playlog.json`, kept before starting fresh (`app/jsonfile.py`; a leftover `*.tmp` from an interrupted save is recovered first; a toast says what happened) |
+| `covers\*.jpg` | Games library cover art (480×270), named by a hash of the game name; survives the game folder being deleted, follows renames and merges |
+| `qa\*.wav` | rejected voice reference takes, only with `VNR_QA_DUMP=1` |
 
 ### 12.1 `Settings` fields (`app/config.py`)
 
 Voice server: `voicestudio_url` (`http://127.0.0.1:3900`), `voicestudio_api_key`,
-`vs_autostart`, `vs_exe`, `save_vs_profiles`, `vs_quality` (`fast`/`balanced`/`best`,
+`vs_autostart`, `vs_exe`, `vs_model` (`"tts-1"`), `save_vs_profiles`, `vs_quality` (`fast`/`balanced`/`best`,
 default best), `quick_start`, `prepare_ahead`, `vs_voice_bank` (voice key -> {id, label}).
 
 Appearance: `theme` (`system`/`light`/`dark`), `accent_color`, `read_font_px` (21),
@@ -811,7 +876,8 @@ Unknown keys in the JSON are ignored on load; a broken file gives default `Setti
   "lines": 4211, "last_played": ts, "emotion": null | true | false,
   "words": [...], "learned": {"word": count}, "blocked": [...],   // word memory
   "text_color_auto": [r,g,b], "colour_samples": [[r,g,b], ...],
-  "milestones_seen": [...], "tags": [...]
+  "milestones_seen": [...], "tags": [...],
+  "script_learned": {"names": {"mc": "Orion"}, "vars": {"[player]": "Orion"}, "unsure": []}
 }
 ```
 
@@ -912,7 +978,13 @@ window's HWND.
   multi-select, double-click to replay, Play all, search, character filter, copy, export
   (`export.py`: txt, md, srt with caption timing 1-8 s); Quotes tab (bookmarks with
   notes).
-- **Games**: library list + the selected game's page: play time, 14-day bars
+- **Games**: library list of **cover cards** (`games_view._CoverRow`: the game's menu
+  art from `app/covers.py`, or an accent gradient turned by the name; dark scrim, title
+  and status in `ON_ACCENT`, "Game hook" / "Folder missing" badges, accent ring on the
+  selected game). Covers are made in a `cover` worker once per run and arrive through
+  the view's `cover_ready` signal. The selected game's page: the art as a 170 px banner,
+  four bento `StatCard`s (play time with a 14-day sparkline, lines read with lines per
+  hour, streak with a "Today" chip, story % with a bar), then 14-day bars
   (`DayBars`), heatmap, story progress (script lines seen / total), characters,
   sessions, records, milestones, notes, hide. Menu: change folder (new version), hook
   on/off, open folder, export history to CSV, rename, merge into another game, delete,
@@ -929,10 +1001,14 @@ window's HWND.
 
 - `chat_head.py` `ChatHead`: a round always-on-top bubble that snaps to screen edges;
   click for a control pill (start/stop, pause, replay, auto, mute), double-click opens
-  the window, right-click menu. `mini_player.py` `MiniPlayer`: a strip with speaker,
-  mood, sentence highlight, progress; same interface (`update_state`, `set_level`,
-  `place`, `set_shown`). Both use `winapi.make_overlay` (never take focus, invisible to
-  screen capture). Choice: `float_style`.
+  the window, right-click menu. `mini_player.py` `MiniPlayer`: a compact card like a
+  music mini-player: grip and close button, the speaker's avatar as "artwork", name with
+  mood pill, a two-line excerpt with the sentence highlight, a control row that is always
+  visible (reading toggle lit while reading, auto-advance, replay, a round primary
+  pause/resume button `_Primary` in inverted `TEXT`/`PANEL`, stop, mute lit when muted,
+  open) and a progress bar. Same interface as the bubble (`update_state`, `set_line`,
+  `set_progress`, `set_level`, `place`, `set_shown`). Both use `winapi.make_overlay`
+  (never take focus, invisible to screen capture). Choice: `float_style`.
 - `region_picker.py` `RegionPicker`: full-screen overlay to drag the name box, then the
   dialogue box (F6; Enter skips the name; Esc cancels). "Find them for me" auto-detects
   both after a countdown (`CountdownBadge`, `_auto_detect_areas` ->
@@ -962,7 +1038,12 @@ Geist / Cascadia Mono (mono), loaded from `assets/fonts` (`load_fonts`). Default
 `SearchField`, `EmptyState`, `Avatar`, `Dot`, `Banner`, `Callout`, `Dialog` (a styled
 sheet) with `confirm`, `confirm_destructive`, `prompt`, `info`, `ElidedLabel`,
 `FlowLayout`, `GridFlow`, `chip`, `Skeleton`, `CollapsibleSection`, `SplitButton`,
-`toggle_switch`, `fade_in`, `float_shadow`.
+`toggle_switch`, `fade_in`, `float_shadow`, and the bento pieces `StatCard` (icon +
+tracked uppercase label, optional chip, big value + unit, sparkline or bar, footnote;
+QSS roles `statLabel`, `statValue`, `statUnit`, `statFoot`), `Sparkline`, `ValueBar`.
+`theme.mix(a, b, t)` derives a colour from two tokens (the Read page's line card glows
+with `mix(CARD, ACCENT, 6-11 %)` -> `CARD`). No `QGraphicsEffect` shadows on widgets that
+repaint often (the line card repaints on every sentence).
 
 **Rule: no hard-coded colours in widgets.** `tests/test_theme.py` fails when a
 `setStyleSheet(` line contains a hex colour. Use theme tokens, and check both themes.
@@ -982,14 +1063,31 @@ sheet) with `confirm`, `confirm_destructive`, `prompt`, `info`, `ElidedLabel`,
   The UI shows the last delay.
 - `perf.py`: one entry per line (`how`: spoken / skipped / not read; gap, UI ms, OCR ms,
   TTS ms, queue length, prefetches, dropped requests, emotion on/off), UI stall
-  warnings, counters used by the health check.
+  warnings, counters used by the health check. `perf.StallSampler` (thread
+  `stall-sampler`): when the UI heartbeat is more than 250 ms late it samples the UI
+  thread's stack, so a stall is logged as `UI stall 812ms ... in
+  ui.window.reading._show_and_speak:120 < ...`. A stall inside C++ code that holds the
+  GIL can't be sampled (no "in ..." part). The last 50 stalls are in
+  `perf.recent_stalls`.
+- `diagnostics.py`: Settings -> Data & performance -> **Save a report…** (built in a
+  `report` thread from `MainWindow._report_context()`, a snapshot of plain values):
+  versions, key settings, VoiceStudio engine/model, RAM (`GetProcessMemoryInfo`), GPU
+  memory and load (`nvidia-smi` when present), threads, voice-cache counters, voice
+  delay and stall statistics from the logs, recent stalls, recent warnings/errors.
+  `redact()` removes quoted text (dialogue), every character, alias and game name,
+  folders (last part kept) and the API key.
+- `tools/log_stats.py` (wraps `diagnostics.latency_stats` / `app_log_stats`): how each
+  spoken line got its voice (ready / waited for prefetch / made now) per text path,
+  delay percentiles, stalls, voice QA retries. `--since HH:MM` for one session. The
+  yardstick for every speed change (see `IMPROVEMENT_PLAN.md`).
 
 ---
 
 ## 15. Tests (`tests/`)
 
-333 tests. They create real Qt windows (invisible) and need Windows; fixtures `app` and
-`win` live in `tests/test_v9_ui.py` and are imported by other files. They never start
+387 tests (about 10 minutes). They create real Qt windows (invisible) and need Windows;
+the shared fixtures `app` and `win` live in `tests/conftest.py`. Never run two test
+processes at once (it crashed once). They never start
 VoiceStudio, never open the setup guide, and use a free hook port (conftest). Config
 tests use `Config(tmp_path / "s.json")`. Files are named by feature or by the version in
 which the feature arrived (`test_v5.py` … `test_v9_ui.py`, `test_*_v10.py`). Notable:
@@ -1003,7 +1101,11 @@ which the feature arrived (`test_v5.py` … `test_v9_ui.py`, `test_*_v10.py`). N
 | `test_skipping.py`, `test_ocr_loop.py`, `test_ocr_filter.py`, `test_latency.py`, `test_perf.py` | skipping, OCR loop, timing |
 | `test_theme.py`, `test_ui_acceptance.py`, `test_v9_ui.py`, `test_games_ui.py`, `test_chat_head.py`, `test_settings_v10.py` | UI, themes, no hard-coded colours |
 | `test_playtime_colour.py`, `test_away.py`, `test_cast_games_v2.py`, `test_cast_games_v10.py`, `test_features_v10.py`, `test_fixups_v10.py`, `test_phase_c.py` | play time, away pause, cast/games features |
-| `test_game_versions.py` (new, uncommitted) | exe_stem/best_exe, relink_exe, merge_game, playlog merge, auto-backup, folder moves |
+| `test_game_versions.py` | exe_stem/best_exe, relink_exe, merge_game, playlog merge, auto-backup, folder moves |
+| `test_data_safety.py` | damaged / wrong-shape settings and playlog kept, `.tmp` recovery, atomic backups, validated restore, shutdown during TTS and OCR |
+| `test_audio_qa.py` | voice QA: clean voices pass at 80-280 Hz with the right pitch, whispers fail, rejected-take dump |
+| `test_diagnostics.py` | report redaction, log statistics, resources never raise, a real report has no names/dialogue/key/folders |
+| `test_covers.py` | cover art: loose, menu folder, inside `.rpa`, survives folder deletion, follows rename/merge |
 
 `tools/check_voices.py` was used to tune preset seeds against a running VoiceStudio;
 `tools/emotion_demo.py` prints what `emotion.parse` does to sample lines;
@@ -1039,23 +1141,36 @@ which the feature arrived (`test_v5.py` … `test_v9_ui.py`, `test_*_v10.py`). N
 
 ---
 
-## 17. Current in-progress work (uncommitted on `ui-redesign`)
+## 17. Game versions, and the November 2026 improvement pass
 
-Modified: `app/backup.py`, `app/config.py`, `app/game_scripts/detect.py`,
-`app/playtime.py`, `app/ui/games_view.py`, `app/ui/main_window.py`; new
-`tests/test_game_versions.py`. About +391/-46 lines. Theme: **a game updated to a new
-version keeps its history.**
+**Game versions** (a game updated to a new version keeps its history):
+`detect.exe_stem` / `detect.best_exe` recognise `Game-0.5.exe` and `Game-0.6.exe` as the
+same game; `Config.relink_exe`, `Config.merge_game`, `PlayLog.merge`;
+`backup.auto_backup(folder, keep=5)` before a relink; `GamesMixin.game_missing`,
+`_move_game_to_folder`, `_match_existing_game` (sure: same exe or same Ren'Py title;
+guess: same exe stem or window title), `_version_of` (quietly relinks when the match is
+sure and the old copy is gone, else asks "A new version?"), `_game_folder_dialog`,
+`_launch_game` (asks for the new exe when the old one is gone), `_update_hook` (puts the
+hook back in the new folder), `_merge_game`; Games page "Merge into another game…".
 
-- `detect.exe_stem`, `detect.best_exe`: recognise `Game-0.5.exe` and `Game-0.6.exe` as
-  the same game.
-- `Config.relink_exe`, `Config.merge_game`, `PlayLog.merge`.
-- `backup.auto_backup(folder, keep=5)`: `auto-backup-*.zip` before a relink.
-- `MainWindow.game_missing`, `_move_game_to_folder`, `_match_existing_game` (sure: same
-  exe or same Ren'Py title; guess: same exe stem or window title), `_version_of` (quietly
-  relinks when the match is sure and the old copy is gone, else asks "A new version?"),
-  `_game_folder_dialog`, `_launch_game` (asks for the new exe when the old one is gone),
-  `_update_hook` (puts the hook back in the new folder), `_merge_game`.
-- Games page: "Merge into another game…" action, `merge_requested` signal.
+**Improvement pass** (details, measurements and before/after in `IMPROVEMENT_PLAN.md`):
+
+| Area | Change | Measured |
+|---|---|---|
+| Look-ahead | learns names/[variables] the script leaves open (section 11) | next line predicted 55.7 % -> 95.9 % (Eden replay); 48.5 % of hook lines were "made now" before |
+| UI stalls | Voices cards refreshed only when their state changed, coalesced | 270-460 ms -> 2-9 ms per voice made |
+| Startup | Cast cards built lazily; Cast list not rebuilt when only the voice list changes; VoiceStudio checked/started in a worker | `MainWindow()` 5.2 s -> 2.1 s; 1.6 s stall on voice refresh gone |
+| Voice QA | estimator fixed, per-gender limits | clean 81 Hz male voice 47 % (rejected) -> 51 % (accepted, limit 35 %) |
+| Speech cache | key includes model + diffusion steps | a Quality change could replay old-quality audio |
+| Data safety | damaged JSON kept, atomic backups, validated restore, bounded shutdown | |
+| Diagnostics | stall sampler, Save a report…, `tools/log_stats.py` | |
+| Architecture | `MainWindow` split into mixins; fixtures in conftest | 4,384 -> ~2,700 lines |
+| Licence | `gender-guesser` (GPLv3) replaced by public-domain + own name lists | 113 right / 6 wrong on 127 known characters (old: 116 / 6) |
+| UI | mini-player card, bento stat cards, cover-art library, line-card glow | |
+
+Measured and deliberately not changed: OCR polling (idle loop 3.75 ms CPU per 80 ms
+poll, about 4.7 % of one core; slowing it would delay noticing the next line).
+Skipped by the user: seen-line skip/speed-up and cast export/import.
 
 The user's real workflow (important for any game identity/path logic): when a VN gets a
 new version, they **delete the old exe, often the whole old folder**, then point VN
@@ -1072,9 +1187,11 @@ migrate anything.
 - OmniVoice: about 2-3 s per line at Best. CosyVoice 3: about 10 s for a 3-4 s line
   (slower than real time), first call after loading ~95 s, but it follows `instruct`
   text well on clones (sad and whisper clearly different).
-- VoiceStudio accepts `model=<backend id>` per `/v1/audio/speech` request, so lines
-  could be routed to an engine without changing VoiceStudio's active engine. The app
-  currently always sends `model: "tts-1"`.
+- VoiceStudio accepts `model=<backend id>` per `/v1/audio/speech` request. The app
+  sends `settings.vs_model` (default `"tts-1"`, the active engine); the user chose no
+  automatic routing between engines.
+- The user's logs: almost all reading is through the Ren'Py hook (7,492 of 7,505 timed lines),
+  so hook-path latency matters most.
 - Microsoft C++ Build Tools are installed (needed for CosyVoice's `pyworld`).
 
 ---
@@ -1082,14 +1199,18 @@ migrate anything.
 ## 19. Known gaps and roadmap (from README)
 
 Not done yet: prepare every character's voice from the script in advance (partly done by
-VoicePrep for the main cast), skip or speed up lines already heard, read choice menus
+VoicePrep for the main cast), skip or speed up lines already heard (design noted in
+`IMPROVEMENT_PLAN.md`: skip only by a hash of line id + exact text, since a game update
+can put a new line at an old `file:line` id), read choice menus
 aloud, export a session as an audiobook (MP3 with chapters), share a game's cast as a
 file, translation mode (read Japanese, speak English), translucent Mica sidebar. Other
 engines (Unity, RPG Maker, TyranoBuilder) only work through OCR. PaddleOCR is
 English-only here; other languages use Windows OCR. No license file yet (all rights
-reserved); third-party licences: Inter (OFL), Lucide (ISC), PaddleOCR models (Apache
-2.0), ONNX Runtime (MIT), Qt for Python (LGPL v3); VoiceStudio is a separate AGPL app
-and none of its code is included.
+reserved). Every bundled asset and package with its licence is in
+`THIRD_PARTY_NOTICES.md` (read from the installed package metadata); VoiceStudio is a
+separate AGPL app and none of its code is included. Open point before sharing the exe:
+Qt for Python is LGPL v3 and the exe is single-file (a one-folder build makes swapping
+the Qt libraries easy).
 
 ---
 
@@ -1097,9 +1218,12 @@ and none of its code is included.
 
 | Task | Start here |
 |---|---|
-| A line isn't read / read wrong | `OcrSource._run`, `MainWindow._interpret`, `ocr_filter.filter_lines`, `name_split.split_name` |
+| A line isn't read / read wrong | `OcrSource._run`, `ReadingMixin._interpret`, `ocr_filter.filter_lines`, `name_split.split_name` |
 | Wrong speaker | `_interpret`, `_speaker_tag`, `_script_fix`, `_colour_fix`, `text_fixes.match_speaker`, `Config.alias_map` |
-| Voice slow to start | `latency.log`, `SpeechQueue.chunks`, `_quick_steps`, `VoiceStudioEngine._turn`, prefetch in `_on_candidate` / `_prefetch_next` |
+| Voice slow to start | `tools/log_stats.py`, `latency.log`, `SpeechQueue.chunks`, `_quick_steps`, `VoiceStudioEngine._turn`, prefetch in `_on_candidate` / `_prefetch_next`, `Learned` (section 11) |
+| Window freezes | the "in ..." part of `UI stall` lines in Settings -> Logs (stall sampler), **Save a report…** |
+| A voice keeps failing ("whispery") | `audio_qa.voiced_min` / `analyse`, `VNR_QA_DUMP=1` to keep the rejected takes |
+| Game cover missing / wrong | `covers.find_art` (loose, `gui/main_menu/` folder, inside `.rpa`), `covers\` next to settings |
 | Voice changes between sentences | `VoiceBank` (clone missing or failed), `attempts()` falling back to `"default"` design |
 | Wrong mood / direction spoken | `emotion.parse`, `_extract`, `MOODS`, `_VOCAL` |
 | New setting | `Settings` field + `settings_view.py` control + read it where used (+ migration if needed) |
@@ -1107,4 +1231,5 @@ and none of its code is included.
 | Game hook behaviour | `renpy_hook.TEMPLATE` (bump `VERSION` so installed hooks update), `HookSource.feed`, `_on_hook_line` |
 | Game versions / folders | `_move_game_to_folder`, `_version_of`, `Config.relink_exe`, `Config.merge_game`, `detect.best_exe` |
 | Skipping behaviour | `SkipGate`, `_skip_verdict`, `_skip_settle` |
-| Theme / colours | `theme.py` palettes and tokens; never hex in widgets |
+| Theme / colours | `theme.py` palettes and tokens (`theme.mix` for derived colours); never hex in widgets |
+| Where does a MainWindow method live? | `grep -n "def _name" app/ui/main_window.py app/ui/window/*.py` |
