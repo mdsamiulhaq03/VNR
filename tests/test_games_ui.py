@@ -143,7 +143,11 @@ def test_games_view_shows_a_game(win, app, tmp_path):
     assert v.current == g and v.list.count() >= 1
     texts = [w.text() for w in v.scroll.widget().findChildren(QLabel)]
     assert any("1 h 01 m" in t for t in texts)                 # play time tile
-    assert any(t == "1%" for t in texts)                       # story progress
+    from app.ui.components import StatCard
+    story = [c for c in v.scroll.widget().findChildren(StatCard)
+             if c.lbl_caption.text() == "STORY"]
+    assert story and story[0].lbl_value.text() == "1" and story[0].lbl_unit.text() == "%"
+    assert story[0].bar is not None and abs(story[0].bar.value - 0.01) < 1e-9
     assert any("1,000 lines with one character" in t for t in texts)
     out = v._export(g, str(tmp_path / "h.csv"))
     csv_text = open(out, encoding="utf-8-sig").read()
@@ -164,3 +168,20 @@ def test_games_view_notes_saved(win, app):
     v.notes.setPlainText("Day 8, Aida route")
     v._save_notes()
     assert win.playlog.game(v.current)["notes"] == "Day 8, Aida route"
+
+
+def test_stat_card_parts(app):
+    from app.ui.components import StatCard
+    c = StatCard("history", "Play time", "12h 4m", foot="5 sessions", spark=[0, 60, 0, 300])
+    assert c.lbl_caption.text() == "PLAY TIME" and c.lbl_value.text() == "12h 4m"
+    assert c.spark is not None and c.spark.values == [0.0, 60.0, 0.0, 300.0]
+    assert c.bar is None and not c.lbl_unit.isVisibleTo(c) and not c.chip.isVisibleTo(c)
+    c2 = StatCard("layers", "Story", "42", "%", chip="Today", chip_tone="accent",
+                  progress=1.7)
+    assert c2.bar is not None and c2.bar.value == 1.0          # clamped
+    assert c2.chip.isVisibleTo(c2) and c2.chip.property("tone") == "accent"
+    assert c2.accessibleName() == "Story: 42 %"
+    c.grab()
+    c2.grab()                                                  # paints in this theme
+    for w in (c, c2):
+        w.deleteLater()

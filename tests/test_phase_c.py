@@ -84,3 +84,25 @@ def test_now_playing_card_shows_mood_and_follows_the_player(win, app, monkeypatc
     monkeypatch.setattr(win.player, "is_playing", lambda: False)
     win._update_now_playing()
     assert win.progress.value() == 1.0 and win._shown_sentence == -1
+
+
+def test_mini_player_controls_follow_the_state(app):
+    from app.ui.mini_player import MiniPlayer
+    fired = []
+    mp = MiniPlayer({n: (lambda n=n: fired.append(n)) for n in
+                     ("pause", "toggle", "auto", "mute", "stop", "replay", "open", "hide")})
+    mp.update_state(True, False, True, False, speaker="Orion")
+    b = mp.buttons
+    assert b["toggle"].isChecked() and b["auto"].isChecked() and not b["mute"].isChecked()
+    assert mp.primary._icon == "pause" and mp.primary.isEnabled()
+    assert mp.lbl_name.text() == "Orion"
+    mp.update_state(True, True, False, True)
+    assert mp.primary._icon == "play" and b["mute"].isChecked()
+    assert mp.lbl_name.text() == "Orion"                  # speaker kept when not given
+    mp.update_state(False, False, False, False)
+    assert not mp.primary.isEnabled()                     # nothing to pause
+    for name in ("toggle", "replay", "stop", "mute", "open"):
+        b[name].click()
+    mp.b_close.click()
+    assert fired == ["toggle", "replay", "stop", "mute", "open", "hide"]
+    mp.deleteLater()

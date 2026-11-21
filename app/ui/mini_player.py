@@ -1,8 +1,10 @@
-"""Mini-player: a small strip that floats over the game.
+"""Mini-player: a compact card that floats over the game, like a music mini-player.
 
-Who is speaking (with their colour), how (mood), the line with the sentence being spoken
-highlighted, and a progress line. The controls appear when the mouse is over it. Drag it
-anywhere; it never takes focus from the game and the screen reader never sees it.
+The speaker's avatar is the "artwork"; next to it, who is speaking (with their mood) and
+the line with the sentence being spoken highlighted. Below, the controls are always in
+reach, with pause / resume as the one big round button. A thin bar shows how far the
+line has played. Drag it by the grip (or anywhere); it never takes focus from the game
+and is invisible to screen capture (so OCR never reads it).
 Same interface as ChatHead (update_state, set_level, place, set_shown), so either can be
 the floating control.
 """
@@ -10,9 +12,10 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QHBoxLayout, QLabel, QMenu,
+                               QVBoxLayout, QWidget)
 
 from ..config import NARRATOR
 from . import theme
@@ -20,9 +23,71 @@ from .chat_head import _FLAGS, _overlay
 from .components import Avatar, icon_button, label
 from .dashboard import ProgressEdge
 
-W, H = 540, 112
-RADIUS = 16
-SHADOW = 12          # room around the strip for its shadow
+W, H = 430, 148
+RADIUS = 18
+SHADOW = 12          # room around the card for its shadow
+ART = 52             # the avatar ("artwork")
+
+
+class _Grip(QWidget):
+    """Six dots at the top: where to grab the card."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(22, 10)
+        self.setCursor(Qt.SizeAllCursor)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)   # the card itself drags
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.TEXT_3))
+        for row in (2, 7):
+            for col in (3, 11, 19):
+                p.drawEllipse(QRectF(col - 1.5, row - 1.5, 3, 3))
+
+
+class _Primary(QAbstractButton):
+    """The big round pause / resume button (inverted colours: stands out on the card)."""
+
+    SIZE = 40
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self._icon = "pause"
+
+    def set_glyph(self, name: str):
+        self._icon = name
+        self.update()
+
+    def sizeHint(self):
+        return QSize(self.SIZE, self.SIZE)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        fill = QColor(theme.TEXT)
+        if self.isDown():
+            fill.setAlphaF(0.75)
+        elif self.underMouse():
+            fill.setAlphaF(0.88)
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill)
+        p.drawEllipse(QRectF(0.5, 0.5, self.SIZE - 1, self.SIZE - 1))
+        px = theme.icon(self._icon, "PANEL", 18).pixmap(18, 18)
+        p.drawPixmap((self.SIZE - 18) // 2, (self.SIZE - 18) // 2, px)
+
+    def enterEvent(self, e):
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.update()
+        super().leaveEvent(e)
 
 
 class MiniPlayer(QWidget):
@@ -39,48 +104,78 @@ class MiniPlayer(QWidget):
         self._start = QPoint()
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(SHADOW + 16, SHADOW + 12, SHADOW + 16, SHADOW + 0)
-        lay.setSpacing(6)
-        top = QHBoxLayout()
-        top.setSpacing(10)
-        self.av = Avatar(NARRATOR, 32)
-        top.addWidget(self.av)
+        lay.setContentsMargins(SHADOW + 14, SHADOW + 6, SHADOW + 10, SHADOW + 8)
+        lay.setSpacing(4)
+
+        head = QHBoxLayout()                     # grip in the middle, close on the right
+        head.setContentsMargins(0, 0, 0, 0)
+        head.addSpacing(26)
+        head.addStretch(1)
+        head.addWidget(_Grip(), 0, Qt.AlignVCenter)
+        head.addStretch(1)
+        self.b_close = icon_button("x", "Hide the mini-player",
+                                   lambda _=False: self._fire("hide"), size=13)
+        self.b_close.setFocusPolicy(Qt.NoFocus)
+        head.addWidget(self.b_close)
+        lay.addLayout(head)
+
+        mid = QHBoxLayout()
+        mid.setSpacing(12)
+        self.av = Avatar(NARRATOR, ART)
+        mid.addWidget(self.av, 0, Qt.AlignTop)
+        info = QVBoxLayout()
+        info.setSpacing(2)
+        name_row = QHBoxLayout()
+        name_row.setSpacing(8)
         self.lbl_name = label("VN Reader", "strong")
-        top.addWidget(self.lbl_name)
+        name_row.addWidget(self.lbl_name)
         self.mood = label("", "pill")
         self.mood.setProperty("tone", "accent")
         self.mood.hide()
-        top.addWidget(self.mood, 0, Qt.AlignVCenter)
-        top.addStretch(1)
-        self.controls = QWidget()
-        self.controls.setObjectName("transparent")
-        cl = QHBoxLayout(self.controls)
-        cl.setContentsMargins(0, 0, 0, 0)
-        cl.setSpacing(0)
-        self.buttons: dict = {}
-        for name, ic, checkable in (("pause", "pause", False), ("replay", "rotate-ccw", False),
-                                    ("stop", "x", False), ("auto", "arrow-right", True),
-                                    ("toggle", "play", False), ("open", "app-window", False)):
-            b = icon_button(ic, checkable=checkable, size=15)
-            b.setFocusPolicy(Qt.NoFocus)
-            b.clicked.connect(lambda _c=False, n=name: self._fire(n))
-            cl.addWidget(b)
-            self.buttons[name] = b
-        self.controls.setVisible(False)
-        top.addWidget(self.controls)
-        lay.addLayout(top)
+        name_row.addWidget(self.mood, 0, Qt.AlignVCenter)
+        name_row.addStretch(1)
+        info.addLayout(name_row)
         self.text = QLabel("Start reading to see the lines here.")
-        self.text.setObjectName("body")
+        self.text.setObjectName("secondary")
         self.text.setTextFormat(Qt.RichText)
         self.text.setWordWrap(True)
-        self.text.setMaximumHeight(44)
+        self.text.setMaximumHeight(40)          # two lines
         self.text.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        lay.addWidget(self.text, 1)
+        info.addWidget(self.text)
+        mid.addLayout(info, 1)
+        lay.addLayout(mid)
+
+        row = QHBoxLayout()                      # the controls, always in reach
+        row.setSpacing(6)
+        row.addStretch(1)
+        self.buttons: dict = {}
+
+        def small(name: str, ic: str, checkable: bool = False):
+            b = icon_button(ic, checkable=checkable, size=16)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.clicked.connect(lambda _c=False, n=name: self._fire(n))
+            self.buttons[name] = b
+            row.addWidget(b)
+            return b
+        small("toggle", "scan-text", checkable=True)   # lit while reading
+        small("auto", "arrow-right", checkable=True)
+        small("replay", "rotate-ccw")
+        self.primary = _Primary()
+        self.primary.clicked.connect(lambda _c=False: self._fire("pause"))
+        self.buttons["pause"] = self.primary
+        row.addSpacing(4)
+        row.addWidget(self.primary)
+        row.addSpacing(4)
+        small("stop", "square")
+        small("mute", "volume-2", checkable=True)
+        small("open", "app-window")
+        row.addStretch(1)
+        lay.addLayout(row)
+
         self.progress = ProgressEdge(3)
         lay.addWidget(self.progress)
-        lay.addSpacing(SHADOW // 2)
         self._top_timer = QTimer(self, interval=1500, timeout=self._stay_on_top)
-        self.set_state_tips()
+        self.update_state(False, False, False, False)
 
     # ------------------------------------------------------------ state
     def update_state(self, reading: bool, paused: bool, auto: bool, muted: bool,
@@ -89,16 +184,17 @@ class MiniPlayer(QWidget):
         if speaker is not None:
             self.speaker = speaker
             real = NARRATOR if speaker == "Narrator" else speaker
-            self.av.set_name(real, 32, ring or "")
+            self.av.set_name(real, ART, ring or "")
             self.lbl_name.setText(speaker or "VN Reader")
         b = self.buttons
-        b["pause"].setIcon(theme.icon("play" if paused else "pause", "TEXT_2", 15,
-                                      active="TEXT"))
-        b["toggle"].setIcon(theme.icon("square" if reading else "play", "TEXT_2", 15,
-                                       active="TEXT"))
-        b["auto"].blockSignals(True)
-        b["auto"].setChecked(auto)
-        b["auto"].blockSignals(False)
+        self.primary.set_glyph("play" if paused else "pause")
+        self.primary.setEnabled(reading)
+        b["mute"].setIcon(theme.icon("volume-x" if muted else "volume-2", "TEXT_2", 16,
+                                     active="TEXT"))
+        for name, on in (("toggle", reading), ("auto", auto), ("mute", muted)):
+            b[name].blockSignals(True)
+            b[name].setChecked(on)
+            b[name].blockSignals(False)
         self.set_state_tips()
 
     def set_state_tips(self):
@@ -107,9 +203,10 @@ class MiniPlayer(QWidget):
             return f"{text}   {k}" if k else text
         b = self.buttons
         b["pause"].setToolTip(tip("Resume" if self.paused else "Pause", "pause"))
-        b["replay"].setToolTip(tip("Replay last line", "replay"))
+        b["replay"].setToolTip(tip("Hear the last line again", "replay"))
         b["stop"].setToolTip(tip("Stop speaking", "stop"))
         b["auto"].setToolTip(tip(f"Auto-advance: {'on' if self.auto else 'off'}", "advance"))
+        b["mute"].setToolTip("Unmute" if self.muted else "Mute")
         b["toggle"].setToolTip(tip("Stop reading" if self.reading else "Start reading",
                                    "toggle"))
         b["open"].setToolTip("Open VN Reader")
@@ -124,7 +221,7 @@ class MiniPlayer(QWidget):
         self.progress.set_value(v)
 
     def set_level(self, _level: float):
-        """(The bubble pulses with the voice; the strip shows progress instead.)"""
+        """(The bubble pulses with the voice; the card shows progress instead.)"""
 
     # ------------------------------------------------------------ show / place
     def place(self, pos: list[int] | None):
@@ -150,14 +247,6 @@ class MiniPlayer(QWidget):
             winapi.keep_topmost(int(self.winId()))
 
     # ------------------------------------------------------------ mouse
-    def enterEvent(self, e):
-        self.controls.setVisible(True)
-        super().enterEvent(e)
-
-    def leaveEvent(self, e):
-        self.controls.setVisible(False)
-        super().leaveEvent(e)
-
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self._press = e.globalPosition().toPoint()
@@ -208,7 +297,7 @@ class MiniPlayer(QWidget):
                                 RADIUS + grow)
             p.fillPath(path, QColor(0, 0, 0, a))
         bg = QColor(theme.PANEL if light else theme.ELEVATED)
-        bg.setAlphaF(0.94)
+        bg.setAlphaF(0.96)
         path = QPainterPath()
         path.addRoundedRect(r, RADIUS, RADIUS)
         p.fillPath(path, bg)

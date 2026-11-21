@@ -396,6 +396,8 @@ class Config:
             if s.ocr_profile == old:
                 s.ocr_profile = new
             self.save()
+        from . import covers
+        covers.rename(self.path.parent, old, new)                   # the cached cover art follows
         return new
 
     def relink_exe(self, game: str, old: str, new: str) -> None:
@@ -459,6 +461,8 @@ class Config:
             if s.ocr_profile == src:
                 s.ocr_profile = dst
             self.save()
+        from . import covers
+        covers.rename(self.path.parent, src, dst)               # keeps dst's own cover if it has one
         return True
 
     def absorb_broken(self, game: str, name: str = "") -> int:

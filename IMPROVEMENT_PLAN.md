@@ -67,10 +67,10 @@ Source: `%APPDATA%\VNReader` logs, 16–21 Nov 2026 sessions, `python tools/log_
 | 2.6 | Cache/dedupe counters and key audit | done (key bug fixed) |
 | 2.7 | `vs_model` setting (default `tts-1`) | done |
 | 2.8 | RAM/VRAM in diagnostics | done (in 3.6) |
-| 3.x | Fixtures to conftest, controllers out of MainWindow, worker shutdown, data safety, diagnostics export, notices | |
-| 4.x | UI refinement (stat cards, mini player, cover-art library, Read page focus) | |
-| 5.1 | Already-seen lines: skip / speed up | |
-| 5.2 | Cast export/import | |
+| 3.x | Fixtures to conftest, MainWindow split, worker shutdown, data safety, diagnostics export, notices | done |
+| 4.x | UI refinement (stat cards, mini player, cover-art library, Read page focus) | mini player + stat cards done |
+| 5.1 | Already-seen lines: skip / speed up | skipped (your call) |
+| 5.2 | Cast export/import | skipped (your call) |
 
 ## Completed changes
 
@@ -236,10 +236,92 @@ Tests: `tests/test_diagnostics.py` (redaction cases, log statistics, resources n
 raise, a report saved from a real window contains no names, dialogue, key or user
 folder).
 
+### 4.6 Mini-player redesign (the music-player reference)
+A compact card (430×148) with:
+- a grip and a close button
+- the speaker's avatar as "artwork"
+- name, mood pill, and a two-line excerpt with the current sentence highlighted
+- a control row that is always visible (it used to appear only on hover): reading
+  toggle (lit while reading), auto-advance, replay, a **round primary pause/resume
+  button** (inverted `TEXT`/`PANEL` tokens), stop, mute (lit when muted), open
+  VN Reader
+- a thin progress bar
+
+The interface is unchanged (`update_state`, `set_line`, `set_progress`, `place`,
+`set_shown`), and it is still capture-excluded. Checked by rendering in both themes.
+Tests: `tests/test_phase_c.py` (states, primary disabled when not reading, every
+button fires its action).
+
+### 4.x Bento stat cards (the system-monitor reference)
+New shared components: `StatCard` (an icon with a tracked uppercase label, an optional
+status chip, a big value with its unit, a sparkline or bar, a footnote), `Sparkline`
+and `ValueBar`. They are painted from tokens, with new QSS roles `statLabel`,
+`statValue`, `statUnit` and `statFoot`. The Games page shows four cards instead of six
+plain tiles:
+- Play time, with a 14-day sparkline and the session count
+- Lines read, with lines per hour
+- Streak, with a "Today" chip and the best streak
+- Story, as % with a progress bar
+
+Tests: `tests/test_games_ui.py` (card parts, clamping, chip, accessible name, paints).
+
+### Licence: gender-guesser (GPLv3) removed
+Character gender guessing no longer uses the GPLv3 `gender-guesser` package:
+- `app/name_data.py`: about 6,600 given names built from the US Social Security
+  baby-name records (public domain), listed only when at least 80 % of uses are one
+  sex.
+- `app/voices.py`: VN Reader's own list of common European, Slavic, Arabic, South
+  Asian and East Asian names; a Western "-a/-ah is female" ending rule with male
+  exceptions (Luca, Nikita, Noah…); role words that carry no gender are skipped
+  ("Bishop Mara" → Mara); "man/guy" and "woman" words.
+- Removed from `requirements.txt`, and excluded in `vn_reader.spec` so it is never
+  bundled even while still installed in `.venv`.
+
+Measured on your 127 cast members with a known gender: 113 right, 6 wrong, 8 unknown
+(old library: 116 right, 6 wrong, 5 unknown). Same number of wrong guesses; the extra
+"unknowns" are honest cases (Morgan, Ain, Captain Kozlov), where the existing
+heuristics and your own choice decide. Some "wrong" ones are noise in the stored data
+("Some guy" and "Young man" are stored as female).
+
+### Cover-art library (the game-launcher reference)
+- Games in the library are **cover cards**: the game's own menu art (Ren'Py
+  `game/gui/main_menu.png` or `game_menu.png`, read only), a dark scrim, the title and
+  status in `ON_ACCENT`, "Game hook" / "Folder missing" badges, and an accent ring on
+  the selected game. Games without art get a gradient made from the accent colour,
+  turned by the name.
+- `app/covers.py` keeps a 480×270 JPEG in `covers\` next to `settings.json`, made in a
+  worker thread once per run. It **survives the game folder being deleted** for a new
+  version, and follows renames and merges.
+- The selected game's page shows the art as a 170 px banner.
+
+Tests: `tests/test_covers.py`.
+
+### Read page: the line card
+The current-line card has a subtle diagonal glow: `theme.mix(CARD, ACCENT, 6–11 %)` →
+`CARD`, so it follows the accent and both themes. There is deliberately no drop shadow:
+a Qt graphics effect re-renders the card on every sentence highlight.
+
 ## Outstanding / out of scope for now
 
 CosyVoice routing, LICENSE, audiobook export, choice-menu reading, preparing every
 character's voice, translation mode, other engines, multilingual PaddleOCR, Mica.
+
+### 3.2 MainWindow split by responsibility
+Measured first: the game methods alone (435 lines) call back into 16 other window
+methods (`_toast`, `_status_msg`, `_load_game`, …), so "controller objects with
+injected callbacks" would have been a new layer with no real decoupling. Instead each
+responsibility moved **verbatim** (an AST-driven script: exact line ranges, imports
+pruned per module) into a mixin under `app/ui/window/`, and `MainWindow` inherits them.
+Method names, behaviour and every test are unchanged.
+
+| File | What | Lines |
+|---|---|---|
+| `app/ui/main_window.py` | window lifecycle, shell/page wiring, status bar, shortcuts, settings glue | 4,384 → 2,697 |
+| `window/reading.py` (`ReadingMixin`) | OCR/hook line pipeline, look-ahead, skip detection, speaking | 584 |
+| `window/games.py` (`GamesMixin`) | library, folders and new versions, hook, script loading | 519 |
+| `window/voices.py` (`VoicesMixin`) | Cast and Voices page handlers, previews, mood demo | 448 |
+| `window/floating.py` (`FloatingMixin`) | bubble / mini-player, tray | 118 |
+| `window/common.py` | `asset_path`, `iso_lang` (re-exported by `main_window`) | 17 |
 
 ### 3.7 Third-party notices
 `THIRD_PARTY_NOTICES.md` lists the bundled assets and every bundled Python package with

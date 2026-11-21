@@ -918,3 +918,120 @@ def toggle_switch(text: str = "", checked: bool = False, tip: str = "", slot=Non
     if slot:
         c.toggled.connect(slot)
     return c
+
+
+# ---------------------------------------------------------------- stat cards
+class Sparkline(QWidget):
+    """A small bar chart (e.g. play time per day): the newest bar on the right, the
+    highest in full accent and the rest fainter. Painted from theme tokens."""
+
+    def __init__(self, values: list[float] | None = None, height: int = 34):
+        super().__init__()
+        self.setFixedHeight(height)
+        self.values: list[float] = []
+        self.set_values(values or [])
+
+    def set_values(self, values: list[float]) -> None:
+        self.values = [max(0.0, float(v)) for v in values]
+        self.update()
+
+    def paintEvent(self, _e):
+        if not self.values:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        n, top = len(self.values), max(self.values) or 1.0
+        gap = 3.0
+        bw = max(2.0, (self.width() - gap * (n - 1)) / n)
+        h = self.height()
+        for i, v in enumerate(self.values):
+            x = i * (bw + gap)
+            bh = max(2.0, (h - 2) * v / top) if v > 0 else 2.0
+            col = QColor(theme.ACCENT if v > 0 else theme.BORDER)
+            if v > 0:
+                col.setAlphaF(0.45 + 0.55 * v / top)
+            p.setPen(Qt.NoPen)
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(x, h - bh, bw, bh), 1.5, 1.5)
+
+
+class ValueBar(QWidget):
+    """A thin rounded progress bar (story progress, memory used)."""
+
+    def __init__(self, value: float = 0.0, height: int = 6, role: str = "ACCENT"):
+        super().__init__()
+        self.setFixedHeight(height)
+        self.role = role
+        self.value = 0.0
+        self.set_value(value)
+
+    def set_value(self, v: float) -> None:
+        self.value = max(0.0, min(1.0, float(v)))
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(0, 0, self.width(), self.height())
+        rad = self.height() / 2
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.BORDER))
+        p.drawRoundedRect(r, rad, rad)
+        if self.value > 0:
+            p.setBrush(QColor(getattr(theme, self.role, theme.ACCENT)))
+            p.drawRoundedRect(QRectF(0, 0, max(self.height(), r.width() * self.value),
+                                     self.height()), rad, rad)
+
+
+class StatCard(QFrame):
+    """A bento card for one number: a small uppercase label with an icon, an optional
+    status chip, the big value with its unit, an optional sparkline or bar, and a
+    footnote. Like a system monitor's tiles."""
+
+    def __init__(self, icon: str, caption: str, value: str, unit: str = "", *,
+                 chip: str = "", chip_tone: str = "", foot: str = "",
+                 spark: list[float] | None = None, progress: float | None = None,
+                 tip: str = ""):
+        super().__init__()
+        self.setObjectName("card")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        ic = QLabel()
+        ic.setPixmap(theme.icon(icon, "TEXT_3", 13).pixmap(13, 13))
+        top.addWidget(ic)
+        self.lbl_caption = label(caption.upper(), "statLabel")
+        top.addWidget(self.lbl_caption)
+        top.addStretch(1)
+        self.chip = label(chip, "pill")
+        if chip_tone:
+            self.chip.setProperty("tone", chip_tone)
+        self.chip.setVisible(bool(chip))
+        top.addWidget(self.chip)
+        lay.addLayout(top)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.lbl_value = label(value, "statValue")
+        row.addWidget(self.lbl_value, 0, Qt.AlignBottom)
+        self.lbl_unit = label(unit, "statUnit")
+        self.lbl_unit.setVisible(bool(unit))
+        row.addWidget(self.lbl_unit, 0, Qt.AlignBottom)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.spark = None
+        self.bar = None
+        if spark is not None:
+            self.spark = Sparkline(spark)
+            lay.addWidget(self.spark)
+        elif progress is not None:
+            self.bar = ValueBar(progress)
+            lay.addWidget(self.bar)
+        lay.addStretch(1)
+        self.lbl_foot = label(foot, "statFoot", wrap=True)
+        self.lbl_foot.setVisible(bool(foot))
+        lay.addWidget(self.lbl_foot)
+        self.setAccessibleName(f"{caption}: {value} {unit}".strip())
+        if tip:
+            self.setToolTip(tip)

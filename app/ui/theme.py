@@ -426,6 +426,16 @@ def _qss_images() -> dict[str, str]:
     return out
 
 
+def mix(a: str, b: str, t: float) -> str:
+    """Colour a moved t (0..1) of the way towards colour b, as #rrggbb (tokens in,
+    a token-derived colour out)."""
+    ca, cb = QColor(a), QColor(b)
+    f = max(0.0, min(1.0, t))
+    return QColor(round(ca.red() + (cb.red() - ca.red()) * f),
+                  round(ca.green() + (cb.green() - ca.green()) * f),
+                  round(ca.blue() + (cb.blue() - ca.blue()) * f)).name()
+
+
 def build_qss() -> str:
     im = _qss_images()
     light = MODE == "light"
@@ -437,6 +447,7 @@ def build_qss() -> str:
     item_pad = "4px 8px" if compact else "7px 10px"
     nav_pad = "5px 10px" if compact else "7px 10px"
     warn_soft = "rgba(217, 119, 6, 0.10)" if light else "rgba(245, 158, 11, 0.12)"
+    hero_tint = mix(CARD, ACCENT, 0.06 if light else 0.11)   # the line card's glow
     return f"""
 * {{ font-family: "{SANS}"; font-size: {FS_SM}px; color: {TEXT}; outline: none; }}
 QMainWindow, QDialog {{ background: {BG}; }}
@@ -686,8 +697,9 @@ QLabel#stepNum[state="current"] {{ background: {ACCENT}; color: {ON_ACCENT}; }}
 QLabel#stepNum[state="done"] {{ background: {ACCENT_SOFT}; color: {ACCENT}; }}
 
 /* ---- now playing ---- */
-QFrame#nowCard {{ background: {CARD}; border: 1px solid {card_border};
-    border-radius: {RADIUS_LG}px; }}
+QFrame#nowCard {{ border: 1px solid {card_border}; border-radius: {RADIUS_LG}px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {hero_tint},
+                                stop:0.6 {CARD}, stop:1 {CARD}); }}
 QFrame#nowCard QLabel#dialogue {{ font-size: {FS_READ}px; }}
 
 /* ---- named pieces (formerly inline styles) ---- */
@@ -695,6 +707,10 @@ QLabel#strong {{ font-weight: 600; }}
 QLabel#strong[tone="ok"] {{ color: {OK}; }}
 QLabel#headline {{ font-size: {FS_MD}px; font-weight: 600; letter-spacing: -0.1px; }}
 QLabel#stat {{ font-size: {FS_XL}px; font-weight: 600; color: {TEXT}; letter-spacing: -0.3px; }}
+QLabel#statLabel {{ font-size: {FS_XS}px; font-weight: 600; color: {TEXT_2}; letter-spacing: 1.2px; }}
+QLabel#statValue {{ font-size: {FS_XL + 6}px; font-weight: 600; color: {TEXT}; letter-spacing: -0.6px; }}
+QLabel#statUnit {{ font-size: {FS_SM}px; color: {TEXT_2}; }}
+QLabel#statFoot {{ font-size: {FS_XS}px; color: {TEXT_3}; }}
 QLabel#body {{ color: {TEXT}; }}
 QLabel#areaDot[area="name"] {{ color: {NAME}; }}
 QLabel#areaDot[area="dialogue"] {{ color: {DIALOGUE}; }}
