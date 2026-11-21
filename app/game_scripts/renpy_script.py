@@ -45,13 +45,20 @@ class Script:
         c = self.chars.get(tag)
         return c.name if c else ""
 
-    def next_line(self, line_id: str) -> ScriptLine | None:
-        """The dialogue line written after this one in the same file (the likely next
-        line; menus and jumps can lead elsewhere)."""
+    def _index(self) -> dict[str, int]:
         idx = getattr(self, "_pos", None)
         if idx is None:
             idx = self._pos = {ln.id: i for i, ln in enumerate(self.lines)}
-        i = idx.get(line_id)
+        return idx
+
+    def line(self, line_id: str) -> ScriptLine | None:
+        i = self._index().get(line_id)
+        return None if i is None else self.lines[i]
+
+    def next_line(self, line_id: str) -> ScriptLine | None:
+        """The dialogue line written after this one in the same file (the likely next
+        line; menus and jumps can lead elsewhere)."""
+        i = self._index().get(line_id)
         if i is None or i + 1 >= len(self.lines):
             return None
         nxt = self.lines[i + 1]
@@ -222,20 +229,104 @@ class Matcher:
         return Match(ln, self.script.speaker(ln.tag), fill_vars(ln.text, text), best_score, sure)
 
 
+def _var_values(script_text: str, seen_text: str) -> list[str] | None:
+    """What stands in place of each [variable] of script_text in seen_text (found by
+    aligning the two texts, so slips elsewhere don't matter); None if one can't be
+    placed."""
+    marked = _VAR.sub("\x01", script_text)
+    seen = seen_text.strip()
+    sm = difflib.SequenceMatcher(None, marked, seen, autojunk=False)
+    vals = []
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        n = marked.count("\x01", i1, i2)
+        for _ in range(n):
+            vals.append(seen[j1:j2].strip() if op != "equal" and n == 1 else "")
+    return None if any(not v for v in vals) else vals
+
+
 def fill_vars(script_text: str, ocr_text: str) -> str:
     """The script text with each [variable] replaced by what the OCR saw in its place
     (found by aligning the two texts, so OCR slips elsewhere don't matter)."""
     if not _VAR.search(script_text):
         return script_text
-    marked = _VAR.sub("", script_text)
-    ocr = ocr_text.strip()
-    sm = difflib.SequenceMatcher(None, marked, ocr, autojunk=False)
-    vals = []
-    for op, i1, i2, j1, j2 in sm.get_opcodes():
-        for _ in range(marked.count("", i1, i2)):
-            vals.append(ocr[j1:j2].strip() if op != "equal" and marked.count("", i1, i2) == 1
-                        else "")
-    if any(not v for v in vals):
+    vals = _var_values(script_text, ocr_text)
+    if vals is None:
         return ocr_text            # couldn't place a variable: the OCR text is safer
     it = iter(vals)
     return _VAR.sub(lambda _m: next(it), script_text)
+
+
+class Learned:
+    """What the game showed for things the script leaves open, learned from the game
+    hook's exact lines: the name of a character whose name is a variable
+    (`define mc = Character("[player]")`) and the values of [variables] in dialogue.
+    Lets the next lines be prepared ahead even for such characters (often the hero).
+
+    A tag or variable seen with two different values is not trusted any more (one
+    Character used for several people, a variable that changes): a wrong guess would
+    only waste a request, but it would never help either."""
+
+    def __init__(self, data: dict | None = None):
+        data = data if isinstance(data, dict) else {}
+        self.names: dict[str, str] = {str(k): str(v) for k, v in
+                                      (data.get("names") or {}).items()}
+        self.vars: dict[str, str] = {str(k): str(v) for k, v in
+                                     (data.get("vars") or {}).items()}
+        self.unsure: set[str] = {str(x) for x in (data.get("unsure") or [])}
+
+    def to_dict(self) -> dict:
+        return {"names": dict(self.names), "vars": dict(self.vars),
+                "unsure": sorted(self.unsure)}
+
+    def _put(self, table: dict, key: str, value: str, unsure_key: str) -> bool:
+        if unsure_key in self.unsure or not value:
+            return False
+        old = table.get(key)
+        if old is None:
+            table[key] = value
+            return True
+        if old != value:
+            del table[key]
+            self.unsure.add(unsure_key)
+            return True
+        return False
+
+    def learn(self, script: Script, line_id: str, who: str, text: str) -> bool:
+        """A line the game showed (hook). True when something new was learned."""
+        ln = script.line(line_id)
+        if ln is None:
+            return False
+        changed = False
+        who = (who or "").strip()
+        if ln.tag and not script.speaker(ln.tag) and who:
+            changed |= self._put(self.names, ln.tag, who, "tag:" + ln.tag)
+        if text and _VAR.search(ln.text):
+            vals = _var_values(ln.text, text)
+            if vals is not None:
+                it = iter(vals)
+                filled = _VAR.sub(lambda _m: next(it), ln.text)
+                if filled.split() != text.split():      # not exactly this line: no guess
+                    vals = None
+            if vals is not None:
+                for var, val in zip(_VAR.findall(ln.text), vals):
+                    if len(val) <= 40:                  # a name or a word, not a sentence
+                        changed |= self._put(self.vars, var, val, "var:" + var)
+        return changed
+
+    def speaker(self, script: Script, tag: str) -> str:
+        """Display name for a tag, from the script or learned ("" = still unknown)."""
+        return script.speaker(tag) or self.names.get(tag, "")
+
+    def fill(self, text: str) -> str | None:
+        """The text with every [variable] filled from what was learned, or None when
+        one isn't known yet."""
+        missing = []
+
+        def sub(m):
+            v = self.vars.get(m.group(0))
+            if v is None:
+                missing.append(m.group(0))
+                return m.group(0)
+            return v
+        out = _VAR.sub(sub, text)
+        return None if missing else out

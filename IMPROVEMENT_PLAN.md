@@ -59,7 +59,7 @@ Source: `%APPDATA%\VNReader` logs, 16–21 Nov 2026 sessions, `python tools/log_
 | 0.1 | Baseline tests + commit game-versions work | done (`3b90e94`) |
 | 0.2 | `tools/log_stats.py` | done |
 | 0.3 | Stall sampler: stall warnings name the code that blocked | done |
-| 2.1 | Look-ahead for variable-named speakers | |
+| 2.1 | Look-ahead for variable-named speakers | done |
 | 2.2 | Coalesce voice-ready card refreshes | |
 | 2.3 | Blocking work off the UI thread | |
 | 2.4 | Reference QA calibration | |
@@ -80,6 +80,23 @@ watchdog) and samples the UI thread's stack while it is stuck. A stall is now lo
 `UI stall 812ms (the window didn't respond) in ui.main_window._refresh_ready:3364 < …`.
 The last 50 stalls are kept in `perf.recent_stalls` for diagnostics.
 Tests: `tests/test_perf.py` (sampler names the blocking function; message format).
+
+### 2.1 Look-ahead for characters whose name is a variable
+`renpy_script.Learned` remembers, from the game hook's exact lines only, the name the
+game showed for a `Character("[player]")`-style tag and the values of `[variables]`
+in dialogue (only when the filled script line equals the shown text exactly). A tag or
+variable seen with two values is no longer trusted. It is saved per game
+(`games[g]["script_learned"]`), so it survives restarts. `_ahead_line` uses it, and a
+line it can't predict is skipped instead of ending the look-ahead.
+
+| Measure (Eden, 194 logged hook transitions replayed against the real script) | Before | After |
+|---|---|---|
+| Next line in the look-ahead set | 55.7 % | **95.9 %** |
+| Learned | - | mc → Orion, gi → Gianna, rav → Ravena, yu → Yuki |
+
+The live "made now" share still has to be confirmed in a real session with
+`tools/log_stats.py --since <time>`.
+Tests: `tests/test_hook_prefetch.py` (learning, untrusted tags, the hero case end to end).
 
 ## Outstanding / out of scope for now
 

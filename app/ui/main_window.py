@@ -21,7 +21,7 @@ from .. import applog, emotion, latency, name_colour, perf, text_fixes, voices, 
 from ..skip_gate import SkipGate
 from ..game_scripts import detect as game_detect
 from ..game_scripts import renpy_hook
-from ..game_scripts.renpy_script import Matcher, load_folder
+from ..game_scripts.renpy_script import Learned, Matcher, load_folder
 from ..playtime import PlayClock, PlayLog, fmt_duration
 from ..sources.hook_source import HookSource
 from ..audio.player import Player
@@ -226,6 +226,7 @@ class MainWindow(QMainWindow):
         # Text straight from the game: the Ren'Py hook, or the script files + OCR.
         self._matcher: Matcher | None = None
         self._matcher_game = ""
+        self._learned = Learned()          # names/[variables] the script leaves open
         self._hook_live = False
         self.hook = HookSource(self.bridge.hook_line.emit, self.bridge.hook_live.emit,
                                port=int(os.environ.get("VNR_HOOK_PORT") or renpy_hook.PORT))
@@ -1997,7 +1998,29 @@ class MainWindow(QMainWindow):
         if extra.get("odd") or looks_wrong(name):
             self._hook_name_by_ocr(text, line_id, extra)
             return
+        self._learn_script_line(name, text, line_id)
         self._speak_hook_line(name, text, line_id, extra)
+
+    def _learn_script_line(self, who: str, text: str, line_id: str):
+        """Remember what the game showed for names and [variables] its script leaves
+        open (only from the hook's exact lines, never from OCR), so lines of e.g. a
+        hero whose name the player typed can be prepared ahead too."""
+        if self._matcher is None or self._matcher_game != self.game:
+            return
+        lid = line_id[5:] if line_id.startswith("game/") else line_id
+        learned = getattr(self, "_learned", None)
+        if learned is None:
+            learned = self._learned = Learned()
+        try:
+            changed = learned.learn(self._matcher.script, lid, who, text)
+        except Exception as e:                       # never let a guess break reading
+            applog.warn("hook", f"couldn't learn from the line: {e}")
+            return
+        if changed:
+            gi = self.cfg.settings.games.get(self.game)
+            if gi is not None:
+                gi["script_learned"] = learned.to_dict()
+                self.cfg.save_soon()
 
     def _speak_hook_line(self, name: str, text: str, line_id: str, extra: dict):
         name, hint = self._speaker_tag(name)          # "X (thinking)" -> X, thought
@@ -2033,7 +2056,7 @@ class MainWindow(QMainWindow):
                 nxt = self._matcher.script.next_line(cur)
             except Exception:
                 return
-            if nxt is None or "[" in nxt.text:             # [variables] filled in later
+            if nxt is None:
                 return
             cur = nxt.id
             line = self._ahead_line(nxt)
@@ -2049,17 +2072,23 @@ class MainWindow(QMainWindow):
                                  f": {line.speaker} | {applog.short(line.text, 60)!r}")
 
     def _ahead_line(self, nxt):
-        """The Line a script line would be spoken as, or None (a speaker the game names
-        later, narration with the narrator off, a character not met yet)."""
-        name = self._matcher.script.speaker(nxt.tag) if nxt.tag else NARRATOR
+        """The Line a script line would be spoken as, or None (a speaker or [variable]
+        the game hasn't shown yet, narration with the narrator off, a character not met
+        yet)."""
+        learned = getattr(self, "_learned", None) or Learned()
+        script = self._matcher.script
+        name = learned.speaker(script, nxt.tag) if nxt.tag else NARRATOR
         if not name:                                       # a name the game sets later
+            return None
+        text = learned.fill(nxt.text)                      # [variables] seen before
+        if text is None:
             return None
         if name == NARRATOR and not self.cfg.settings.read_narrator:
             return None
         name, hint = self._speaker_tag(name)
-        if name not in self.cfg.characters(self.game) or self._not_read(name, nxt.text):
+        if name not in self.cfg.characters(self.game) or self._not_read(name, text):
             return None
-        return self._make_line(name, nxt.text, hint)
+        return self._make_line(name, text, hint)
 
     # ---- quiet time: voices made before they're needed ----
     def _start_voice_prep(self):
@@ -2252,6 +2281,7 @@ class MainWindow(QMainWindow):
         if game != self.game:
             return
         self._matcher, self._matcher_game = matcher, game
+        self._learned = Learned(self.cfg.game_info(game).get("script_learned"))
         self._seed_script_colours()
         self._start_voice_prep()
         self._update_source_chip()
