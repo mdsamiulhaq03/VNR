@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFormLayout, QHBoxLayout
                                QVBoxLayout, QWidget)
 
 from .. import voices
-from ..presets import CATEGORIES, best_for, category_of
+from ..presets import CATEGORIES, VIBE_SAMPLES, best_for, category_of, close_to
 from ..voice_bank import VIBES
 from . import theme
 from PySide6.QtGui import QColor, QFont, QIcon
@@ -334,6 +334,11 @@ class PresetCard(QWidget):
     delete = Signal(str)
     open_character = Signal(str)         # a "Used by" chip: open that character in Cast
     retry = Signal(str)
+    favorite = Signal(str, bool)
+    use_for = Signal(str, object)        # preset id, global position: pick a character
+    prepare = Signal(str)                # make this voice now (quiet time)
+
+    SPEEDS = [0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15]
 
     def __init__(self, p: dict):
         super().__init__()
@@ -364,6 +369,11 @@ class PresetCard(QWidget):
         self.ed_name.editingFinished.connect(
             lambda: self._emit({"name": self.ed_name.text().strip() or "Voice"}))
         top.addWidget(self.ed_name, 1)
+        self.b_fav = icon_button("star", "Favourite: ★ voices are one click away "
+                                 "(Voices → ★ Favourites, and first in the voice picker)",
+                                 checkable=True)
+        self.b_fav.toggled.connect(lambda on: self._loading or self.favorite.emit(self.pid, on))
+        top.addWidget(self.b_fav)
         top.addWidget(icon_button("sparkles", "Different person, same settings (the dice)",
                                   lambda: self.reroll.emit(self.pid)))
         top.addWidget(icon_button("copy", "Duplicate this voice",
@@ -396,6 +406,33 @@ class PresetCard(QWidget):
         self.meter = LevelMeter(14)
         pv.addWidget(self.meter)
         lay.addLayout(pv)
+        act = QHBoxLayout()
+        act.setSpacing(8)
+        self.b_use = button("Use for…", "users", tip="Give this voice to a character of the "
+                            "current game (their other settings stay)")
+        self.b_use.clicked.connect(lambda: self.use_for.emit(
+            self.pid, self.b_use.mapToGlobal(self.b_use.rect().bottomLeft())))
+        act.addWidget(self.b_use)
+        self.b_prepare = button("Prepare voice", "wand-sparkles", "ghost",
+                                tip="Make this voice in VoiceStudio now (in quiet time), so "
+                                    "its first line starts at once",
+                                slot=lambda: self.prepare.emit(self.pid))
+        act.addWidget(self.b_prepare)
+        act.addStretch(1)
+        lay.addLayout(act)
+
+        # Personality: what she's like, how she sounds, what the engine can really do
+        lay.addWidget(section("Personality"))
+        self.lbl_personality = label("", "", wrap=True)
+        lay.addWidget(self.lbl_personality)
+        self.lbl_sound = label("", "muted", wrap=True)
+        lay.addWidget(self.lbl_sound)
+        self.lbl_sample = label("", "footnote", wrap=True)
+        lay.addWidget(self.lbl_sample)
+        self.lbl_backend = label("", "footnote", wrap=True)
+        lay.addWidget(self.lbl_backend)
+        self.lbl_close = label("", "footnote", wrap=True)
+        lay.addWidget(self.lbl_close)
 
         lay.addWidget(Callout("Every character using this voice changes with it. The dice "
                               "keeps these settings but picks a different person."))
@@ -427,9 +464,16 @@ class PresetCard(QWidget):
         g_box = QWidget()
         g_box.setObjectName("transparent")
         g_box.setLayout(g_lay)
+        self.cb_speed = shrinkable(QComboBox())
+        for v in self.SPEEDS:
+            self.cb_speed.addItem("Normal" if v == 1.0 else f"{v:g}×", v)
+        self.cb_speed.setToolTip("How fast this voice talks (every character using it; a "
+                                 "character's own speed on the Cast page adds to it)")
+        self.cb_speed.currentIndexChanged.connect(
+            lambda _=0: self._emit({"speed": self.cb_speed.currentData()}))
         fields = [("Gender", g_box), ("Category", self.cb_cat), ("Best for", self.ed_best),
                   ("Age", self.cb_age), ("Pitch", self.cb_pitch), ("Accent", self.cb_accent),
-                  ("Style", self.cb_style), ("Vibe", self.cb_vibe)]
+                  ("Style", self.cb_style), ("Vibe", self.cb_vibe), ("Speed", self.cb_speed)]
         for text, w in fields:
             grid.add(_field(text, w))
         for cb, key in ((self.cb_age, "age"), (self.cb_pitch, "pitch"),
@@ -500,9 +544,37 @@ class PresetCard(QWidget):
         self.b_retry.setVisible(status == "failed")
         note = p.get("note") or ""
         self.lbl_note.setText(voices.instruct(p) + (f"  ·  {note}" if note else ""))
+        i = self.cb_speed.findData(float(p.get("speed") or 1.0))
+        self.cb_speed.setCurrentIndex(i if i >= 0 else self.cb_speed.findData(1.0))
+        self.b_fav.setChecked(bool(getattr(self, "fav", False)))
+        self.b_fav.setIcon(theme.icon("star", "WARN" if self.b_fav.isChecked() else "TEXT_2",
+                                      16, active="WARN"))
+        self.lbl_personality.setText(note or "Your own voice.")
+        speed = float(p.get("speed") or 1.0)
+        pace = ("normal pace" if abs(speed - 1) < 0.01 else
+                f"{'slower' if speed < 1 else 'faster'} pace ({speed:g}×)")
+        self.lbl_sound.setText(", ".join(x for x in (p.get("texture"), nice_pitch(p), pace)
+                                         if x).capitalize())
+        sample = VIBE_SAMPLES.get(p.get("vibe") or "")
+        self.lbl_sample.setText(f"Sample: “{sample}”" if sample else "")
+        self.lbl_sample.setVisible(bool(sample))
+        backend = getattr(self, "backend", "") or "VoiceStudio"
+        self.lbl_backend.setText(f"Made by {backend}: one saved voice, reused for every "
+                                 "line. Without VoiceStudio a Windows voice of the same "
+                                 "gender reads instead.")
+        near = close_to(p, getattr(self, "all_presets", []) or [])
+        self.lbl_close.setText(f"Sounds close to {', '.join(near)}: same delivery and "
+                               "accent, one setting apart. Listen to both before choosing."
+                               if near else "")
+        self.lbl_close.setVisible(bool(near))
+        self.b_prepare.setVisible(status in ("", "failed"))
         if used is not None:
             self.set_used(used)
         self._loading = False
+
+
+def nice_pitch(p: dict) -> str:
+    return (p.get("pitch") or "").replace(" pitch", " voice")
 
 
 def _field(text: str, w: QWidget) -> QWidget:
@@ -538,16 +610,42 @@ class PresetsView(QWidget):
     reset = Signal()
     retry = Signal(str)
     open_character = Signal(str)
+    favorite = Signal(str, bool)
+    use_for = Signal(str, object)
+    prepare = Signal(str)
+
+    # The library's filter chips: All, the five female groups, male, narrator, ★
+    FILTERS = [("all", "All")] + [(c["key"], c["title"]) for c in CATEGORIES
+                                  if c["gender"] == "female"] + \
+        [("male", "Male"), ("narrator", "Narrator"), ("fav", "★ Favourites")]
 
     def __init__(self):
         super().__init__()
         self.setObjectName("page")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.md = MasterDetail("Search voices", ("audio-lines", "Pick a voice",
-                                                "Choose a preset on the left to edit it."))
-        self.md.setSizes([330, 700])           # room for the status badges
+        self.md = MasterDetail("Search: name, personality, 'tsundere', 'breathy'…",
+                               ("audio-lines", "Pick a voice",
+                                "Choose a voice on the left to hear it and edit it."))
+        self.md.setSizes([340, 700])           # room for the status badges
         lay.addWidget(self.md)
+        self.favorites: set[str] = set()
+        self.backend = ""                      # "VoiceStudio · OmniVoice"
+        self.filter = "all"
+        chips = QWidget()
+        chips.setObjectName("transparent")
+        flow = FlowLayout(chips, spacing=4)
+        self.filter_chips = {}
+        for key, title in self.FILTERS:
+            c = chip(title.replace("&", "&&"), checkable=True,       # (& is a mnemonic)
+                     tip=f"Show {title.lower()} voices" if key != "all"
+                     else "Show every voice", slot=lambda _=False, k=key: self.set_filter(k))
+            c.setAccessibleName(title)
+            self.filter_chips[key] = c
+            flow.addWidget(c)
+        self.filter_chips["all"].setChecked(True)
+        self.md.left_layout.insertWidget(1, chips)
+        self.md.key_filter = self._keep
         self.cards: dict[str, PresetCard] = {}
         self._presets: dict[str, dict] = {}
         self._status: dict[str, str] = {}
@@ -564,6 +662,41 @@ class PresetsView(QWidget):
                    button("Reset to built-in", "rotate-ccw", "danger",
                           "Replace every voice with the built-in set (asks first)",
                           slot=self.reset.emit))
+
+    def set_filter(self, key: str):
+        self.filter = key
+        for k, c in self.filter_chips.items():
+            c.setChecked(k == key)
+        self.md.refilter()
+
+    def _keep(self, pid) -> bool:
+        p = self._presets.get(pid)
+        if p is None or self.filter == "all":
+            return True
+        if self.filter == "fav":
+            return pid in self.favorites
+        cat = category_of(p)
+        if self.filter == "male":
+            return p.get("gender") == "male" and cat != "narrator"
+        return cat == self.filter
+
+    def set_favorites(self, favs):
+        self.favorites = set(favs or [])
+        for pid, star in getattr(self, "_stars", {}).items():
+            star.blockSignals(True)
+            star.setChecked(pid in self.favorites)
+            star.blockSignals(False)
+            self._paint_star(star, pid in self.favorites)
+        for pid, card in self.cards.items():
+            card.fav = pid in self.favorites
+            card.update_preset(self._presets[pid], self._status_of(pid))
+        if self.filter == "fav":
+            self.md.refilter()
+
+    @staticmethod
+    def _paint_star(b, on: bool):
+        b.setIcon(theme.icon("star", "WARN" if on else "TEXT_3", 14, active="WARN"))
+        b.setToolTip("Remove from favourites" if on else "Add to favourites")
 
     def _new_like_current(self):
         p = self._presets.get(self.md.current() or "")
@@ -582,7 +715,18 @@ class PresetsView(QWidget):
         ic.setToolTip("Male voice" if g == "male" else "Female voice")
         sub = (f"{nice(p.get('age', ''))}, {nice(p.get('pitch', '')).lower()}, "
                f"{nice(p.get('accent', '').replace(' accent', '')) or 'any accent'}")
-        row = ListRow(p.get("name", ""), sub, "", ic)
+        row = ListRow(p.get("name", ""), p.get("note") or sub, "", ic)
+        if p.get("note"):
+            row.s.setToolTip(sub)
+        star = icon_button("star", "Add to favourites", checkable=True, size=14)
+        on = p["id"] in self.favorites
+        star.setChecked(on)
+        self._paint_star(star, on)
+        star.toggled.connect(lambda v, pid=p["id"]: self.favorite.emit(pid, v))
+        if not hasattr(self, "_stars"):
+            self._stars = {}
+        self._stars[p["id"]] = star
+        row.trail.addWidget(star)
         text, tone, tip = STATUS.get(status, STATUS[""])
         badge = label(text, "pill")
         set_tone(badge, tone)
@@ -605,6 +749,8 @@ class PresetsView(QWidget):
         self.md.clear_all()
         self.cards.clear()
         self._presets.clear()
+        self._stars = {}
+        self._all = list(presets)
         for c in CATEGORIES:
             items = [p for p in presets if category_of(p) == c["key"]]
             if not items:
@@ -616,12 +762,20 @@ class PresetsView(QWidget):
                 self.md.add(p["id"], self._row(p, st),
                             lambda pid=p["id"]: self._card(pid),
                             f"{p.get('name', '')} {p.get('note', '')} {p.get('accent', '')} "
-                            f"{c['title']} {' '.join(best_for(p))}".lower())
+                            f"{p.get('texture', '')} {p.get('vibe', '')} {c['title']} "
+                            f"{' '.join(best_for(p))}".lower())
+        self.md.refilter()
         self.md.select(keep if keep in self._presets else (presets[0]["id"] if presets else None))
 
     def _card(self, pid: str) -> "PresetCard":
         p = self._presets[pid]
         card = PresetCard(p)
+        card.fav = pid in self.favorites
+        card.backend = self.backend
+        card.all_presets = getattr(self, "_all", [])
+        card.favorite.connect(self.favorite.emit)
+        card.use_for.connect(self.use_for.emit)
+        card.prepare.connect(self.prepare.emit)
         card.changed.connect(self.changed.emit)
         card.reroll.connect(self.reroll.emit)
         card.preview.connect(self.preview.emit)

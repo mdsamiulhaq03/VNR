@@ -108,6 +108,7 @@ class ReadingMixin:
         it, put it in History and speak it. Returns (speaker, text)."""
         name, text, _fixes = self._interpret(lines, boxes, info, count=True)
         self._last_ocr_ms = info.get("ocr_ms") if isinstance(info, dict) else None
+        self._last_ocr_score = info.get("ocr_score") if isinstance(info, dict) else None
         if not text:
             return name, ""
         name, hint = self._speaker_tag(name)
@@ -198,6 +199,7 @@ class ReadingMixin:
                 self.cfg.save_soon()
 
     def _speak_hook_line(self, name: str, text: str, line_id: str, extra: dict):
+        self._last_ocr_score = None             # the game sent it: no OCR, no confidence
         name, hint = self._speaker_tag(name)          # "X (thinking)" -> X, thought
         if name and extra.get("dyn") and self.cfg.absorb_broken(self.game, name):
             self._reload_characters()                 # a broken old record became `name`

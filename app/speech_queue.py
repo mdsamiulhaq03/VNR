@@ -77,6 +77,14 @@ def _char_speed(line: "Line") -> float:
         return 1.0
 
 
+def _voice_speed(line: "Line") -> float:
+    """The voice's own pace (a preset can talk slower or faster), 1.0 by default."""
+    try:
+        return max(0.7, min(1.3, float((line.design or {}).get("speed") or 1.0)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
 def _char_volume(line: "Line") -> float:
     """A character's own volume (Cast page), 1.0 by default."""
     try:
@@ -252,7 +260,7 @@ class SpeechQueue:
             if not d.spoken:                 # only stage directions: nothing to say
                 self._wait_played(line, gen)
                 continue
-            speed = self.speed_getter() * d.speed * _char_speed(line)
+            speed = self.speed_getter() * d.speed * _char_speed(line) * _voice_speed(line)
             override = (line.char or {}).get("voice_override") or ""
 
             profile_id = ""
@@ -443,7 +451,7 @@ class SpeechQueue:
         jobs = [self._prepared(engine, opts, _join(sentences, g), quick if c == 0 else None,
                                act)
                 for c, g in enumerate(groups if whole else groups[:1])]
-        speed = self.speed_getter() * d.speed * _char_speed(line)
+        speed = self.speed_getter() * d.speed * _char_speed(line) * _voice_speed(line)
 
         tier = tier or ("bg" if background else "")
         if tier != "idle":

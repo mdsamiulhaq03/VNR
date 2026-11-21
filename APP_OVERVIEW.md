@@ -168,6 +168,7 @@ app/
     player.py               gapless chunk player (one sounddevice stream), sentence tags
     effects.py              phone / radio sound effects (numpy FFT band-pass)
     split.py                cut one audio clip back into sentences at pauses
+    devices.py              follows Windows' default output (speakers <-> headphones)
   tts/
     base.py                 TTSEngine ABC, TTSError, TTSCancelled
     voicestudio.py          VoiceStudio HTTP client, one-request-at-a-time tiered queue
@@ -210,6 +211,7 @@ app/
     region_picker.py        full-screen overlay to drag a rectangle
     chat_head.py            floating "bubble" control over the game
     mini_player.py          floating mini-player strip over the game
+    subtitle_window.py      floating subtitles over the game (Ctrl+Shift+T)
     command_palette.py      Ctrl+K command palette
     shortcuts.py            F1 shortcuts sheet
     tray.py                 system tray icon
@@ -545,15 +547,32 @@ renamed or merged.
 
 ### 8.2 Presets (`app/presets.py`)
 
-`PRESETS_VERSION = 3`. 60 presets = 12 categories x 5: seductive, flirty, sweet, shy,
-mature, energetic, cool (female); lead, charming, commanding, rough (male); narrator
-(any). Each preset: `id` (`f-…`, `m-…`, `n-…`, user presets `u-<hex>`), `name`, `gender`,
-`age` (young adult / middle-aged / elderly), `pitch` (5 levels), `accent`
-(american/british/australian/canadian/indian/japanese/korean/chinese/russian/portuguese),
-`style` (`""` or `"whisper"`), `vibe` (picks the reference script), `seed`, `note`,
-`category`, `best_for`. `ROLES`/`ROLE_CATEGORY` map roles (girlfriend, boss, villain…) to
-categories. `VIBE_SAMPLES` and `sample_line(p)` give preview lines. Users can edit, add,
-duplicate and delete presets (Voices page).
+`PRESETS_VERSION = 3`. 80 presets in 10 categories. **Female** (55, the "casting
+studio"): romantic, seductive, mature, mysterious ("Strong & mysterious"), playful
+("Playful & expressive"). **Male**: lead, charming, commanding, rough. **Narrator**
+(any). The original 60 plus 20 adult female personalities (Aria, Momo, Clara, Isabella,
+Lilith, Mia, Morgana, Roxy, Kaede, Eleanor, Miriam, Victoria, Shiori, Akane, Nyx,
+Lucrezia, Hikari, Jess, Karin, Celeste).
+
+Each preset has:
+- `id` (`f-…`, `m-…`, `n-…`, user presets `u-<hex>`), `name`, `gender`.
+- `age` (young adult / middle-aged / elderly), `pitch` (5 levels), `accent`
+  (american/british/australian/canadian/indian/japanese/korean/chinese/russian/portuguese),
+  `style` (`""` or `"whisper"`).
+- `vibe`: picks the reference script, which is the personality the clone copies.
+  There are 23 vibes in `voice_bank.VIBE_SCRIPTS`, including romantic, caring, teasing,
+  onee, elegant, noble, kuudere, tsundere, mysterious, villainess, tomboy, jealous and
+  dramatic.
+- `seed`, `note` (the personality), `category`, `best_for`.
+- Optionally `speed` (the voice's own pace, 0.7–1.3, multiplied into playback, not
+  part of the voice key) and `texture` (how she sounds).
+
+The old female group keys (sweet, shy, flirty, cool, energetic) still resolve through
+`LEGACY_CATEGORY` / `category_of`. `distinct_problems()` must stay empty: no two
+presets share gender, age, pitch, accent, style and vibe (the only things the engine
+varies). `close_to(p)` lists voices one setting apart. `ROLES`/`ROLE_CATEGORY` map roles
+to categories, and `VIBE_SAMPLES` / `sample_line(p)` give preview lines. Users can edit,
+add, duplicate, ★ favourite (`favorite_presets`) and delete presets on the Voices page.
 
 On load (`Config._load`): settings from an older `PRESETS_VERSION` get the whole set
 replaced and every character re-assigned (`_replace_presets`, user `voice_override`s
@@ -930,18 +949,19 @@ when writing `vs_voice_bank`.
 `TabsAdapter` (lets old code call `self.tabs.setCurrentIndex(i)`). An **inspector** panel
 on the right of the Read page (Ctrl+I, resizable, width saved).
 
-Pages (`MainWindow.PAGES`, index = tab index):
+Pages (stack index) and the tabs inside them. Shortcuts kept their old numbers.
+`MainWindow.PAGES` lists `(title, icon, shortcut, content attribute)`; switch with
+`tabs.setCurrentWidget(view)`, never an index. `TabsAdapter.register(view, page,
+inner=(stack, i))` reveals a tab inside a page.
 
 | # | Page | Shortcut | Module |
 |---|---|---|---|
-| 0 | Read | Ctrl+1 | built in `main_window._build_read_page` + `dashboard.py` |
-| 1 | Screenshot | Ctrl+2 | `screenshot_view.py` |
-| 2 | Cast | Ctrl+3 | `characters_view.py` |
-| 3 | Voices | Ctrl+4 | `presets_view.py` |
-| 4 | Fix-ups | Ctrl+5 | `fixups_view.py` |
-| 5 | History | Ctrl+6 | `history_view.py` |
-| 6 | Games | Ctrl+7 | `games_view.py` |
-| 7 | Settings | Ctrl+, | `settings_view.py` |
+| 0 | Read (tab: Screenshot, Ctrl+2) | Ctrl+1 | `main_window._build_read_page` + `dashboard.py`, `screenshot_view.py` |
+| 1 | Cast (tab: Fix-ups, Ctrl+5) | Ctrl+3 | `characters_view.py`, `fixups_view.py` |
+| 2 | Voices | Ctrl+4 | `presets_view.py` |
+| 3 | History | Ctrl+6 | `history_view.py` |
+| 4 | Games | Ctrl+7 | `games_view.py` |
+| 5 | Settings | Ctrl+, | `settings_view.py` |
 
 Other window shortcuts: Ctrl+Enter start/stop reading, Ctrl+K command palette,
 Ctrl+Shift+S game setup, Ctrl+Shift+M mini-player, F12 focus mode (hide sidebar and
@@ -951,27 +971,53 @@ window's HWND.
 
 ### 13.2 Pages
 
-- **Read**: the game chip and menu (switch game, rename, emotion override, folder,
-  hook, delete), Start/Stop reading, the line being read in large type with the current
-  sentence highlighted (`sentence_html`, `match_sentence`), the speaker's avatar and
-  mood, a level meter, a live preview of the reading area with OCR boxes
-  (`AreaPreview`), an areas checklist, the transcript (`Transcript`: filter by text or
-  speaker, right-click/quick actions `LINE_ACTIONS`: hear again, copy, bookmark, wrong
-  speaker, add fix-up…), the cast list with line shares, stats chips, speed chips, auto
-  advance switch, play timer, skip pill, toasts with Undo.
-- **Screenshot**: drop/paste a screenshot; it shows boxes for name and dialogue, the
-  read speaker and line (editable), Read again, Copy, Add fix-up; thumbnails of this
-  session's screenshots (memory only).
-- **Cast**: master-detail editor of the current game's characters. Group by voice type,
-  colour, name or lines; filters (All/Female/Male/main characters…). Per character:
-  voice card, Change voice (`VoicePicker`), role, gender, ✨ different voice (re-roll),
-  age, accent, speed, volume, mute, emotion, sound effect (phone/radio), name colour,
-  Moods demo (the same line in every mood), rename, merge into, delete. "Merge mood
-  duplicates" folds `X (tag)` records. "Re-assign voices" re-picks every voice.
-- **Voices**: the presets grouped by category, edit fields, preview, re-roll seed,
-  duplicate, add, delete, reset to defaults; status per voice (ready / generating /
-  failed + retry) and which characters use it.
-- **Fix-ups**: rules table (find, replace, whole word, match case, regex, used count),
+- **Read**:
+  - The header has Start/Stop reading, Speak names, then the area/setup/inspector icons
+    (tooltips name their hotkeys).
+  - The line card:
+    - Until the first line, `StartSteps`: game, areas or hook, start reading, each
+      ticked off from app state.
+    - Then the line in large type with the sentence highlight, the speaker's avatar
+      (busy arc while their voice is made) and the speaker colour on the left edge
+      (`EdgeBar`).
+    - The VoiceStudio-offline `Banner` (Start VoiceStudio / Use Windows voices for now)
+      appears above it when needed.
+  - The transcript: a hover toolbar (hear again, correct in place with F2 + Add to
+    Fix-ups, copy), click a name to filter, mood pills, `LINE_ACTIONS` incl. "Wrong
+    mood…". A "Screenshot" tab sits beside it (drop or Ctrl+V an image anywhere on the
+    page).
+  - The bottom bar: pause/stop/replay, volume, then the speaker, line progress and a
+    level meter.
+  - The side panel (Ctrl+I):
+    - Playback: Auto-advance, speed 1×/1.25×/1.5×/Custom… popover.
+    - "Text: game (live) ✓", which folds Live area + Areas while the hook delivers.
+    - Live area: the last frame, dimmed, while stopped.
+    - Areas: one list of status, rule and edit buttons.
+    - Cast: ▶, a voice dropdown, "No voice yet", "Preparing main cast: n/N".
+- **Screenshot** (tab of Read): boxes for name and dialogue, the read speaker and line
+  (editable), Read again, Copy, Add fix-up; thumbnails of this session's screenshots
+  (memory only).
+- **Cast** ("Characters | Fix-ups" tabs): a master-detail editor of the current game's
+  characters.
+  - Group by voice type, colour, name or lines; filters (All/Female/Male/Unassigned/main
+    characters).
+  - Per character: the voice card with its status badge (+ Retry), Change voice
+    (`VoicePicker`), ✨ re-roll, Moods demo.
+  - Three folding sections: **Voice** (accent, age, pitch, custom voice), **Sound**
+    (effect, speed, volume, mute, emotion), **Identity** (role, gender, colour; rename,
+    merge, delete).
+  - "Merge mood duplicates" folds `X (tag)` records. "Re-assign voices" re-picks every
+    voice, with Undo.
+  - Previews say the character's own last line.
+- **Voices** (the casting studio):
+  - Filter chips (All, the 5 female groups, Male, Narrator, ★ Favourites).
+  - Search by name / personality / texture / vibe / roles.
+  - ★ per voice.
+  - A details panel: personality, texture, pace, sample line, what makes the voice
+    (VoiceStudio · engine / Windows fallback), voices that sound close, "Use for…" (a
+    character of this game), "Prepare voice", preview, the edit fields incl. Speed.
+  - Status per voice (ready / generating / failed + retry) and which characters use it.
+- **Fix-ups** (tab of Cast): rules table (find, replace, whole word, match case, regex, used count),
   live Test box, import/export rules, suggestions; game word memory as chips (learned
   ones dimmed).
 - **History**: every line this run, grouped by reading session with pinned headings;
@@ -984,12 +1030,16 @@ window's HWND.
   selected game). Covers are made in a `cover` worker once per run and arrive through
   the view's `cover_ready` signal. The selected game's page: the art as a 170 px banner,
   four bento `StatCard`s (play time with a 14-day sparkline, lines read with lines per
-  hour, streak with a "Today" chip, story % with a bar), then 14-day bars
-  (`DayBars`), heatmap, story progress (script lines seen / total), characters,
+  hour, streak with a "Today" chip, story % with a bar), then **Play time** history
+  (`PlayTimeHistory`: any month, ‹ › 10 days at a time, keys Left/Right and
+  PageUp/PageDown), heatmap, story progress (script lines seen / total), characters,
   sessions, records, milestones, notes, hide. Menu: change folder (new version), hook
   on/off, open folder, export history to CSV, rename, merge into another game, delete,
   play (start the .exe), continue (switch + start reading).
-- **Settings** sections (`settings_view.SECTIONS`): Appearance, General, Text
+- Covers: "Point to new version…" when the folder is gone, double-click / Enter / hover
+  "Continue", darker scrim over bright art.
+- **Settings** (search across every section with palette matching): sections
+  (`settings_view.SECTIONS`): Appearance, General (incl. subtitles), Text
   recognition (engine, GPU, mode, colour, language, Test OCR), Hotkeys, Voice
   (VoiceStudio URL/key/exe/autostart, quality, quick start, prepare ahead, emotion
   switches and strength, read narrator/names, skip rules), Auto-advance, Text clean-up
@@ -998,6 +1048,15 @@ window's HWND.
   filters).
 
 ### 13.3 Floating controls and overlays
+
+- `subtitle_window.py` `SubtitleWindow`: film-style subtitles over the game.
+  - It shows the line with the sentence highlight and the name in the speaker's colour.
+  - It's frameless and top-most, never focused, invisible to capture, and draggable.
+  - Settings: `show_subtitles`, `subtitle_pos`, `subtitle_opacity`; hotkey
+    Ctrl+Shift+T.
+- The bubble and mini-player show "Paused: the game isn't in front" / "Skipping…" with
+  Resume. The mini-player keeps stop / mute / reading switch for hover, and has every
+  control in its menu.
 
 - `chat_head.py` `ChatHead`: a round always-on-top bubble that snaps to screen edges;
   click for a control pill (start/stop, pause, replay, auto, mute), double-click opens

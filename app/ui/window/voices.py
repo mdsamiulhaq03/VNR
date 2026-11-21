@@ -480,6 +480,37 @@ class VoicesMixin:
         if hasattr(self, "games_page"):
             self.games_page.header.set_subtitle(text)
 
+    # ---- the casting studio: favourites, "Use for…", "Prepare voice" ----
+    def _preset_favorite(self, pid: str, on: bool):
+        favs = [f for f in self.cfg.settings.favorite_presets if f != pid]
+        if on:
+            favs.append(pid)
+        self.cfg.settings.favorite_presets = favs
+        self.cfg.save()
+        self.presets_view.set_favorites(favs)
+
+    def _preset_use_for(self, pid: str, pos):
+        """Give a voice to one of this game's characters (their other settings stay)."""
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        users = set(self._preset_users().get(pid, []))
+        chars = sorted(self.cfg.characters(self.game),
+                       key=lambda n: -int(self.cfg.characters(self.game)[n].get("lines", 0)))
+        for n in chars:
+            shown = "Narrator" if n == NARRATOR else n
+            a = m.addAction(shown, lambda n=n: self._char_voice(n, f"preset:{pid}"))
+            a.setCheckable(True)
+            a.setChecked(shown in users)
+        if not chars:
+            m.addAction("No characters in this game yet").setEnabled(False)
+        m.exec(pos)
+        self.presets_view.set_used(self._preset_users())
+
+    def _preset_prepare(self, pid: str):
+        self.bank.prewarm(self._preset_design(pid))
+        self._refresh_ready(force=pid)
+        self._toast("Making this voice in quiet time: it's ready in about 20 s")
+
     def _preset_retry(self, pid: str):
         self.bank.retry(self._preset_design(pid))
         self._refresh_ready()

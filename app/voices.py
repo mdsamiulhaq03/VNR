@@ -203,6 +203,11 @@ def effective(rec: dict, presets: dict[str, dict], accent_override: str = "",
         "seed": int(base.get("seed") or 42),
         "label": p["name"] if p else (name or "custom"),
     }
+    if p and p.get("speed"):               # the voice's own pace (not part of its key:
+        try:                               #  the same clone, played faster or slower)
+            d["speed"] = max(0.7, min(1.3, float(p["speed"])))
+        except (TypeError, ValueError):
+            pass
     if rec.get("accent") and p:            # per-character accent on top of a preset
         d["accent"] = rec["accent"]
     if rec.get("age_override"):            # per-character age, preset or custom
@@ -264,7 +269,7 @@ def custom_design(name: str, gender: str, others: dict[str, dict]) -> dict:
 
 # Order in which new characters get voices: one from each category in turn, so a new
 # cast is varied (narrator voices only for the narrator).
-AUTO_ORDER = {"female": ["sweet", "flirty", "seductive", "energetic", "cool", "mature", "shy"],
+AUTO_ORDER = {"female": ["romantic", "seductive", "playful", "mysterious", "mature"],
               "male": ["lead", "charming", "rough", "commanding"]}
 
 

@@ -639,6 +639,91 @@ not on each line. These are items 13 and 14 of the 15-item list.
 
 Tests: `tests/test_cast_rows_v11.py`.
 
+### Status bar: how it's going
+New status-bar segment, shown only when it has something to say: "OCR 94% · 1.0 s · 2
+waiting".
+- **OCR %** is PaddleOCR's mean confidence for the confirmed line. It's read right
+  after `read_dialogue`, since `read_name` resets the engine's scores. It's hidden for
+  hook lines (no OCR) and with Windows OCR (no confidence).
+- **Seconds** is the delay from the line appearing to the voice starting
+  (`_last_latency`).
+- **Waiting** counts VoiceStudio requests queued plus lines being made ahead.
+
+The tooltip explains each figure. It's refreshed by the existing 200 ms timer and only
+repainted when it changes. This is item 15 of the 15-item list.
+
+Tests: `tests/test_status_stats.py`.
+
+## Female voice-casting studio (finishing touch)
+
+### 20 new adult female personalities
+Before: 35 female voices in 7 groups, whose personality came from 11 reference scripts
+("vibes"). After: 20 more, one per requested archetype:
+- **Romantic:** Aria (sweet), Momo (shy), Clara (caring), Isabella (passionate).
+- **Seductive:** Lilith (sultry), Mia (flirty tease), Morgana (dominant), Roxy
+  (provocative).
+- **Mature:** Kaede (onee-san), Eleanor (elegant), Miriam (motherly), Victoria
+  (aristocratic).
+- **Strong & mysterious:** Shiori (kuudere), Akane (tsundere), Nyx (mysterious),
+  Lucrezia (villainess).
+- **Playful & expressive:** Hikari (energetic), Jess (tomboy), Karin (jealous), Celeste
+  (dramatic).
+
+What makes them really different: VoiceStudio's clone copies the delivery of its
+reference clip. So there are **12 new reference scripts** (`romantic`, `caring`,
+`teasing`, `onee`, `elegant`, `noble`, `kuudere`, `tsundere`, `mysterious`,
+`villainess`, `tomboy`, `jealous`, `dramatic`), each written the way that woman
+talks, plus a matching preview line. Age, pitch and accent keep every voice apart.
+There is no new model and no extra VRAM: one saved clone per voice in use, made on
+first use or with "Prepare voice", through the existing one-at-a-time queue.
+
+Each profile has a personality note, a texture ("sharp, quick, flustered"), its own
+speed, and roles it suits. **Speed** is a new preset field: the voice's own pace
+(0.85–1.15×) multiplies the user's and the character's speed. It's not part of the
+voice key, so it never makes a new clone or misses the cache.
+
+**Honesty:** `presets.distinct_problems()` checks that no two of the 80 voices share
+gender, age, pitch, accent, style and vibe, the only things the engine can vary; a test
+enforces it. `close_to()` names voices one setting apart (Morgana ↔ Lena), and the
+details panel says "Sounds close to Lena… listen to both".
+
+**Measured on VoiceStudio (OmniVoice, RTX 3060 Ti)** with `tools/check_voices.py`, which
+compares pitch, timbre and pace for every pair in a group:
+- **First pass:** 11 pairs too alike. Eight involved new voices (Isabella, Morgana,
+  Roxy, Victoria, Hikari).
+- **Fix:** those five got new seeds, searched against their whole group with the same
+  measure. They have never been made anywhere, so nothing changes for anyone.
+- **After:** 3 pairs, all original voices that used to sit in different groups (Mei ≈
+  Emily, Scarlett ≈ Ruby, Elena ≈ Kiara). Their seeds stay (changing them would change
+  voices characters already use). `MEASURED_ALIKE` makes the details panel say
+  "Sounds close to…" for them.
+
+### Five female groups, nothing re-cast
+The seven female groups became the five requested: sweet + shy → Romantic, seductive +
+flirty → Seductive, mature → Mature, cool → Strong & mysterious, energetic → Playful &
+expressive. Male and narrator groups are unchanged.
+- The 60 original voices keep their exact vibe, so they sound the same.
+- The 20 new ones reach existing settings through `preset_defaults_seen`, added once.
+  `PRESETS_VERSION` was not bumped, since a bump replaces every preset and re-casts
+  every character.
+- A one-time flag `female_regroup_v1` moves saved presets' old group keys, and
+  `category_of` still reads old keys from anywhere.
+- Every role keeps a group, and the auto-pick order uses the new groups.
+
+### Voices page as a casting studio
+- Filter chips: All, the five female groups, Male, Narrator, ★ Favourites.
+- Search covers name, personality, texture, vibe and roles ("tsundere", "breathy").
+- A ★ on every row and in the details panel (`Settings.favorite_presets`).
+- Rows show the personality.
+- The details panel gains "Personality": who she is; texture, pitch and pace; the
+  sample line; what makes her ("Made by VoiceStudio · OmniVoice… without VoiceStudio a
+  Windows voice of the same gender reads instead"); close voices; a Speed field.
+- **Use for…** gives the voice to a character of this game, with their other settings
+  untouched. **Prepare voice** makes it now. Preview is one `queue.say`, so a newer
+  line still wins.
+
+Tests: `tests/test_voice_library.py` (+ preset tests updated to 80 voices / 10 groups).
+
 ### Fix: the voice now follows a switch from speakers to headphones
 Reported: after switching Windows' sound output from the speakers to headphones, the
 voice kept playing on the speakers. Cause: the player keeps one low-latency PortAudio

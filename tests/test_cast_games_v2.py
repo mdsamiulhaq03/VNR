@@ -33,8 +33,8 @@ def test_suggestions_follow_role_then_gender():
     ps = presets.defaults()
     used = {"f-zoe": ["Mila"]}
     sug = suggestions(ps, "female", "tomboy", used)
-    assert [presets.category_of(p) for p in sug] == ["energetic"] * 5
-    assert sug[-1]["id"] == "f-zoe"                         # used ones last
+    assert [presets.category_of(p) for p in sug] == ["playful"] * 5
+    assert "f-zoe" not in [p["id"] for p in sug[:-1]]      # used ones last (or not shown)
     plain = suggestions(ps, "male", "", {})
     assert all(p["gender"] == "male" for p in plain)
     narr = suggestions(ps, "female", "narration", {})
@@ -55,7 +55,7 @@ def test_voice_picker_lists_groups_and_chooses(win, app):
     assert all(presets.category_of(presets.by_id(win.cfg.settings.presets)[p]) == "mature"
                for p in first5)
     dlg.gender.set_value("all", emit=True)
-    assert len(dlg.tiles()) == 1 + 5 + 60
+    assert len(dlg.tiles()) == 1 + 5 + 80
     dlg.search.setText("russian boss")
     assert {t.pid for t in dlg.tiles()} == {"f-katya", "m-viktor"}   # female + male boss
     dlg.gender.set_value("female", emit=True)
@@ -88,7 +88,7 @@ def test_cast_grouped_by_voice_type(win, app):
     headers = [win.chars.md.list.item(i).text() for i in range(win.chars.md.list.count())
                if win.chars.md.list.item(i).data(0x0100) is None]
     # Group headings are sentence case (the redesign dropped all-caps labels).
-    assert "Sweet" in headers and "Rough & energetic" in headers and headers[0] == "Narrator"
+    assert "Romantic" in headers and "Rough & energetic" in headers and headers[0] == "Narrator"
     win.chars.cb_group.setCurrentIndex(win.chars.cb_group.findData("name"))
     assert win.cfg.settings.cast_group == "name"
     assert all(win.chars.md.list.item(i).data(0x0100) is not None

@@ -389,6 +389,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.presets_view.delete.connect(self._preset_delete)
         self.presets_view.add.connect(self._preset_add)
         self.presets_view.reset.connect(self._preset_reset)
+        self.presets_view.favorite.connect(self._preset_favorite)
+        self.presets_view.use_for.connect(self._preset_use_for)
+        self.presets_view.prepare.connect(self._preset_prepare)
+        self.presets_view.set_favorites(s.favorite_presets)
         voices_page = Page("Voices")
         self.presets_view.install_toolbar(voices_page.header)
         voices_page.set_body(self.presets_view)
@@ -541,12 +545,17 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.st_ocr = StatusSegment("scan-text")
         self.st_src = StatusSegment("book-open")
         self.st_vs = StatusSegment(dot=True)
+        # How it's going: OCR confidence, delay from the line appearing to the voice,
+        # lines waiting for VoiceStudio (only the parts that apply right now)
+        self.st_stats = StatusSegment("gauge")
+        self.st_stats.hide()
         # Left: state, game, OCR engine, text source (+ VoiceStudio). Middle: one activity
         # message, elided on a word, full text in its tooltip. Right: hotkey hints, hidden
         # whole when they don't fit (never clipped).
         self.st_msg = ElidedLabel("")
         self.st_keys = QLabel("")
-        for w in (self.st_state, self.st_game, self.st_ocr, self.st_src, self.st_vs):
+        for w in (self.st_state, self.st_game, self.st_ocr, self.st_src, self.st_vs,
+                  self.st_stats):
             sb.addWidget(w)
         self.st_game.text.setMaximumWidth(200)
         self.st_vs.text.setMaximumWidth(170)
@@ -2342,8 +2351,36 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
                  ("*angrily* ", "angry")]
     MOOD_SAMPLE = "I've been waiting for you all night."
 
+    def stats_text(self) -> tuple[str, str]:
+        """(short text, tooltip) for the status bar: "OCR 94% · 1.0 s · 2 waiting"."""
+        parts, tips = [], []
+        score = getattr(self, "_last_ocr_score", None)
+        if score is not None and self._text_source() != "hook" and not getattr(
+                self, "_hook_live", False):
+            parts.append(f"OCR {score * 100:.0f}%")
+            tips.append(f"Text recognition was {score * 100:.0f}% sure of the last line")
+        lat = getattr(self, "_last_latency", None)
+        if lat:
+            parts.append(f"{lat:.1f} s")
+            tips.append(f"The voice started {lat:.2f} s after the line appeared")
+        waiting = int(getattr(self.vs, "queued", 0) or 0) + int(self.queue.prefetching or 0)
+        if waiting:
+            parts.append(f"{waiting} waiting")
+            tips.append(f"{waiting} voice request{'s' if waiting != 1 else ''} waiting for "
+                        "VoiceStudio (lines and lines made ahead)")
+        return "  ·  ".join(parts), "\n".join(tips)
+
+    def _update_stats_segment(self):
+        text, tip = self.stats_text()
+        if (text, tip) == getattr(self, "_stats_shown", None):
+            return                                 # (200 ms timer: only on change)
+        self._stats_shown = (text, tip)
+        self.st_stats.set(text, tip=tip)
+        self.st_stats.setVisible(bool(text))
+
     def _update_speaking(self):
         self._update_vs_light()                  # busy / waiting (reads flags only)
+        self._update_stats_segment()
         self._update_now_playing()
         on = self.player.is_playing() and not self.player.paused
         self.meter.push(self.player.level if on else 0.0)
@@ -2546,6 +2583,12 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         was = getattr(self, "_vs_ok", False)
         self._vs_ok = ok
         self._sync_vs_banner()
+        if hasattr(self, "presets_view"):          # what makes the voices (Voices page)
+            eng = str((self.vs.info or {}).get("engine") or "") if ok else ""
+            base = eng.split("-")[0].lower()
+            eng = {"omnivoice": "OmniVoice", "cosyvoice": "CosyVoice", "cosyvoice3":
+                   "CosyVoice 3"}.get(base, base.capitalize()) if base else ""
+            self.presets_view.backend = f"VoiceStudio · {eng}" if eng else "VoiceStudio"
         st = self.vs_starter
         if ok:
             if st.started_at:

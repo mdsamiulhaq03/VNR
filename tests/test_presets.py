@@ -11,10 +11,10 @@ from app.tts.base import TTSEngine
 from app.voice_bank import VIBE_SCRIPTS
 
 
-def test_default_presets_60_in_12_categories():
+def test_default_presets_80_in_10_categories():
     ps = presets.defaults()
-    assert len(ps) == 60
-    assert len({p["id"] for p in ps}) == 60 and len({p["seed"] for p in ps}) == 60
+    assert len(ps) == 80                       # the 60 originals + the 20 casting voices
+    assert len({p["id"] for p in ps}) == 80 and len({p["seed"] for p in ps}) == 80
     by_cat: dict = {}
     for p in ps:
         assert p["age"] in ("young adult", "middle-aged", "elderly")   # adults only
@@ -24,13 +24,12 @@ def test_default_presets_60_in_12_categories():
         assert p["best_for"] and p["category"] in presets.CATEGORY
         by_cat.setdefault(p["category"], []).append(p)
     assert set(by_cat) == {c["key"] for c in presets.CATEGORIES}
+    assert presets.distinct_problems(ps) == []         # no two can sound the same
     for cat, items in by_cat.items():
-        assert len(items) == 5, cat
-        designs = {(p["age"], p["pitch"], p["accent"], p["style"]) for p in items}
-        assert len(designs) == 5, f"two {cat} voices share a design"
+        assert len(items) >= 5, cat
         g = presets.CATEGORY[cat]["gender"]
         assert g == "any" or all(p["gender"] == g for p in items)
-    assert sum(p.get("style") == "whisper" for p in by_cat["shy"]) <= 1
+    assert sum(p.get("style") == "whisper" for p in by_cat["romantic"]) <= 1
 
 
 def test_new_characters_get_varied_voices_then_custom():
@@ -40,8 +39,8 @@ def test_new_characters_get_varied_voices_then_custom():
     for i in range(n_female + 1):
         chars[f"g{i}"] = voices.complete_character(f"g{i}", {"gender": "female"}, chars, ps)
     used = [c["preset"] for c in chars.values()]
-    cats = [presets.by_id(ps)[u]["category"] for u in used[:7]]
-    assert len(set(cats)) == 7                             # one from each category first
+    cats = [presets.by_id(ps)[u]["category"] for u in used[:5]]
+    assert len(set(cats)) == 5                             # one from each category first
     assert len(set(used[:n_female])) == n_female and all(used[:n_female])
     assert used[n_female] == ""                            # all taken: custom voice
     last = chars[f"g{n_female}"]
@@ -55,7 +54,7 @@ def test_new_characters_get_varied_voices_then_custom():
 def test_role_and_narrator_choose_the_category():
     ps = presets.defaults()
     pid = voices.pick_preset("female", {}, ps, role="tomboy")
-    assert presets.by_id(ps)[pid]["category"] == "energetic"
+    assert presets.by_id(ps)[pid]["category"] == "playful"
     rec = voices.complete_character("Aida", {"gender": "female", "role": "boss"}, {}, ps)
     assert presets.by_id(ps)[rec["preset"]]["category"] == "mature" and rec["role"] == "boss"
     n = voices.complete_character(NARRATOR, {}, {}, ps)

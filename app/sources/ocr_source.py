@@ -60,6 +60,7 @@ class Reading:
     """Everything one OCR pass found (also shown by Test OCR)."""
     raw: list[tuple[str, float]] = field(default_factory=list)
     used: str = "cleaned"                       # which image won: "cleaned" / "plain"
+    score: float | None = None                  # mean OCR confidence 0..1 (PaddleOCR only)
     result: ocr_filter.FilterResult = field(default_factory=ocr_filter.FilterResult)
 
     @property
@@ -544,6 +545,10 @@ class OcrSource:
                     t_ocr = time.monotonic()
                     try:
                         reading = ocr.read_dialogue(img, opts)
+                        # PaddleOCR's confidence per row (read now: read_name resets it);
+                        # Windows OCR gives none.
+                        sc = list(getattr(ocr, "last_scores", None) or [])
+                        reading.score = sum(sc) / len(sc) if sc else None
                         name = ocr.read_name(name_img, opts) if name_img is not None \
                             else None
                     except Exception as e:
@@ -597,6 +602,7 @@ class OcrSource:
                 self.on_lines(lines, boxes,
                               {"name": said[0], "styled": reading.result.top_styled,
                                "colour": colour, "name_img": name_img,
-                               "ocr_ms": cand_ms + ocr_ms})
+                               "ocr_ms": cand_ms + ocr_ms,
+                               "ocr_score": getattr(reading, "score", None)})
         finally:
             cap.close()

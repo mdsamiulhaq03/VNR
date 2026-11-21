@@ -51,6 +51,34 @@ VIBE_SCRIPTS: dict[str, tuple[str, float]] = {
                  "was quiet, and the lights were still on.", 0.95),
     "rough": ("Yo, what's up? Man, you look like you just woke up. Come on, the game's "
               "about to start!", 1.0),
+    # The casting-studio personalities (app/presets.py): the clone copies the delivery
+    # of its reference clip, so each script is written the way that woman talks.
+    "romantic": ("I've waited all day just to hold you like this. Stay with me tonight… "
+                 "I don't want this moment to end.", 0.95),
+    "caring": ("There, there. You worked so hard today. Sit down, rest a little, and let "
+               "me take care of everything.", 0.92),
+    "teasing": ("Oh? You're blushing again. That's so cute. Should I keep going, or are "
+                "you going to beg me to stop? Hehe.", 1.0),
+    "onee": ("My, my. Look at you, trying so hard. Come here, let your big sister show you "
+             "how it's done, okay?", 0.95),
+    "elegant": ("Good evening. Thank you for coming. Please, make yourself comfortable; "
+                "the night is still young.", 0.92),
+    "noble": ("You stand before the house of Ravensworth. Kneel, and perhaps I shall "
+              "forgive your insolence. Perhaps.", 0.9),
+    "kuudere": ("I see. You came back. It doesn't matter to me either way. …But you can "
+                "stay, if you want.", 0.92),
+    "tsundere": ("I-it's not like I waited for you or anything! I just happened to be "
+                 "here. Idiot. …Thanks for coming.", 1.05),
+    "mysterious": ("You've been looking for me, haven't you? Everyone does, eventually. "
+                   "The question is… what will you give?", 0.88),
+    "villainess": ("Did you truly believe you could stop me? How adorable. Kneel, little "
+                   "hero, and watch everything you love fall.", 0.92),
+    "tomboy": ("Hey, slowpoke! Race you to the gate. Loser buys dinner, deal? Come on, "
+               "don't just stand there!", 1.05),
+    "jealous": ("Who was that girl you were talking to? You're mine, you know that, "
+                "right? …Promise me you'll only look at me.", 0.97),
+    "dramatic": ("Oh, cruel fate! Must every night end in heartbreak? No… I refuse! I "
+                 "shall love you until the stars burn out!", 1.0),
 }
 VIBES = [v for v in VIBE_SCRIPTS if v]
 

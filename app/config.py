@@ -109,6 +109,8 @@ class Settings:
     audio_cache_mb: int = 24              # voice audio kept in memory (replays, ahead)
     # Bookmarked lines (History > Quotes): {"game", "speaker", "text", "t", "note"}
     bookmarks: list[dict] = field(default_factory=list)
+    favorite_presets: list[str] = field(default_factory=list)   # ★ on the Voices page
+    female_regroup_v1: int = 1            # 0 in older settings: 7 female groups -> 5
     emotion: bool = True                  # master switch: Off = neutral voice, no moods
     expressive: bool = True               # act out *stage directions*, laughs, sighs
     emotion_voices: bool = True           # emotional clone variants (seductive, sad, …)
@@ -243,6 +245,13 @@ class Config:
             self._migrated = True
         if not data.get("whisper_fix"):
             _whisper_fix(s)
+            self._migrated = True
+        if not data.get("female_regroup_v1"):      # the casting-studio regroup
+            from .presets import LEGACY_CATEGORY
+            for p in s.presets:
+                if p.get("category") in LEGACY_CATEGORY:
+                    p["category"] = LEGACY_CATEGORY[p["category"]]
+            s.female_regroup_v1 = 1
             self._migrated = True
         if not data.get("subtitles_v1"):           # new hotkey: add it, keep the rest
             s.hotkeys = {**s.hotkeys, "subtitles": s.hotkeys.get("subtitles")
