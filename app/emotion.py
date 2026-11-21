@@ -355,7 +355,8 @@ def parse(text: str, *, act: bool = True, vocalize: bool = True,
     tags: expression tags the TTS engine supports (None = none).
     strength: "subtle" (no emotional voices, half the speed change), "normal", "strong".
     hint: a mood from the speaker's name tag ("Zalton (whispering)"); directions in the
-    text win over it, it wins over moods guessed from the wording.
+    text win over it, it wins over moods guessed from the wording. "!mood" is the
+    player's own correction ("Wrong mood…"): it wins over everything ("!" = no mood).
     """
     if not text:
         return Directed("")
@@ -403,6 +404,9 @@ def parse(text: str, *, act: bool = True, vocalize: bool = True,
         spoken = _capitalize(_CAPS.sub(lambda m: m.group(0).lower(), spoken))
 
     hint = split_hint(hint)[0]                 # (a "+phone" effect isn't a mood)
+    if hint.startswith("!"):                   # the player chose this line's mood
+        mood = BY_NAME.get(hint[1:], NEUTRAL)
+        chosen = ""
     if mood is None and hint:
         mood = BY_NAME.get(hint)
     if mood is None:

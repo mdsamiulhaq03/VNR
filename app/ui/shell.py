@@ -248,8 +248,10 @@ class TabsAdapter:
                  content_of: dict):
         self.stack, self.sidebar, self.pages = stack, sidebar, pages
         self._content_of = content_of       # inner widget -> page index
-        self._reveal: dict = {}             # inner tab -> open it
-        self._shown: dict = {}              # inner tab -> is it open
+        # Tabs inside a page: content -> (its QStackedWidget, index). Widgets only, no
+        # callbacks: a lambda holding the window here would make a reference cycle that
+        # Python's GC may then free on a worker thread (a crash in Qt).
+        self._inner: dict = {}
         self.currentChanged = stack.currentChanged
 
     def setCurrentIndex(self, i: int):
@@ -269,9 +271,9 @@ class TabsAdapter:
         i = self.indexOf(w)
         if i >= 0:
             self.setCurrentIndex(i)
-            reveal = self._reveal.get(id(w))
-            if reveal:
-                reveal()                         # a tab inside the page (Fix-ups in Cast)
+            inner = self._inner.get(id(w))
+            if inner:
+                inner[0].setCurrentIndex(inner[1])   # a tab inside the page (Fix-ups)
 
     def currentWidget(self):
         """The content widget being shown, like QTabWidget: the page's main content, or
@@ -281,10 +283,10 @@ class TabsAdapter:
         for wid, idx in self._content_of.items():
             if idx != i:
                 continue
-            shown = self._shown.get(wid)
-            if shown is None:
+            inner = self._inner.get(wid)
+            if inner is None:
                 default = default or self._widgets[wid]
-            elif shown():
+            elif inner[0].currentIndex() == inner[1]:
                 return self._widgets[wid]
         if default is not None:
             return default
@@ -292,16 +294,14 @@ class TabsAdapter:
 
     _widgets: dict = {}
 
-    def register(self, content, index: int, reveal=None, shown=None):
-        """reveal / shown: for a tab inside a page, open it / is it open."""
-        if not hasattr(self, "_reveal"):
-            self._reveal, self._shown = {}, {}
+    def register(self, content, index: int, inner: tuple | None = None):
+        """inner: (QStackedWidget, i) when the content is a tab inside the page."""
+        if not hasattr(self, "_inner"):
+            self._inner = {}
         self._content_of[id(content)] = index
         self._widgets[id(content)] = content
-        if reveal:
-            self._reveal[id(content)] = reveal
-        if shown:
-            self._shown[id(content)] = shown
+        if inner:
+            self._inner[id(content)] = inner
 
     def count(self) -> int:
         return len(self.pages)

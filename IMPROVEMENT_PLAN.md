@@ -374,6 +374,106 @@ Settings.
 
 Tests: `tests/test_fewer_pages.py` (+ page-index tests updated).
 
+### Voice creation is visible
+Before: the 10–20 s first-time voice preparation showed only as a status-bar message,
+so the reader just looked stuck. Quiet-time preparation of the main cast reported only
+text ("Preparing 12 voices…"). After:
+- While a character's voice is being made (`bank.status == "making"`), an accent arc
+  turns around their avatar: on the line card, the mini-player, the bubble, the Read
+  side panel's cast rows and the Cast cards. It's a still arc with reduced motion, and
+  the timer stops while hidden.
+- `bank.on_ready` already fires when making starts and ends, so it rides the
+  coalesced `_refresh_ready`: no polling. Each new line checks only its own speaker.
+- `VoicePrep` reports `on_progress(done, total)` through `Bridge.prep_progress`. It
+  shows as "Preparing main cast: 4/12" beside the Read panel's Cast title and as the
+  Games page subtitle, and clears when the run ends.
+
+Tests: `tests/test_voice_progress.py`.
+
+### Setup guide: the game hook first for Ren'Py games
+Before: step 2 always asked to mark the name and dialogue areas, even for Ren'Py games,
+where the hook gives the exact text without OCR. After: when the game folder is Ren'Py
+(`detect() == "renpy"`), step 2 becomes "Connect the game":
+- "Install game hook" (`_toggle_hook`), then "Restart the game now: waiting for it…
+  (N s)", then "Hook connected" once the heartbeat makes the hook live. That completes
+  the step with no areas marked.
+- "Mark the areas instead" is always there.
+- After 60 s with no heartbeat, the area buttons appear on their own.
+- Other games keep the areas step unchanged.
+
+Tests: `tests/test_setup_hook.py`.
+
+### Games covers: act on the card (tasks 6, 18, 19)
+- **Missing folder.** Before: a grey "Folder missing" badge, and the fix was in the ⋯
+  menu. After: an accent "Point to new version…" pill that opens the folder dialog
+  (`_game_folder_dialog` → `_version_of`), since a deleted old folder is the normal
+  case.
+- **Continue.** Double-click a card, press Enter on it, or use the "▶ Continue" pill
+  shown on hover: all switch to the game and start reading (`continue_requested`).
+- **Bright art.** The average luminance of the art's bottom third is measured once per
+  cover (32 px copy). Above 0.6, the scrim is darker (150/215/240 alpha instead of
+  40/190). The status line's background is then under 0.18 luminance, which is 4.5:1
+  for the `ON_ACCENT` text.
+
+Tests: `tests/test_cover_actions.py`.
+
+### "Wrong mood…" on a line
+Before: when the emotion guess was wrong (a *whispers* line read as angry, a shouted
+joke read as rage), nothing could be done about that line. After: "Wrong mood…" in
+the line menu (transcript and History) lists Neutral plus every mood, and "Back to
+automatic" once one is set.
+- The choice is stored per game (`games[g]["mood_fixes"]`, keyed by a hash of speaker
+  and text) and the line is replayed in it at once, with a toast and Undo.
+- `_make_line` turns the choice into a `"!mood"` hint, and `emotion.parse` lets a `!`
+  hint beat stage directions and the wording. Every later replay or reread of that
+  line uses it.
+- Transcript rows show the mood as a small pill after the name (it used to be plain
+  grey text).
+
+Tests: `tests/test_wrong_mood.py`.
+
+### Quality options name their speed
+Before: "Instant: about 1 s, rougher voice…" / "Balanced: about 1.5 s…" / "Best: about
+3 s…", where "about 1 s" didn't say of what. After: "Fast · ~1 s per sentence ·
+rougher, may crackle a little", "Balanced · ~1.5 s per sentence · good voice", "Best ·
+~3 s per sentence · cleanest, most natural". The same list is used in Settings and the
+setup guide, and the status tooltip says "Fast". The times are the ones measured on the
+RTX 3060 Ti.
+
+Tests: `tests/test_quality_labels.py`.
+
+### VoiceStudio offline: a banner with two ways out
+Before: when VoiceStudio was down, only the status light turned grey. Lines still tried
+VoiceStudio first and then fell back. After: a warning `Banner` above the line card
+says the character voices can't be made, with two buttons:
+- **Start VoiceStudio** runs `_start_vs_async` (a worker; the banner then says
+  "Starting VoiceStudio…").
+- **Use Windows voices for now** sets `SpeechQueue.prefer_sapi` for this session.
+  `attempts()` then returns only the SAPI voice and the clone/profile step is skipped,
+  so nothing waits on the offline server.
+
+It follows the 5 s health check (a worker; the UI never blocks). When VoiceStudio
+answers again the banner goes and `prefer_sapi` is cleared, with a toast.
+
+Tests: `tests/test_vs_banner.py`.
+
+### "Re-assign voices" has Undo
+Before: re-assigning replaced every character's voice, including ones picked by hand,
+with only a status-bar message after. After: each record's voice fields (`preset`,
+`voice_override`, the custom-design fields, age/pitch overrides) are copied first. A
+toast "Every character got a fresh voice" offers Undo, which puts every record back as
+it was. The confirmation before stays.
+
+Tests: `tests/test_reassign_undo.py`.
+
+### Fix: two reference cycles that could crash at garbage collection
+Found when a test run crashed with an access violation during `Garbage-collecting` on a
+worker thread. `TabsAdapter` held lambdas capturing the window (task 3), and
+`VoicePrep` held a window method (task 4). Each made a Python cycle through the window,
+which the GC may free on any thread, and Qt objects freed off the UI thread crash.
+`TabsAdapter` now stores `(QStackedWidget, index)` for tabs inside a page, and
+`VoicePrep` gets the Bridge signal's `emit`.
+
 ## Outstanding / out of scope for now
 
 CosyVoice routing, LICENSE, audiobook export, choice-menu reading, preparing every

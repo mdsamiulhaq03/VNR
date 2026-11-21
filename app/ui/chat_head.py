@@ -161,14 +161,36 @@ class ChatHead(QWidget):
 
     # ------------------------------------------------------------ state
     def update_state(self, reading: bool, paused: bool, auto: bool, muted: bool,
-                     speaker: str | None = None, ring: str | None = None):
+                     speaker: str | None = None, ring: str | None = None,
+                     busy: bool | None = None):
         self.reading, self.paused, self.auto, self.muted = reading, paused, auto, muted
         if speaker is not None:
             self.speaker = speaker
         if ring is not None:
             self.ring = ring or theme.TEXT_2
+        if busy is not None:
+            self.set_busy(busy)
         self.pill.set_state(reading, paused, auto, muted)
         self._update_tip()
+        self.update()
+
+    def set_busy(self, on: bool):
+        """The speaker's voice is being made (first time only): an arc turns around."""
+        if on == getattr(self, "busy", False):
+            return
+        self.busy = on
+        if not hasattr(self, "_spin"):
+            self._phase = 0
+            self._spin = QTimer(self, interval=40, timeout=self._turn)
+        if on and not theme.reduced_motion():
+            self._spin.start()
+        else:
+            self._spin.stop()
+        self._update_tip()
+        self.update()
+
+    def _turn(self):
+        self._phase = (self._phase + 14) % 360
         self.update()
 
     def set_level(self, level: float):
@@ -182,6 +204,8 @@ class ChatHead(QWidget):
     def _update_tip(self):
         state = "Paused" if self.paused else ("Reading" if self.reading else "Stopped")
         who = f" · {self.speaker}" if self.speaker else ""
+        if getattr(self, "busy", False):
+            who += " (making the voice, first time only)"
         self.setToolTip(f"VN Reader · {state}{who}\nClick: controls · Drag: move · "
                         "Double-click: open · Right-click: more")
 
@@ -316,6 +340,16 @@ class ChatHead(QWidget):
             p.setBrush(Qt.NoBrush)
             grow = 1.5 + w / 2
             p.drawEllipse(circle.adjusted(-grow, -grow, grow, grow))
+
+        # Making the speaker's voice: a turning accent arc just outside the body.
+        if getattr(self, "busy", False):
+            pen = QPen(QColor(theme.ACCENT), 3)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            spin = self._spin.isActive()
+            p.drawArc(circle.adjusted(-4, -4, 4, 4), -self._phase * 16,
+                      (110 if spin else 300) * 16)
 
         # Soft shadow + body.
         light = theme.MODE == "light"

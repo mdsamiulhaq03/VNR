@@ -205,6 +205,10 @@ class SpeechQueue:
             t.join(wait)
 
     # ---- routing ----
+    # "Use Windows voices for now" (VoiceStudio offline): this session only, cleared when
+    # VoiceStudio is back. Lines then go straight to SAPI, no waiting on VoiceStudio.
+    prefer_sapi = False
+
     def attempts(self, line: Line, profile_id: str = "") -> list[Attempt]:
         rec = line.char or {}
         d = line.design or rec
@@ -217,7 +221,7 @@ class SpeechQueue:
                 voice = getattr(self.fallback, "voice_for_gender", lambda g, s: "")(
                     d.get("gender", ""), d.get("seed", 0))
                 sapi_try = (self.fallback, voice, {"pitch": pitch_for(d)})
-        if override.startswith(SAPI_PREFIX):
+        if override.startswith(SAPI_PREFIX) or (self.prefer_sapi and sapi_try):
             return [sapi_try] if sapi_try else []
 
         lang = {"language": line.language} if line.language else {}
@@ -253,7 +257,7 @@ class SpeechQueue:
 
             profile_id = ""
             if self.bank is not None and line.design and not override \
-                    and self.primary.available():
+                    and not self.prefer_sapi and self.primary.available():
                 profile_id = self.bank.cached(line.design)
                 if not profile_id and self.bank.enabled():
                     self.on_status(f"Preparing {line.design.get('label')}'s voice (first time "

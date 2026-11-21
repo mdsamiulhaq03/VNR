@@ -42,7 +42,7 @@ from ..voice_prep import VoicePrep
 from . import theme
 from .characters_view import CUSTOM, CharactersView
 from .components import info as info_dialog
-from .components import (Avatar, CollapsibleSection, ColorDot, Dialog, ElidedLabel,
+from .components import (Avatar, Banner, CollapsibleSection, ColorDot, Dialog, ElidedLabel,
                          FlowLayout, IconLabel, Popover, SearchField, SegmentedControl, button,
                          chip,
                          confirm, confirm_destructive, dot_icon, hline, icon_button, label,
@@ -85,6 +85,7 @@ class Bridge(QObject):
     hook_live = Signal(bool)                      # the game hook started / stopped talking
     script_ready = Signal(str, object)            # game, its Matcher (or None)
     prep_plan = Signal(str, object)               # game, voice_prep.plan() result
+    prep_progress = Signal(int, int)              # main-cast voices made, of how many
 
 
 def _physical_to_logical(region: list[int]) -> QRect:
@@ -196,7 +197,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.sapi = SapiEngine()
         self.bank = VoiceBank(self.cfg, self.vs, on_status=self.bridge.status.emit,
                               on_ready=self.bridge.voice_ready.emit)
-        self.prep = VoicePrep(self.bank, on_status=self.bridge.status.emit)
+        # (the Bridge's own emit, not a window method: no reference cycle)
+        self.prep = VoicePrep(self.bank, on_status=self.bridge.status.emit,
+                              on_progress=self.bridge.prep_progress.emit)
+        self.bridge.prep_progress.connect(self._on_prep_progress)
         self._ahead_token = 0                  # bumped per game line: old guesses go stale
         self.queue = SpeechQueue(self.vs, self.sapi, self.player,
                                  speed_getter=lambda: self.cfg.settings.speed,
@@ -463,21 +467,20 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.games_view.merge_requested.connect(lambda g: self._merge_game(g))
         games_page = Page("Games")
         games_page.set_body(self.games_view)
+        self.games_page = games_page
 
         pages = [self.read_page, chars_page, voices_page, hist_page, games_page, settings_page]
         for p in pages:
             self.stack.addWidget(p)
         self.tabs = TabsAdapter(self.stack, self.sidebar, pages, {})
         self.tabs._widgets = {}
-        self.tabs.register(self.read_body, 0, reveal=lambda: self._read_tab("live"),
-                           shown=lambda: self.read_stack.currentIndex() == 0)
-        self.tabs.register(self.shots, 0, reveal=lambda: self._read_tab("shot"),
-                           shown=lambda: self.read_stack.currentIndex() == 1)
-        self.tabs.register(self.chars, 1, reveal=lambda: self.cast_tabs.set_value("chars", True),
-                           shown=lambda: self.cast_stack.currentIndex() == 0)
-        self.tabs.register(self.fixups, 1,
-                           reveal=lambda: self.cast_tabs.set_value("fixups", True),
-                           shown=lambda: self.cast_stack.currentIndex() == 1)
+        self.tabs.register(self.read_body, 0, inner=(self.read_stack, 0))
+        self.tabs.register(self.shots, 0, inner=(self.read_stack, 1))
+        self.tabs.register(self.chars, 1, inner=(self.cast_stack, 0))
+        self.tabs.register(self.fixups, 1, inner=(self.cast_stack, 1))
+        self.read_stack.currentChanged.connect(self._read_tab_shown)
+        self.cast_stack.currentChanged.connect(
+            lambda i: self.cast_tabs.set_value("fixups" if i == 1 else "chars"))
         for content, i in ((self.presets_view, 2), (self.history, 3), (self.games_view, 4),
                            (self.settings_view, 5)):
             self.tabs.register(content, i)
@@ -874,6 +877,19 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         cl.addSpacing(8)
         self.progress = ProgressEdge()
         cl.addWidget(self.progress)
+        # VoiceStudio offline: say so, with the two ways out (start it / Windows voices)
+        self.vs_banner = Banner("VoiceStudio isn't running, so the character voices can't "
+                                "be made.", "warn", "audio-lines", "Use Windows voices for now",
+                                slot=self._use_windows_voices)
+        self.vs_banner.btn.setToolTip("Read with the Windows voices until VoiceStudio is "
+                                      "back (this session only)")
+        self.b_vs_banner_start = button("Start VoiceStudio", "play", "primary",
+                                        slot=self._start_voicestudio)
+        self.vs_banner.layout().insertWidget(self.vs_banner.layout().count() - 1,
+                                             self.b_vs_banner_start)
+        self.vs_banner.hide()
+        nl.insertWidget(0, self.vs_banner)
+        nl.insertSpacing(1, 12)
         nl.addWidget(card)
         ll.addWidget(now)
         # Transcript: search and a character filter.
@@ -1088,7 +1104,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.cast = CastList()
         self.cast.preview.connect(self._preview)
         self.cast.menu.connect(self._char_menu)
-        il.addWidget(CollapsibleSection("Cast", self.cast), 3)
+        sec_cast = CollapsibleSection("Cast", self.cast)
+        self.lbl_prep = label("", "footnote")        # "Preparing main cast: 4/12"
+        self.lbl_prep.setToolTip("The main characters' voices are made ahead, in quiet "
+                                 "time, so their first lines start at once")
+        self.lbl_prep.hide()
+        sec_cast.extra.addWidget(self.lbl_prep)
+        il.addWidget(sec_cast, 3)
         self.inspector = insp
         self.read_split.addWidget(insp)
         self.read_split.setStretchFactor(0, 1)
@@ -1934,9 +1956,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
 
     # ---- Read page tabs: the live line + transcript, or a screenshot ----
     def _read_tab(self, which: str):
-        shot = which == "shot"
-        self.read_stack.setCurrentIndex(1 if shot else 0)
-        if shot:
+        self.read_stack.setCurrentIndex(1 if which == "shot" else 0)
+
+    def _read_tab_shown(self, i: int):
+        if i == 1:                                # the Screenshot tab opened
             self.shots.refresh_game()
             self._warm_shot_engine()
 
@@ -2135,6 +2158,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         ring = "" if name == NARRATOR else theme.char_colour(rec)
         if hasattr(self, "chat_head"):
             self._update_chat_head(speaker="Narrator" if name == NARRATOR else name, ring=ring)
+        self._sync_busy(full=False)
         self.av.set_name(name, ring=ring)
         new_line = getattr(self, "_shown_text", None) != text
         if new_line:
@@ -2386,9 +2410,29 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
                 pass
         threading.Thread(target=work, daemon=True).start()
 
+    def _use_windows_voices(self):
+        self.queue.prefer_sapi = True
+        self._sync_vs_banner()
+        self._toast("Using the Windows voices until VoiceStudio is back")
+
+    def _sync_vs_banner(self):
+        if not hasattr(self, "vs_banner"):
+            return
+        ok = getattr(self, "_vs_ok", False)
+        if ok and self.queue.prefer_sapi:          # back: its voices again
+            self.queue.prefer_sapi = False
+            self._toast("VoiceStudio is back: character voices again")
+        starting = self.vs_starter.starting
+        self.vs_banner.set_text("Starting VoiceStudio…" if starting else
+                                "VoiceStudio isn't running, so the character voices can't "
+                                "be made.")
+        self.b_vs_banner_start.setVisible(not starting)
+        self.vs_banner.setVisible(not ok and not self.queue.prefer_sapi)
+
     def _on_health(self, ok: bool):
         was = getattr(self, "_vs_ok", False)
         self._vs_ok = ok
+        self._sync_vs_banner()
         st = self.vs_starter
         if ok:
             if st.started_at:
@@ -2477,7 +2521,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             return
         self._vs_state = state
         info = vs.info or {}
-        q_label = {"fast": "Instant", "balanced": "Balanced", "best": "Best"}.get(
+        q_label = {"fast": "Fast", "balanced": "Balanced", "best": "Best"}.get(
             self.cfg.settings.vs_quality, "")
         lines = []
         if ok:
@@ -2539,6 +2583,40 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             self.fixups.add_rule_for(odd[0] if odd else "")
         elif action == "speaker":
             self._wrong_speaker(speaker, text)
+        elif action == "mood":
+            self._wrong_mood(speaker, text)
+
+    def _wrong_mood(self, speaker: str, text: str, at=None):
+        """Pick this line's mood by hand: kept for the line (this game), replayed now."""
+        from PySide6.QtGui import QCursor
+        m = QMenu(self)
+        cur = self._mood_fix(speaker, text)
+        names = [x.name for x in emotion.MOODS]
+        for key, title in [("", "Neutral (no mood)")] + [(n, n.capitalize()) for n in names]:
+            a = m.addAction(title, lambda k=key: self._set_mood_fix(speaker, text, k))
+            a.setCheckable(True)
+            a.setChecked(cur == key)
+        if cur is not None:
+            m.addSeparator()
+            m.addAction("Back to automatic",
+                        lambda: self._set_mood_fix(speaker, text, None))
+        m.exec(at or QCursor.pos())
+
+    def _set_mood_fix(self, speaker: str, text: str, mood: str | None, replay: bool = True):
+        fixes = self.cfg.game_info(self.game).setdefault("mood_fixes", {})
+        key = self._mood_key(speaker, text)
+        old = fixes.get(key)
+        if mood is None:
+            fixes.pop(key, None)
+        else:
+            fixes[key] = mood
+        self.cfg.save()
+        shown = (mood or "neutral") if mood is not None else ""
+        self.transcript.set_mood(speaker, text, shown)
+        if replay:
+            self._speak(speaker, text)
+        self._toast(f"Mood for this line: {shown or 'automatic'}",
+                    action=("Undo", lambda: self._set_mood_fix(speaker, text, old, False)))
 
     def _unbookmark(self, mark: dict):
         marks = self.cfg.settings.bookmarks

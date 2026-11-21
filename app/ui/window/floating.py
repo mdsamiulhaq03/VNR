@@ -78,12 +78,13 @@ class FloatingMixin:
         self.cfg.save()
         self._build_chat_head()
 
-    def _update_chat_head(self, speaker: str | None = None, ring: str | None = None):
+    def _update_chat_head(self, speaker: str | None = None, ring: str | None = None,
+                          busy: bool | None = None):
         if not hasattr(self, "chat_head"):
             return
         s = self.cfg.settings
         self.chat_head.update_state(self.ocr.running, self.player.paused, s.auto_advance,
-                                    s.muted, speaker, ring)
+                                    s.muted, speaker, ring, busy)
 
     def _apply_chat_head(self):
         if hasattr(self, "chat_head"):

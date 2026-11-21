@@ -179,8 +179,12 @@ class MiniPlayer(QWidget):
 
     # ------------------------------------------------------------ state
     def update_state(self, reading: bool, paused: bool, auto: bool, muted: bool,
-                     speaker: str | None = None, ring: str | None = None):
+                     speaker: str | None = None, ring: str | None = None,
+                     busy: bool | None = None):
         self.reading, self.paused, self.auto, self.muted = reading, paused, auto, muted
+        if busy is not None:
+            self.av.set_busy(busy)
+            self.av.setToolTip("Making this voice (first time only)" if busy else "")
         if speaker is not None:
             self.speaker = speaker
             real = NARRATOR if speaker == "Narrator" else speaker

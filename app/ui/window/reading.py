@@ -567,7 +567,20 @@ class ReadingMixin:
         self._ui_refresh()
         self._flush_rows()
 
+    @staticmethod
+    def _mood_key(name: str, text: str) -> str:
+        import hashlib
+        return hashlib.sha1(f"{name}\n{text}".encode("utf-8")).hexdigest()[:16]
+
+    def _mood_fix(self, name: str, text: str) -> str | None:
+        """The mood the player chose for this exact line ("Wrong mood…"), or None."""
+        fixes = self.cfg.settings.games.get(self.game, {}).get("mood_fixes")
+        return fixes.get(self._mood_key(name, text)) if fixes else None
+
     def _make_line(self, name: str, text: str, mood_hint: str = "") -> Line:
+        fix = self._mood_fix(name, text)
+        if fix is not None:                       # the player's choice wins
+            mood_hint = "!" + fix + "+" + emotion.split_hint(mood_hint)[1]
         rec = self.cfg.character(self.game, name)
         if self.cfg.settings.read_names and name != NARRATOR:
             text = f"{name}. {text}"

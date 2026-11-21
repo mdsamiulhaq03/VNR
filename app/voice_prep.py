@@ -77,12 +77,20 @@ class VoicePrep:
     """Runs the jobs (base voices first, then mood voices) on one thread in quiet time.
     start() replaces any earlier run; stop() ends it after the request in progress."""
 
-    def __init__(self, bank, on_status: Callable[[str], None] = lambda s: None):
+    def __init__(self, bank, on_status: Callable[[str], None] = lambda s: None,
+                 on_progress: Callable[[int, int], None] = lambda done, total: None):
         self.bank = bank
         self.on_status = on_status
+        self._on_progress = on_progress         # (done, total); (0, 0) = not running
         self._gen = 0
         self._lock = threading.Lock()
         self.running = False
+
+    def on_progress(self, done: int, total: int) -> None:
+        try:
+            self._on_progress(done, total)
+        except RuntimeError:                    # the window closed meanwhile
+            pass
 
     def stop(self) -> None:
         with self._lock:
@@ -121,6 +129,7 @@ class VoicePrep:
         self.on_status(f"Preparing {n} voice{'s' if n != 1 else ''} in quiet time "
                        "(details: Settings → Logs)")
         made = 0
+        self.on_progress(0, n)
         try:
             for i, (label, design, mood) in enumerate(todo, 1):
                 if not self._live(gen):
@@ -141,6 +150,8 @@ class VoicePrep:
                 except Exception as e:                  # never kill the thread
                     ok = ""
                     applog.error("app", f"voice prep: {what_}: {e}")
+                if self._live(gen):
+                    self.on_progress(i, n)
                 if ok:
                     made += 1
                     applog.log("app", f"voice prep {i}/{n}: {what_} ready")
@@ -151,3 +162,5 @@ class VoicePrep:
                 applog.log("app", f"voice prep done: {made} of {n} made")
         finally:
             self.running = False
+            if gen == self._gen:                # a newer run reports for itself
+                self.on_progress(0, 0)

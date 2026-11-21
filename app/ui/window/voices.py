@@ -4,6 +4,8 @@ Part of MainWindow (app/ui/main_window.py): methods use the window's services an
 through self."""
 from __future__ import annotations
 
+import copy
+
 import threading
 from PySide6.QtCore import QTimer
 from ... import presets as presets_mod
@@ -275,6 +277,8 @@ class VoicesMixin:
                 "their gender and role. The voices you chose by hand are replaced too.",
                 ok="Re-assign voices"):
             return
+        before = {n: {k: copy.deepcopy(r[k]) for k in self.VOICE_FIELDS if k in r}
+                  for n, r in chars.items()}      # for Undo
         for name in list(chars):
             if name == NARRATOR:
                 continue
@@ -292,7 +296,29 @@ class VoicesMixin:
         self._reload_characters()
         for n in chars:
             self.bank.prewarm(self.cfg.design(self.game, n))
-        self._set_status("Every character got a fresh voice for their gender and role")
+        self._toast("Every character got a fresh voice", action=(
+            "Undo", lambda g=self.game, b=before: self._restore_voices(g, b)))
+
+    # The fields that make a character's voice (preset or custom design, own choice).
+    VOICE_FIELDS = ("preset", "voice_override", "age", "pitch", "style", "vibe", "seed",
+                    "accent", "age_override", "pitch_override")
+
+    def _restore_voices(self, game: str, before: dict):
+        """Undo of "Re-assign voices": every character's voice as it was."""
+        chars = self.cfg.characters(game)
+        for name, fields in before.items():
+            rec = chars.get(name)
+            if rec is None:
+                continue
+            for k in self.VOICE_FIELDS:
+                if k in fields:
+                    rec[k] = fields[k]
+                else:
+                    rec.pop(k, None)
+        self.cfg.save()
+        if game == self.game:
+            self._reload_characters()
+        self._toast("Voices restored")
 
     def _accent_changed(self):
         self._reload_characters()
@@ -340,6 +366,43 @@ class VoicesMixin:
             new = st.get(p["id"], "")
             if p["id"] == force or p["id"] not in shown or shown[p["id"]] != new:
                 self.presets_view.update(p, new)
+        self._sync_busy()
+
+    # ---- voices being made: a turning arc on the speaker's avatar everywhere ----
+    def _making(self, name: str) -> bool:
+        try:
+            return self.bank.status(self.cfg.design(self.game, name)) == "making"
+        except Exception:
+            return False
+
+    def _sync_busy(self, full: bool = True):
+        """Called when a voice starts or finishes being made (every avatar), and for
+        each new line (full=False: only the speaker's, so per-line work stays cheap)."""
+        last = getattr(self, "_last_shown", None)
+        cur = last[0] if last else None
+        now = bool(cur) and self._making(cur)
+        if hasattr(self, "av"):
+            self.av.set_busy(now)
+        self._update_chat_head(busy=now)
+        if not full:
+            return
+        names = list(self.cfg.characters(self.game))
+        busy = {n for n in names if self._making(n)}
+        if hasattr(self, "cast"):
+            self.cast.set_busy(busy)
+        if hasattr(self, "chars"):
+            for n in names:
+                card = self.chars.cards.built(n)
+                if card is not None:
+                    card.avatar.set_busy(n in busy)
+
+    def _on_prep_progress(self, done: int, total: int):
+        text = f"Preparing main cast: {done}/{total}" if total else ""
+        if hasattr(self, "lbl_prep"):
+            self.lbl_prep.setText(text)
+            self.lbl_prep.setVisible(bool(text))
+        if hasattr(self, "games_page"):
+            self.games_page.header.set_subtitle(text)
 
     def _preset_retry(self, pid: str):
         self.bank.retry(self._preset_design(pid))

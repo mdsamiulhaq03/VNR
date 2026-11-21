@@ -22,9 +22,10 @@ MODES = [("learn", "Auto + learned text colour (recommended)"), ("auto", "Auto")
 # Delivery time = making a line's first sentence (measured on an RTX 3060 Ti: 6 steps
 # 1.0 s, 12 steps 1.5 s, 32 steps 3.3 s). Fewer steps are faster but rougher: 4-8 steps
 # can crackle a little.
-QUALITY = [("fast", "Instant: about 1 s, rougher voice (may crackle a little)"),
-           ("balanced", "Balanced: about 1.5 s, good voice"),
-           ("best", "Best: about 3 s, cleanest, most natural voice")]
+QUALITY = [("fast", "Fast  ·  ~1 s per sentence  ·  rougher, may crackle a little"),
+           ("balanced", "Balanced  ·  ~1.5 s per sentence  ·  good voice"),
+           ("best", "Best  ·  ~3 s per sentence  ·  cleanest, most natural")]
+QUALITY_NAME = {"fast": "Fast", "balanced": "Balanced", "best": "Best"}
 # Diffusion steps per quality (None = VoiceStudio's default, 32).
 QUALITY_STEPS = {"fast": 6, "balanced": 12, "best": None}
 QUICK_STEPS = 16       # quick start on Best: first sentence about 1.7 s instead of 3 s (no crackle)
@@ -592,7 +593,7 @@ class SettingsView(QWidget):
                                   "instead of 3 s)")
         self.cb_quick.setToolTip("The rest of the line uses Best quality, made while the "
                                  "first sentence plays. Same voice; the first sentence is "
-                                 "made with 16 steps instead of 32. Instant and Balanced are "
+                                 "made with 16 steps instead of 32. Fast and Balanced are "
                                  "already faster than this.")
         self.cb_quick.setChecked(s.quick_start)
         self.cb_quick.toggled.connect(self._quick)

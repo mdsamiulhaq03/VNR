@@ -1,16 +1,22 @@
 """Setup guide: four steps from nothing to hearing a voice.
 
-1 Pick the game window, 2 mark where the name and dialogue appear, 3 check VoiceStudio
+1 Pick the game window, 2 mark where the name and dialogue appear (for a Ren'Py game:
+install the game hook instead, which sends the exact text), 3 check VoiceStudio
 (and pick speed / quality), 4 hear a test line. Shown on first launch and from "Setup
 guide" on the Read page. Every step can be skipped; nothing here is required.
 """
 from __future__ import annotations
+
+import os
+import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import winapi
+from ..game_scripts import renpy_hook
+from ..game_scripts.detect import detect
 from . import theme
 from .components import IconLabel, button, label
 
@@ -135,11 +141,44 @@ class SetupWizard(QDialog):
         lay.addStretch(1)
         return w
 
+    HOOK_WAIT = 60          # s without a heartbeat before marking areas is offered
+
     def _step_areas(self):
         w, lay = self._page("Mark the text", "crosshair",
                             "Show a line of dialogue in the game. Then draw a box around the "
                             "speaker's name (or press Enter to skip it), and one around the "
                             "dialogue.")
+        self.lbl_areas_intro = lay.itemAt(1).widget()
+        # Ren'Py: the game hook sends the exact text and speaker, no areas needed.
+        self.hook_box = QWidget()
+        self.hook_box.setObjectName("transparent")
+        hb = QVBoxLayout(self.hook_box)
+        hb.setContentsMargins(0, 0, 0, 0)
+        hb.setSpacing(8)
+        hrow = QHBoxLayout()
+        hrow.setSpacing(8)
+        self.b_hook = button("Install game hook", "zap", "primary",
+                             tip="Adds one small file (zz_vnreader_hook.rpy) to the game "
+                                 "folder. Remove it any time from the game menu.",
+                             slot=self._install_hook)
+        hrow.addWidget(self.b_hook)
+        self.b_hook_areas = button("Mark the areas instead", "crosshair", "ghost",
+                                   tip="Read the screen (OCR): works with any game",
+                                   slot=lambda: self._show_areas(True))
+        hrow.addWidget(self.b_hook_areas)
+        hrow.addStretch(1)
+        hb.addLayout(hrow)
+        self.st_hook = self._status()
+        hb.addWidget(self.st_hook)
+        lay.addWidget(self.hook_box)
+        self._hook_wait_from = 0.0
+        self._areas_forced = False
+        self.areas_box = QWidget()
+        self.areas_box.setObjectName("transparent")
+        lay.addWidget(self.areas_box)
+        lay = QVBoxLayout(self.areas_box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addWidget(button("Mark name and dialogue", "crosshair", "primary",
@@ -151,8 +190,54 @@ class SetupWizard(QDialog):
         lay.addLayout(row)
         self.st_areas = self._status()
         lay.addWidget(self.st_areas)
-        lay.addStretch(1)
+        w.layout().addStretch(1)
         return w
+
+    # ---- the game hook (Ren'Py) ----
+    def _game_path(self) -> str:
+        info = self.main.cfg.settings.games.get(self.main.game, {})
+        return info.get("path", "") or ""
+
+    def is_renpy(self) -> bool:
+        info = self.main.cfg.settings.games.get(self.main.game, {})
+        if info.get("engine") == "renpy":
+            return True
+        path = self._game_path()
+        try:
+            return bool(path) and os.path.isdir(path) and detect(path) == "renpy"
+        except Exception:
+            return False
+
+    def _hook_installed(self) -> bool:
+        path = self._game_path()
+        try:
+            return bool(path) and renpy_hook.installed(path)
+        except Exception:
+            return False
+
+    def _install_hook(self):
+        if not self._hook_installed():
+            self.main._toggle_hook(self.main.game)
+        self._hook_wait_from = time.monotonic()
+        self.refresh()
+
+    def _show_areas(self, on: bool):
+        self._areas_forced = on
+        self.refresh()
+
+    def hook_state(self) -> str:
+        """'' (not a Ren'Py game), 'install', 'waiting', 'connected' or 'timeout'."""
+        if not self.is_renpy():
+            return ""
+        if getattr(self.main, "_hook_live", False):
+            return "connected"
+        if not self._hook_installed():
+            return "install"
+        if not self._hook_wait_from:
+            self._hook_wait_from = time.monotonic()
+        if time.monotonic() - self._hook_wait_from > self.HOOK_WAIT:
+            return "timeout"
+        return "waiting"
 
     def _step_voices(self):
         w, lay = self._page("Connect VoiceStudio", "audio-lines",
@@ -218,7 +303,8 @@ class SetupWizard(QDialog):
     # ------------------------------------------------------------ flow
     def done_steps(self) -> list[bool]:
         s = self.main.cfg.settings
-        return [bool(s.target_window), bool(self.main.ocr.spec.text),
+        return [bool(s.target_window),
+                bool(self.main.ocr.spec.text) or bool(getattr(self.main, "_hook_live", False)),
                 bool(getattr(self.main, "_vs_ok", False)), bool(getattr(self, "_tested", False))]
 
     def refresh(self):
@@ -231,8 +317,9 @@ class SetupWizard(QDialog):
         t = self.main.cfg.settings.target_window or {}
         self.st_game.setText(ok(f"Following {t.get('title') or t.get('exe')}") if done[0]
                              else todo("No window picked yet: the whole screen is read."))
-        self.st_areas.setText(ok("Dialogue area set") if done[1]
+        self.st_areas.setText(ok("Dialogue area set") if self.main.ocr.spec.text
                               else todo("Not marked yet."))
+        self._refresh_hook(ok, todo)
         st = self.main.vs_starter
         self.st_vs.setText(ok("VoiceStudio is ready") if done[2] else
                            todo("Starting VoiceStudio…") if st.starting else
@@ -244,6 +331,31 @@ class SetupWizard(QDialog):
         last = cur == len(STEPS) - 1
         self.b_next.setText("Start reading" if last else "Continue")
         self.b_back.setEnabled(cur > 0)
+
+    def _refresh_hook(self, ok, todo):
+        """Step 2 for a Ren'Py game: install the hook, restart the game, connected. The
+        area buttons appear when the user asks, or after 60 s without the game."""
+        state = self.hook_state()
+        renpy = bool(state)
+        self.hook_box.setVisible(renpy)
+        self.rows[1].title.setText("Connect the game" if renpy else STEPS[1][0])
+        self.lbl_areas_intro.setText(
+            "This is a Ren'Py game: VN Reader can read every line straight from it, exact "
+            "text and speaker, with no screen reading. One small file is added to the "
+            "game folder." if renpy else
+            "Show a line of dialogue in the game. Then draw a box around the speaker's "
+            "name (or press Enter to skip it), and one around the dialogue.")
+        self.b_hook.setVisible(state == "install")
+        self.b_hook_areas.setVisible(renpy and not self._areas_forced and state != "connected")
+        left = max(0, int(self.HOOK_WAIT - (time.monotonic() - self._hook_wait_from)))
+        self.st_hook.setText({
+            "install": todo("Not installed yet."),
+            "waiting": todo(f"Installed. Restart the game now: waiting for it… ({left} s)"),
+            "connected": ok("Hook connected: lines come straight from the game"),
+            "timeout": todo("No answer from the game yet. Is it restarted? You can also "
+                            "mark the areas below (screen reading works with any game)."),
+        }.get(state, ""))
+        self.areas_box.setVisible(not renpy or self._areas_forced or state == "timeout")
 
     def go(self, i: int):
         i = max(0, min(len(STEPS) - 1, i))

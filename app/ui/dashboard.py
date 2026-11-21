@@ -345,10 +345,21 @@ class _LineDelegate(QStyledItemDelegate):
             nh = QFontMetrics(name).height()
             p.drawText(QRect(x, y, w, nh), Qt.AlignLeft | Qt.AlignVCenter, speaker)
             mood = index.data(_MOOD)
-            if mood:                                  # the mood, quietly after the name
-                p.setPen(QColor(theme.TEXT_3))
+            if mood:                                  # the mood: a small pill after the name
+                small = QFont(name)
+                small.setPixelSize(theme.FS_XS)
+                small.setWeight(QFont.Medium)
+                fm = QFontMetrics(small)
                 nx = x + QFontMetrics(name).horizontalAdvance(speaker) + 8
-                p.drawText(QRect(nx, y, w, nh), Qt.AlignLeft | Qt.AlignVCenter, mood)
+                pill = QRectF(nx, y + (nh - fm.height() - 2) / 2, fm.horizontalAdvance(mood)
+                              + 12, fm.height() + 2)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(theme.ELEVATED))
+                p.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2)
+                p.setFont(small)
+                p.setPen(QColor(theme.TEXT_2))
+                p.drawText(pill, Qt.AlignCenter, mood)
+                p.setFont(name)
             if hover and index.data(_TIME):           # the time, on hover
                 p.setPen(QColor(theme.TEXT_3))
                 p.drawText(QRect(x, y, w, nh), Qt.AlignRight | Qt.AlignVCenter,
@@ -370,7 +381,8 @@ class _LineDelegate(QStyledItemDelegate):
 LINE_ACTIONS = [("replay", "rotate-ccw", "Hear it again"), ("copy", "copy", "Copy"),
                 ("bookmark", "sparkles", "Bookmark ⭐ (History → Quotes)"),
                 ("fix", "replace", "Fix pronunciation…"),
-                ("speaker", "users", "Wrong speaker…")]
+                ("speaker", "users", "Wrong speaker…"),
+                ("mood", "smile", "Wrong mood…")]
 
 
 def line_menu(parent: QWidget, global_pos, speaker: str, text: str, emit) -> None:
@@ -479,6 +491,14 @@ class Transcript(QListWidget):
             self._place_jump()
             self.jump.show()
 
+    def set_mood(self, speaker: str, text: str, mood: str):
+        """The player corrected a line's mood: show it on that line's rows."""
+        for i in range(self.count()):
+            it = self.item(i)
+            if tuple(it.data(_SPEAKER) or ()) == (speaker, text):
+                it.setData(_MOOD, mood)
+        self.viewport().update()
+
     def set_playing(self, speaker: str, text: str):
         key = (speaker, text)
         if self.delegate.playing != key:
@@ -544,6 +564,7 @@ class CastRow(QFrame):
         ring = "" if name == NARRATOR else theme.char_colour(rec)
         av.set_name(name, 30, ring=ring)
         lay.addWidget(av)
+        self.av = av
         col = QVBoxLayout()
         col.setSpacing(2)
         top = QHBoxLayout()
@@ -657,6 +678,14 @@ class CastList(QWidget):
         self._chars: dict = {}
         self._labels: dict = {}
 
+    def set_busy(self, names: set):
+        """Characters whose voice is being made get the turning arc."""
+        self._busy = set(names)
+        for i in range(self.rows.count()):
+            w = self.rows.itemAt(i).widget()
+            if isinstance(w, CastRow):
+                w.av.set_busy(w.name in self._busy)
+
     def set_characters(self, chars: dict[str, dict], voice_labels: dict[str, str]):
         self._chars, self._labels = chars, voice_labels
         self._render()
@@ -686,6 +715,7 @@ class CastList(QWidget):
             row = CastRow(n, self._chars[n], self._labels.get(n, ""), top)
             row.preview.connect(self.preview.emit)
             row.menu.connect(self.menu.emit)
+            row.av.set_busy(n in getattr(self, "_busy", ()))
             self.rows.insertWidget(i, row)
 
 

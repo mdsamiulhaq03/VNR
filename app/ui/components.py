@@ -284,7 +284,35 @@ class Avatar(QLabel):
         super().__init__()
         self.setFixedSize(size, size)
         self._name, self._ring, self._size = name, "", size
+        self.busy = False                 # this character's voice is being made
+        self._phase = 0
+        self._spin = QTimer(self, interval=40, timeout=self._turn)
         self.set_name(name, size)
+
+    def set_busy(self, on: bool):
+        """A turning accent arc around the avatar (still, with reduced motion) while the
+        voice is made: the 10-20 s first-time wait is visible, not a silent pause."""
+        if on == self.busy:
+            return
+        self.busy = on
+        if on and not theme.reduced_motion() and self.isVisible():
+            self._spin.start()
+        else:
+            self._spin.stop()
+        self.update()
+
+    def _turn(self):
+        self._phase = (self._phase + 14) % 360
+        self.update()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.busy and not theme.reduced_motion():
+            self._spin.start()
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        self._spin.stop()                 # no repaints for a hidden avatar
 
     def set_name(self, name: str, size: int | None = None, ring: str = ""):
         self._name = name
@@ -298,12 +326,20 @@ class Avatar(QLabel):
         p.setRenderHint(QPainter.Antialiasing)
         s = self._size
         ring = QColor(theme.resolve(self._ring)) if self._ring else None
-        w = max(1.5, s / 18) if ring else 0
+        w = max(1.5, s / 18) if (ring or self.busy) else 0
         if ring:
             p.setPen(QPen(ring, w))
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(QRectF(w / 2, w / 2, s - w, s - w))
-        gap = w + (1.5 if ring else 0)
+        if self.busy:
+            bw = max(2.0, s / 14)
+            pen = QPen(QColor(theme.ACCENT), bw)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            span = 110 if self._spin.isActive() else 300
+            p.drawArc(QRectF(bw / 2, bw / 2, s - bw, s - bw), -self._phase * 16, span * 16)
+        gap = w + (1.5 if (ring or self.busy) else 0)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(theme.avatar_color(self._name)))
         p.drawEllipse(QRectF(gap, gap, s - 2 * gap, s - 2 * gap))

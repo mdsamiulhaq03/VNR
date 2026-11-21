@@ -436,6 +436,10 @@ class _CoverRow(QWidget):
     line over it, and small badges. Like a game launcher's library."""
 
     H = 92
+    MISSING = "Point to new version…"            # the badge when the folder is gone
+    folder_clicked = Signal(str)
+    continue_clicked = Signal(str)                # double-click / the hover "Continue"
+    LIGHT = 0.6                                   # art brighter than this: darker scrim
 
     def __init__(self, name: str, sub: str, hidden: bool, badges: list[str],
                  cover: str | None = None):
@@ -444,6 +448,11 @@ class _CoverRow(QWidget):
         self.setFixedHeight(self.H)
         self.name, self.sub, self.hidden, self.badges = name, sub, hidden, badges
         self.selected = False
+        self._missing_rect: QRectF | None = None   # where the clickable badge is drawn
+        self._continue_rect: QRectF | None = None  # the hover "Continue" button
+        self.hover = False
+        self.light_art = False
+        self.setMouseTracking(True)
         self.show_text = True                      # False: just the art (detail banner)
         self.art: QPixmap | None = None
         self.set_cover(cover)
@@ -452,11 +461,70 @@ class _CoverRow(QWidget):
     def set_cover(self, path: str | None) -> None:
         pm = QPixmap(path) if path else QPixmap()
         self.art = None if pm.isNull() else pm
+        self.light_art = self.art is not None and self.luminance(self.art) > self.LIGHT
         self.update()
+
+    @staticmethod
+    def luminance(pm: QPixmap) -> float:
+        """Average relative luminance (0..1) of the art's bottom third, where the title
+        and status sit. Measured once per cover on a 32 px wide copy."""
+        img = pm.toImage().scaled(32, 18, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        total, n = 0.0, 0
+        for y in range(12, 18):
+            for x in range(32):
+                c = img.pixelColor(x, y)
+                total += 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF()
+                n += 1
+        return total / max(1, n)
 
     def set_selected(self, on: bool) -> None:
         self.selected = on
         self.update()
+
+    def _on_missing(self, pos) -> bool:
+        return self._missing_rect is not None and self._missing_rect.contains(pos)
+
+    def _on_continue(self, pos) -> bool:
+        return self._continue_rect is not None and self._continue_rect.contains(pos)
+
+    def enterEvent(self, e):
+        if self.show_text:
+            self.hover = True
+            self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.hover = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseMoveEvent(self, e):
+        pos = e.position()
+        missing, cont = self._on_missing(pos), self._on_continue(pos)
+        self.setCursor(Qt.PointingHandCursor if missing or cont else Qt.ArrowCursor)
+        self.setToolTip("The game's folder is gone (a new version?): pick the new folder. "
+                        "Its history stays." if missing else
+                        "Switch to this game and start reading" if cont else
+                        "Double-click: continue reading this game")
+        super().mouseMoveEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self._on_missing(e.position()):
+            self.folder_clicked.emit(self.name)
+            e.accept()
+            return
+        if e.button() == Qt.LeftButton and self._on_continue(e.position()):
+            self.continue_clicked.emit(self.name)
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton and self.show_text:
+            self.continue_clicked.emit(self.name)
+            e.accept()
+            return
+        super().mouseDoubleClickEvent(e)
 
     def _fallback(self, p: QPainter, r: QRectF) -> None:
         """No art: a soft two-tone gradient from the accent, turned by the name."""
@@ -487,10 +555,17 @@ class _CoverRow(QWidget):
                          QRectF(x, y, r.width(), r.height()))
         else:
             self._fallback(p, r)
+        # Bright art (a white menu screen) gets a darker scrim, so the light title and
+        # status text stay readable (AA) over it.
         scrim = QLinearGradient(r.topLeft(), r.bottomLeft())
         scrim.setColorAt(0.0, QColor(0, 0, 0, 0))
-        scrim.setColorAt(0.45, QColor(0, 0, 0, 40))
-        scrim.setColorAt(1.0, QColor(0, 0, 0, 190))
+        if self.light_art:                         # ≥ 4.5:1 for the title and status
+            scrim.setColorAt(0.4, QColor(0, 0, 0, 150))
+            scrim.setColorAt(0.65, QColor(0, 0, 0, 215))
+            scrim.setColorAt(1.0, QColor(0, 0, 0, 240))
+        else:
+            scrim.setColorAt(0.45, QColor(0, 0, 0, 40))
+            scrim.setColorAt(1.0, QColor(0, 0, 0, 190))
         p.fillRect(r, scrim)
         if self.hidden:
             p.fillRect(r, QColor(0, 0, 0, 90))
@@ -514,14 +589,32 @@ class _CoverRow(QWidget):
                    p.fontMetrics().elidedText(self.sub, Qt.ElideRight, int(r.width() - 28)))
         bx = r.left() + 10                         # badges, top left
         p.setFont(theme.sans(7.5, QFont.DemiBold))
+        self._missing_rect = None
         for text in self.badges:
             w = p.fontMetrics().horizontalAdvance(text) + 14
+            box = QRectF(bx, r.top() + 9, w, 18)
             pill = QPainterPath()
-            pill.addRoundedRect(QRectF(bx, r.top() + 9, w, 18), 9, 9)
-            p.fillPath(pill, QColor(0, 0, 0, 120))
+            pill.addRoundedRect(box, 9, 9)
+            if text == self.MISSING:               # a button: the old folder is gone
+                p.fillPath(pill, QColor(theme.ACCENT))
+                self._missing_rect = box
+            else:
+                p.fillPath(pill, QColor(0, 0, 0, 120))
             p.setPen(on_art)
-            p.drawText(QRectF(bx, r.top() + 9, w, 18), Qt.AlignCenter, text)
+            p.drawText(box, Qt.AlignCenter, text)
             bx += w + 6
+        self._continue_rect = None
+        if self.hover:                             # "Continue": switch and start reading
+            p.setFont(theme.sans(8, QFont.DemiBold))
+            text = "▶  Continue"
+            w = p.fontMetrics().horizontalAdvance(text) + 20
+            box = QRectF(r.right() - w - 10, r.top() + 8, w, 22)
+            pill = QPainterPath()
+            pill.addRoundedRect(box, 11, 11)
+            p.fillPath(pill, QColor(theme.ACCENT))
+            p.setPen(QColor(theme.ON_ACCENT))
+            p.drawText(box, Qt.AlignCenter, text)
+            self._continue_rect = box
         p.setClipping(False)
         if self.selected:                          # the chosen game: an accent ring
             pen = QColor(theme.ACCENT)
@@ -598,6 +691,10 @@ class GamesView(QWidget):
         self.list.setFrameShape(QFrame.NoFrame)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.currentItemChanged.connect(self._picked)
+        # Enter on a game (and double-click): switch to it and start reading
+        self.list.itemActivated.connect(
+            lambda it: it and it.data(Qt.UserRole) and self.continue_requested.emit(
+                it.data(Qt.UserRole)))
         ll.addWidget(self.list, 1)
         lay.addWidget(left)
         sep = QFrame()
@@ -707,9 +804,11 @@ class GamesView(QWidget):
             it.setSizeHint(QSize(0, _CoverRow.H))
             it.setToolTip(n)
             self.list.addItem(it)
-            badges = (["Game hook"] if self._info(n).get("hook") else []) +                 (["Folder missing"] if self.missing(n) else [])
+            badges = (["Game hook"] if self._info(n).get("hook") else []) +                 ([_CoverRow.MISSING] if self.missing(n) else [])
             got = covers.cached(self._base, n)
             row = _CoverRow(n, sub, bool(hidden), badges, str(got) if got else None)
+            row.folder_clicked.connect(self.folder_requested.emit)
+            row.continue_clicked.connect(self.continue_requested.emit)
             self._rows[n] = row
             self.list.setItemWidget(it, row)
             if got is None:
