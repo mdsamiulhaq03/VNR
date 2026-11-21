@@ -551,6 +551,7 @@ class ElidedLabel(QLabel):
         if kind:
             self.setObjectName(kind)
         self._full, self._mode = "", mode
+        self.full_tip = ""             # a fixed tooltip (else: the full text when cut)
         # Asks for its whole text, shrinks (with "…") only when the layout must.
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self.setText(text)
@@ -585,7 +586,11 @@ class ElidedLabel(QLabel):
                 cut = cut.rstrip(" ,;:·-(")
                 shown = cut + "…" if cut else fm.elidedText(full, Qt.ElideRight, w)
         QLabel.setText(self, shown)
-        self.setToolTip(full if shown != full else "")
+        self.setToolTip(self.full_tip or (full if shown != full else ""))
+
+    def set_tip(self, tip: str):
+        self.full_tip = tip
+        self._elide()
 
     def _extra(self) -> int:
         m = self.contentsMargins()
@@ -796,6 +801,31 @@ def chip(text: str, checkable: bool = False, tip: str = "", slot=None,
     if slot:
         b.clicked.connect(slot)
     return b
+
+
+class Popover(QFrame):
+    """A small floating panel under a button (like a menu, but holding widgets: a
+    slider, a few fields). Click outside or press Esc to close it."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint)
+        self.setObjectName("popover")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(12, 10, 12, 10)
+        self.lay.setSpacing(8)
+
+    def open_below(self, anchor: QWidget, focus: QWidget | None = None):
+        self.adjustSize()
+        pos = anchor.mapToGlobal(QPoint(0, anchor.height() + 4))
+        screen = anchor.screen().availableGeometry() if anchor.screen() else None
+        if screen is not None:                  # keep it on the screen
+            pos.setX(max(screen.left(), min(pos.x(), screen.right() - self.width())))
+            if pos.y() + self.height() > screen.bottom():
+                pos.setY(anchor.mapToGlobal(QPoint(0, 0)).y() - self.height() - 4)
+        self.move(pos)
+        self.show()
+        (focus or self).setFocus()
 
 
 class Callout(QFrame):

@@ -745,6 +745,8 @@ QLineEdit#titleEdit {{ font-size: {FS_MD}px; font-weight: 600; background: trans
 QLineEdit#titleEdit:hover {{ background: {ELEVATED}; }}
 QLineEdit#titleEdit:focus {{ background: {PANEL}; border: 1px solid {ACCENT}; }}
 QDialog#sheet {{ background: transparent; }}
+QFrame#popover {{ background: {CARD}; border: 1px solid {BORDER_HOVER};
+    border-radius: {RADIUS_POP}px; }}
 QWidget#hookRow {{ background: {CARD}; border: 1px solid {BORDER};
     border-radius: {RADIUS}px; }}
 QFrame#sheetCard {{ background: {PANEL}; border: 1px solid {BORDER_HOVER};

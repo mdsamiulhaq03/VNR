@@ -336,6 +336,24 @@ was a blank box until reading started. After:
 
 Tests: `tests/test_read_inspector.py`.
 
+### Less on the Read page
+Before: the header held Start, Auto-advance, Speak names and four unlabelled icons. The
+transport bar held a speed slider, its value and three chips. The subtitle was cut
+mid-way ("39 characters, 196…"), and so was the game picker ("Eden · 39 charac").
+After:
+- The header has Start reading and Speak names, then a 20 px divider, then the icons.
+  Their tooltips name the hotkey (areas key from Settings, Ctrl+Shift+S, Ctrl+I).
+- A "Playback" section in the side panel has Auto-advance and the speed: 1×, 1.25×,
+  1.5× and "Custom…". "Custom…" opens a `Popover` with the 0.5–2× slider and shows the
+  custom value once one is set.
+- The subtitle is short ("39 chars · 196 lines · 18 m played") with the long form as
+  its tooltip (`ElidedLabel.set_tip`).
+- The game picker shows the name only; characters, last played and exe are its tooltip.
+- The Games page already had the stats and the per-character line shares (top 10), so
+  nothing needed moving there.
+
+Tests: `tests/test_read_layout.py`.
+
 ## Outstanding / out of scope for now
 
 CosyVoice routing, LICENSE, audiobook export, choice-menu reading, preparing every

@@ -43,7 +43,8 @@ from . import theme
 from .characters_view import CUSTOM, CharactersView
 from .components import info as info_dialog
 from .components import (Avatar, CollapsibleSection, ColorDot, Dialog, ElidedLabel,
-                         FlowLayout, IconLabel, SearchField, SegmentedControl, button, chip,
+                         FlowLayout, IconLabel, Popover, SearchField, SegmentedControl, button,
+                         chip,
                          confirm, confirm_destructive, dot_icon, hline, icon_button, label,
                          prompt, section, set_tone, vline)
 from .dashboard import (AreaPreview, CastList, LevelMeter, ProgressEdge, ReadingLabel,
@@ -618,9 +619,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             self.st_state.set(text, theme.resolve(role), pulse=pulse)
 
     def _game_tip(self):
-        name = self.cb_recent.currentText()
-        self.cb_recent.setToolTip(f"{name}\nSwitch game: restores its window, reading areas "
-                                  "and characters" if name else "Switch game")
+        i = self.cb_recent.currentIndex()
+        details = self.cb_recent.itemData(i, Qt.ToolTipRole) if i >= 0 else ""
+        self.cb_recent.setToolTip(f"{details}\nSwitch game: restores its window, reading "
+                                  "areas and characters" if details else "Switch game")
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -728,8 +730,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         sl.setContentsMargins(0, 0, 0, 0)
         sl.setSpacing(10)
         self.lbl_stats = StatsLabel()
-        self.lbl_timer = label("", "pageSubtitle")
-        sl.addWidget(self.lbl_stats, 1)
+        self.lbl_timer = ElidedLabel("", "pageSubtitle")
+        sl.addWidget(self.lbl_stats)
         sl.addWidget(self.lbl_timer)
         sl.addStretch(1)
         page.header.set_subtitle_widget(sub)
@@ -750,18 +752,21 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
                                  "Off: only the dialogue is spoken.")
         self.cb_names.setChecked(s.read_names)
         self.cb_names.toggled.connect(self._read_names_toggled)
-        self.btn_areas = icon_button("crosshair", "Pick name + dialogue areas from the game (F6)",
-                                     self._pick_areas_sequence)
-        self.btn_detect = icon_button("scan-text", "Auto-detect the name + dialogue areas: "
-                                      "this window minimizes, then the game is read after "
-                                      "3 seconds (have a line of dialogue on screen)",
+        areas_key = s.hotkeys.get("areas", "") or "no hotkey"
+        self.btn_areas = icon_button("crosshair", f"Mark the name and dialogue areas   "
+                                     f"{areas_key}", self._pick_areas_sequence)
+        self.btn_detect = icon_button("scan-text", "Find the areas for me: this window "
+                                      "minimizes, then the game is read after 3 seconds "
+                                      "(have a line of dialogue on screen)",
                                       self._auto_detect_areas)
         self.btn_setup = icon_button("settings", "Game setup: window, profile, language, "
                                      "areas   Ctrl+Shift+S", self._open_setup)
-        self.btn_inspector = icon_button("panel-right", "Show / hide the side panel   Ctrl+I",
-                                         self._toggle_inspector, checkable=True)
+        self.btn_inspector = icon_button("panel-right", "Side panel: playback, areas, cast"
+                                         "   Ctrl+I", self._toggle_inspector, checkable=True)
         self.btn_inspector.setChecked(s.inspector_open)
-        page.header.add(self.btn_ocr, self.cb_auto, self.cb_names, self.btn_detect,
+        divider = vline()
+        divider.setFixedHeight(20)               # reading switches | area & panel icons
+        page.header.add(self.btn_ocr, self.cb_names, divider, self.btn_detect,
                         self.btn_areas, self.btn_setup, self.btn_inspector)
 
         # ---- body: workspace | side panel
@@ -894,29 +899,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.sl_vol.setMaximumWidth(120)
         self.sl_vol.valueChanged.connect(self._volume)
         tl.addWidget(self.sl_vol)
-        tl.addSpacing(8)
-        tl.addWidget(vline())
-        tl.addSpacing(12)
-        tl.addWidget(label("Speed", "muted"))
-        tl.addSpacing(4)
-        self.sl_speed = QSlider(Qt.Horizontal, minimum=50, maximum=200, value=int(s.speed * 100))
-        self.sl_speed.setAccessibleName("Speed")
-        self.sl_speed.setMinimumWidth(60)
-        self.sl_speed.setMaximumWidth(120)
-        self.sl_speed.valueChanged.connect(self._speed)
-        tl.addWidget(self.sl_speed)
-        self.lbl_speed = QLabel(f"{s.speed:.2f}×")
-        self.lbl_speed.setObjectName("number")
-        self.lbl_speed.setFixedWidth(44)
-        tl.addWidget(self.lbl_speed)
-        self.speed_chips = {}
-        for v in (1.0, 1.25, 1.5):
-            c = chip(f"{v:g}×", checkable=True, tip=f"Speak at {v:g}× speed",
-                     slot=lambda _=False, v=v: self.sl_speed.setValue(int(v * 100)))
-            self.speed_chips[v] = c
-            tl.addWidget(c)
-        self.sl_speed.valueChanged.connect(lambda _v: self._sync_speed_chips())
-        self._sync_speed_chips()
         tl.addStretch(1)
         wl.addWidget(tb)
         self.read_split.addWidget(ws)
@@ -946,6 +928,48 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.hook_row.hide()
         self._hook_areas_open = False
         il.addWidget(self.hook_row)
+
+        # Playback: auto-advance and speed (1x 1.25x 1.5x, or Custom... with a slider)
+        play = QWidget()
+        play.setObjectName("transparent")
+        pl = QVBoxLayout(play)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(8)
+        pl.addWidget(self.cb_auto)
+        sp = QHBoxLayout()
+        sp.setSpacing(4)
+        sp.addWidget(label("Speed", "footnote"))
+        sp.addSpacing(4)
+        self.speed_pop = Popover(self)
+        self.speed_pop.lay.addWidget(label("Speaking speed", "footnote"))
+        prow = QHBoxLayout()
+        self.sl_speed = QSlider(Qt.Horizontal, minimum=50, maximum=200, value=int(s.speed * 100))
+        self.sl_speed.setAccessibleName("Speed")
+        self.sl_speed.setMinimumWidth(180)
+        self.sl_speed.setPageStep(5)
+        self.sl_speed.valueChanged.connect(self._speed)
+        prow.addWidget(self.sl_speed, 1)
+        self.lbl_speed = QLabel(f"{s.speed:.2f}×")
+        self.lbl_speed.setObjectName("number")
+        self.lbl_speed.setFixedWidth(44)
+        prow.addWidget(self.lbl_speed)
+        self.speed_pop.lay.addLayout(prow)
+        self.speed_chips = {}
+        for v in (1.0, 1.25, 1.5):
+            c = chip(f"{v:g}×", checkable=True, tip=f"Speak at {v:g}× speed",
+                     slot=lambda _=False, v=v: self.sl_speed.setValue(int(v * 100)))
+            self.speed_chips[v] = c
+            sp.addWidget(c)
+        self.chip_custom = chip("Custom…", checkable=True,
+                                tip="Any speed from 0.5× to 2×",
+                                slot=lambda _=False: self._open_speed_pop())
+        sp.addWidget(self.chip_custom)
+        sp.addStretch(1)
+        pl.addLayout(sp)
+        self.sl_speed.valueChanged.connect(lambda _v: self._sync_speed_chips())
+        self._sync_speed_chips()
+        self.sec_play = CollapsibleSection("Playback", play)
+        il.addWidget(self.sec_play)
 
         self.preview = AreaPreview()
         self.preview.setMinimumHeight(72)
@@ -1021,8 +1045,17 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
 
     def _sync_speed_chips(self):
         v = self.sl_speed.value() / 100
+        preset = False
         for k, c in self.speed_chips.items():
             c.setChecked(abs(k - v) < 0.01)
+            preset = preset or c.isChecked()
+        self.chip_custom.setChecked(not preset)
+        self.chip_custom.setText("Custom…" if preset else f"{v:.2f}×")
+        self.chip_custom.setAccessibleName("Custom speed" + ("" if preset else f": {v:.2f}×"))
+
+    def _open_speed_pop(self):
+        self._sync_speed_chips()                 # a click toggled it: show the real state
+        self.speed_pop.open_below(self.chip_custom, focus=self.sl_speed)
 
     def _filter_transcript(self):
         self.transcript.set_filter(self.tr_search.text(), self.tr_who.currentData() or "")
@@ -1138,15 +1171,17 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             exe = info.get("exe", "")
             when = time.strftime("%d %b", time.localtime(info["last_played"])) \
                 if info.get("last_played") else ""
-            label = f"🕘  {name}  ·  {n} character{'s' if n != 1 else ''}"
+            # The box shows the name only (it never fits more); details are the tooltip.
+            details = f"{name}  ·  {n} character{'s' if n != 1 else ''}"
             if when:
-                label += f"  ·  {when}"
-            self.cb_recent.addItem(label, name)
-            self.cb_recent.setItemData(self.cb_recent.count() - 1,
-                                       exe or "no window remembered", Qt.ToolTipRole)
+                details += f"  ·  last played {when}"
+            details += f"\n{exe or 'no window remembered'}"
+            self.cb_recent.addItem(f"🕘  {name}", name)
+            self.cb_recent.setItemData(self.cb_recent.count() - 1, details, Qt.ToolTipRole)
         i = self.cb_recent.findData(self.game)
         self.cb_recent.setCurrentIndex(max(0, i))
         self.cb_recent.blockSignals(False)
+        self._game_tip()
 
     def _recent_chosen(self, _idx: int):
         name = self.cb_recent.currentData()
@@ -1769,20 +1804,21 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             return
         total = self.playlog.total_seconds(self.game)
         if self.clock is None:
-            self.lbl_timer.setText(f"{fmt_duration(total, short=True)} played"
+            self.lbl_timer.setText(f"·  {fmt_duration(total, short=True)} played"
                                    if total else "")
-            self.lbl_timer.setToolTip("")
+            self.lbl_timer.set_tip(f"Play time in {self.game}: "
+                                   f"{fmt_duration(total, short=True)}" if total else "")
             return
         if counting is None:
             counting = self.clock.counting
         cur = self.clock.session.seconds
         n = self.clock.session.lines
-        self.lbl_timer.setText(f"{fmt_duration(cur)}" + ("" if counting else ", paused") +
+        self.lbl_timer.setText(f"·  {fmt_duration(cur)}" + ("" if counting else ", paused") +
                                f"  ·  {n} line{'s' if n != 1 else ''} this session"
                                f"  ({fmt_duration(total, short=True)} total)")
         s = self.clock.session
         avg = f"{s.avg_delay:.2f} s" if s.avg_delay is not None else "–"
-        self.lbl_timer.setToolTip(
+        self.lbl_timer.set_tip(
             f"This session: {s.lines} lines, {s.words:,} words, {s.new_chars} new "
             f"characters\nVoice delay: {avg} average" +
             (f", {s.p90_delay:.2f} s for 9 in 10 lines" if s.p90_delay is not None else "") +

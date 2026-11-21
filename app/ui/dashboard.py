@@ -702,14 +702,18 @@ def stats_chips(n_chars: int, n_lines: int, reading: bool, last: float = 0
 
 
 class StatsLabel(ElidedLabel):
-    """The line under the page title: '45 characters, 18,135 lines read, last 18 Nov'
-    (ends on a whole word, with the rest in the tooltip, when narrow)."""
+    """The line under the page title, kept short: '39 chars · 196 lines' (the long form,
+    '39 characters, 196 lines read, last 18 Nov', is the tooltip)."""
 
     def __init__(self):
         super().__init__("", "pageSubtitle")
 
     def set_chips(self, chips: list[tuple[str, bool]]):
-        self.setText(",  ".join(t for t, live in chips if not live))
+        full = [t for t, live in chips if not live]
+        short = [t.replace(" characters", " chars").replace(" character", " char")
+                  .replace(" read", "") for t in full if not t.startswith("last ")]
+        self.setText("  ·  ".join(short))
+        self.set_tip(", ".join(full))
 
 
 # -------------------------------------------------------------------- toast
