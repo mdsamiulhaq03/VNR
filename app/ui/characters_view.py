@@ -15,7 +15,8 @@ from .. import voices
 from ..config import NARRATOR
 from ..presets import CATEGORIES, CATEGORY, category_of
 from . import theme
-from .components import Avatar, ColorDot, ElidedLabel, button, icon_button, label, section
+from .components import (Avatar, CollapsibleSection, ColorDot, ElidedLabel, button,
+                         icon_button, label, section)
 from .presets_view import (ListRow, MasterDetail, combo, form_label, gender_toggle,
                            shrinkable)
 
@@ -135,8 +136,24 @@ class CharacterCard(QWidget):
         top.addWidget(b_more)
         lay.addLayout(top)
 
+        # Three folding sections: Voice (what they sound like), Sound (how they're played)
+        # and Identity (who they are). The same controls as before, grouped.
+        def form_box():
+            box = QWidget()
+            box.setObjectName("transparent")
+            v = QVBoxLayout(box)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(12)
+            f = QFormLayout()
+            f.setHorizontalSpacing(16)
+            f.setVerticalSpacing(10)
+            return box, v, f
+
+        voice_body, voice_v, f_voice = form_box()
+        sound_body, sound_v, f_sound = form_box()
+        id_body, id_v, f_id = form_box()
+
         # ---- the voice
-        lay.addWidget(section("Voice"))
         self.voice_box = QFrame()
         self.voice_box.setObjectName("card")
         vb = QHBoxLayout(self.voice_box)
@@ -159,11 +176,7 @@ class CharacterCard(QWidget):
         vb.addWidget(button("Change voice…", "audio-lines", "primary",
                             tip="All voices, grouped by kind and who they suit",
                             slot=lambda: self.pick_voice.emit(self.name)), 0, Qt.AlignTop)
-        lay.addWidget(self.voice_box)
-
-        form = QFormLayout()
-        form.setHorizontalSpacing(16)
-        form.setVerticalSpacing(10)
+        voice_v.addWidget(self.voice_box)
         self.cb_role = role_combo(rec.get("role", ""))
         self.cb_role.setMaximumWidth(420)
         self.cb_role.setToolTip("Who this character is: the voice picker suggests voices "
@@ -172,16 +185,16 @@ class CharacterCard(QWidget):
         self.cb_role.currentIndexChanged.connect(
             lambda _=0: (not self._loading) and self.cb_role.currentData() is not None and
             self.role_changed.emit(self.name, self.cb_role.currentData()))
-        form.addRow(form_label("Role"), self.cb_role)
+        f_id.addRow(form_label("Role"), self.cb_role)
         g_lay, self.gbtn = gender_toggle(self, ("female", "male", "unknown"),
                                          lambda g: (not self._loading) and
                                          self.gender_changed.emit(self.name, g))
-        form.addRow(form_label("Gender"), g_lay)
+        f_id.addRow(form_label("Gender"), g_lay)
         self.cb_accent = combo(voices.ACCENTS, rec.get("accent", ""), ("Voice's own accent", ""))
         self.cb_accent.setMaximumWidth(420)
         self.cb_accent.currentIndexChanged.connect(
             lambda _=0: self._field("accent", self.cb_accent.currentData()))
-        form.addRow(form_label("Accent"), self.cb_accent)
+        f_voice.addRow(form_label("Accent"), self.cb_accent)
         self.cb_age = combo(voices.ADULT_AGES, rec.get("age_override", ""),
                             ("Voice's own age", ""))
         self.cb_age.setMaximumWidth(420)
@@ -189,7 +202,7 @@ class CharacterCard(QWidget):
                                "makes the new voice on the next line, a few seconds once)")
         self.cb_age.currentIndexChanged.connect(
             lambda _=0: self._field("age_override", self.cb_age.currentData()))
-        form.addRow(form_label("Age"), self.cb_age)
+        f_voice.addRow(form_label("Age"), self.cb_age)
         self.cb_effect = QComboBox()
         for text, val in (("None", ""), ("On the phone", "phone"), ("Over the radio", "radio")):
             self.cb_effect.addItem(text, val)
@@ -200,7 +213,7 @@ class CharacterCard(QWidget):
                                   "line only.")
         self.cb_effect.currentIndexChanged.connect(
             lambda _=0: self._field("effect", self.cb_effect.currentData()))
-        form.addRow(form_label("Sound"), self.cb_effect)
+        f_sound.addRow(form_label("Effect"), self.cb_effect)
         # Per-character speed (playback) and pitch (a new voice is made).
         self.cb_speed = QComboBox()
         for v in SPEEDS:
@@ -210,7 +223,7 @@ class CharacterCard(QWidget):
                                  "Read page")
         self.cb_speed.currentIndexChanged.connect(
             lambda _=0: self._field("speed", self.cb_speed.currentData()))
-        form.addRow(form_label("Speed"), self.cb_speed)
+        f_sound.addRow(form_label("Speed"), self.cb_speed)
         self.cb_pitch_ov = combo(voices.PITCHES, rec.get("pitch_override", ""),
                                  ("Voice's own pitch", ""))
         self.cb_pitch_ov.setMaximumWidth(420)
@@ -219,7 +232,7 @@ class CharacterCard(QWidget):
         self.cb_pitch_ov.currentIndexChanged.connect(
             lambda _=0: self._field("pitch_override", self.cb_pitch_ov.currentData()))
         self.pitch_label = form_label("Pitch")
-        form.addRow(self.pitch_label, self.cb_pitch_ov)
+        f_voice.addRow(self.pitch_label, self.cb_pitch_ov)
         # Volume, mute and emotion, per character.
         self.cb_volume = QComboBox()
         for v in VOLUMES:
@@ -228,7 +241,7 @@ class CharacterCard(QWidget):
         self.cb_volume.setToolTip("Louder or quieter than the other characters")
         self.cb_volume.currentIndexChanged.connect(
             lambda _=0: self._field("volume", self.cb_volume.currentData()))
-        form.addRow(form_label("Volume"), self.cb_volume)
+        f_sound.addRow(form_label("Volume"), self.cb_volume)
         crow = QHBoxLayout()
         crow.setSpacing(8)
         self.bt_colour = button("Choose…", tip="This character's colour in the transcript, "
@@ -239,10 +252,10 @@ class CharacterCard(QWidget):
         crow.addWidget(self.bt_colour)
         crow.addWidget(self.bt_colour_reset)
         crow.addStretch(1)
-        form.addRow(form_label("Colour"), crow)
+        f_id.addRow(form_label("Colour"), crow)
         self.cb_mute = QCheckBox("Mute: show this character's lines, don't read them")
         self.cb_mute.toggled.connect(lambda on: self._field("muted", on))
-        form.addRow(form_label("Mute"), self.cb_mute)
+        f_sound.addRow(form_label("Mute"), self.cb_mute)
         self.cb_emotion = QCheckBox("Act out moods (angry, sad, whisper, excited…)")
         self.cb_emotion.setToolTip("Off: this character always uses the neutral voice")
         self.cb_emotion.toggled.connect(lambda on: self._field("emotion", on))
@@ -252,8 +265,16 @@ class CharacterCard(QWidget):
         ecol.setSpacing(2)
         ecol.addWidget(self.cb_emotion)
         ecol.addWidget(self.emotion_note)
-        form.addRow(form_label("Emotion"), ecol)
-        lay.addLayout(form)
+        f_sound.addRow(form_label("Emotion"), ecol)
+        voice_v.addLayout(f_voice)
+        sound_v.addLayout(f_sound)
+        id_v.addLayout(f_id)
+        b_manage = button("Rename, merge or delete…", "pencil", "ghost",
+                          tip="Rename this character, merge it into another one, or delete "
+                              "it")
+        b_manage.clicked.connect(lambda: self.menu.emit(
+            self.name, b_manage.mapToGlobal(b_manage.rect().bottomLeft())))
+        id_v.addWidget(b_manage, 0, Qt.AlignLeft)
 
         self.custom_row = QWidget()
         self.custom_row.setObjectName("transparent")
@@ -272,7 +293,13 @@ class CharacterCard(QWidget):
             cb.currentIndexChanged.connect(lambda _=0, c=cb, k=key: self._field(k, c.currentData()))
             cf.addRow(form_label(text), cb)
         cl.addLayout(cf)
-        lay.addWidget(self.custom_row)
+        voice_v.addWidget(self.custom_row)
+        self.sections = {}
+        for key, title, body in (("voice", "Voice", voice_body), ("sound", "Sound", sound_body),
+                                 ("identity", "Identity", id_body)):
+            sec = CollapsibleSection(title, body)
+            self.sections[key] = sec
+            lay.addWidget(sec)
         lay.addWidget(label("Changes apply from this character's next line.", "footnote"))
         lay.addStretch(1)
         self._loading = False

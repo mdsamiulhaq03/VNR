@@ -466,6 +466,19 @@ it was. The confirmation before stays.
 
 Tests: `tests/test_reassign_undo.py`.
 
+### Cast editor in three sections
+Before: one long form (Role, Gender, Accent, Age, Sound, Speed, Pitch, Volume, Colour,
+Mute, Emotion, Custom voice) under the voice card. After: three folding sections, with
+the same controls:
+- **Voice:** voice card, accent, age, pitch, custom voice.
+- **Sound:** effect (the old "Sound" row), speed, volume, mute, emotion.
+- **Identity:** role, gender, colour, and a "Rename, merge or delete…" button (the ⋯
+  menu stays too).
+
+`LazyCards` is unchanged: cards are still built when first shown.
+
+Tests: `tests/test_cast_sections.py`.
+
 ### Fix: two reference cycles that could crash at garbage collection
 Found when a test run crashed with an access violation during `Garbage-collecting` on a
 worker thread. `TabsAdapter` held lambdas capturing the window (task 3), and
