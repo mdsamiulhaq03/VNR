@@ -14,6 +14,7 @@ from app.sources import preprocess
 from app.tts.base import TTSCancelled
 from tests.test_ocr_loop import _wait, loop  # noqa: F401  (fixture)
 from tests.test_voicestudio_gate import FakeSession, _engine
+from tests.test_v9_ui import app, win  # noqa: F401  (pytest fixtures)
 
 
 # ------------------------------------------------------------ requests per line
@@ -326,3 +327,47 @@ def test_stall_message_says_where(monkeypatch):
     perf_mod.stall(420, "ui.main_window._refresh_ready:3364")
     assert got and "420ms" in got[0] and "_refresh_ready" in got[0]
     assert perf_mod.recent_stalls[-1][1:] == (420, "ui.main_window._refresh_ready:3364")
+
+
+# ------------------------------------------------------------ voice-ready refresh
+def test_refresh_ready_is_incremental(win, monkeypatch):
+    presets = win.cfg.settings.presets
+    first, second = presets[0]["id"], presets[1]["id"]
+    states = {}
+    monkeypatch.setattr(win.bank, "status",
+                        lambda d: states.get(d.get("_pid"), ""))
+    real_design = win._preset_design
+    monkeypatch.setattr(win, "_preset_design",
+                        lambda pid, by_id=None: dict(real_design(pid, by_id), _pid=pid))
+    win._reload_presets()                              # every card shown once
+    updated = []
+    real_update = win.presets_view.update
+    monkeypatch.setattr(win.presets_view, "update",
+                        lambda p, st: (updated.append((p["id"], st)), real_update(p, st)))
+    win._refresh_ready()
+    assert updated == []                               # nothing changed: nothing rebuilt
+    states[first] = "ready"
+    win._refresh_ready()
+    assert updated == [(first, "ready")]
+    assert win.presets_view._status[first] == "ready"
+    updated.clear()
+    win._refresh_ready(force=second)                   # e.g. re-rolled: same state, new seed
+    assert updated == [(second, "")]
+
+
+def test_voice_ready_signals_are_coalesced(win, monkeypatch, app):
+    calls = []
+    monkeypatch.setattr(win, "_refresh_ready", lambda force="": calls.append(1))
+    win._ready_timer.timeout.disconnect()
+    win._ready_timer.timeout.connect(win._refresh_ready)
+    for _ in range(5):
+        win.bridge.voice_ready.emit("k")
+    app.processEvents()
+    import time as _t
+    end = _t.time() + 2
+    while not calls and _t.time() < end:
+        app.processEvents()
+        _t.sleep(0.02)
+    _t.sleep(0.2)
+    app.processEvents()
+    assert calls == [1]                                # five voices ready -> one refresh

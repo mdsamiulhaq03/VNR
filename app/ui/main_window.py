@@ -180,7 +180,9 @@ class MainWindow(QMainWindow):
         self.bridge.status.connect(self._set_status)
         self.bridge.voices.connect(self._on_voices)
         self.bridge.health.connect(self._on_health)
-        self.bridge.voice_ready.connect(lambda _k: self._refresh_ready())
+        self._ready_timer = QTimer(self, singleShot=True, interval=150,
+                                   timeout=self._refresh_ready)
+        self.bridge.voice_ready.connect(lambda _k: self._ready_timer.start())
         self.bridge.detected.connect(self._on_detected)
 
         self.player = Player()
@@ -3365,18 +3367,21 @@ class MainWindow(QMainWindow):
             self.bank.prewarm(self.cfg.design(self.game, n))
 
     # ============================================================= presets
-    def _preset_design(self, pid: str) -> dict:
+    def _preset_design(self, pid: str, by_id: dict | None = None) -> dict:
         return voices.effective({"preset": pid},
+                                by_id if by_id is not None else
                                 presets_mod.by_id(self.cfg.settings.presets),
                                 self.cfg.settings.accent_override)
 
     def _ready_presets(self) -> set[str]:
+        by_id = presets_mod.by_id(self.cfg.settings.presets)
         return {p["id"] for p in self.cfg.settings.presets
-                if self.bank.cached(self._preset_design(p["id"]))}
+                if self.bank.cached(self._preset_design(p["id"], by_id))}
 
     def _preset_status(self) -> dict[str, str]:
         """Every voice's state: 'ready' / 'making' / 'failed' / '' (made on first use)."""
-        return {p["id"]: self.bank.status(self._preset_design(p["id"]))
+        by_id = presets_mod.by_id(self.cfg.settings.presets)
+        return {p["id"]: self.bank.status(self._preset_design(p["id"], by_id))
                 for p in self.cfg.settings.presets}
 
     def _preset_users(self) -> dict[str, list[str]]:
@@ -3391,10 +3396,16 @@ class MainWindow(QMainWindow):
         self.presets_view.load(self.cfg.settings.presets, self._preset_status())
         self.chars.set_sources(self.cfg.settings.presets, self._vs_profiles, self._sapi_voices)
 
-    def _refresh_ready(self):
+    def _refresh_ready(self, force: str = ""):
+        """Voice states changed (a voice was made, failed or is being made): update
+        only the cards whose state changed. Rebuilding all ~100 cards took ~300 ms of
+        frozen window every time a voice finished."""
         st = self._preset_status()
+        shown = self.presets_view._status
         for p in self.cfg.settings.presets:
-            self.presets_view.update(p, st.get(p["id"], ""))
+            new = st.get(p["id"], "")
+            if p["id"] == force or p["id"] not in shown or shown[p["id"]] != new:
+                self.presets_view.update(p, new)
 
     def _preset_retry(self, pid: str):
         self.bank.retry(self._preset_design(pid))
@@ -3428,7 +3439,7 @@ class MainWindow(QMainWindow):
         self.bank.forget(self._preset_design(pid))
         p["seed"] = voices.fresh_seed({x.get("seed") for x in self.cfg.settings.presets})
         self.cfg.save()
-        self._refresh_ready()
+        self._refresh_ready(force=pid)
         self._reload_characters()
         self._preset_preview(pid)
 

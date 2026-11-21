@@ -60,7 +60,7 @@ Source: `%APPDATA%\VNReader` logs, 16–21 Nov 2026 sessions, `python tools/log_
 | 0.2 | `tools/log_stats.py` | done |
 | 0.3 | Stall sampler: stall warnings name the code that blocked | done |
 | 2.1 | Look-ahead for variable-named speakers | done |
-| 2.2 | Coalesce voice-ready card refreshes | |
+| 2.2 | Coalesce voice-ready card refreshes | done |
 | 2.3 | Blocking work off the UI thread | |
 | 2.4 | Reference QA calibration | |
 | 2.5 | OCR loop: adaptive polling | |
@@ -97,6 +97,18 @@ line it can't predict is skipped instead of ending the look-ahead.
 The live "made now" share still has to be confirmed in a real session with
 `tools/log_stats.py --since <time>`.
 Tests: `tests/test_hook_prefetch.py` (learning, untrusted tags, the hero case end to end).
+
+### 2.2 Voice-ready refresh no longer freezes the window
+`_refresh_ready` rebuilt every Voices card (111 row widgets) each time one voice was
+made, failed or started. It now updates only the cards whose state changed (plus a
+forced card after a re-roll). Bursts of `voice_ready` signals are coalesced by a 150 ms
+single-shot timer, and the preset lookup is built once instead of once per preset.
+
+| `_refresh_ready` on the real 111-preset settings (offscreen window) | Before | After |
+|---|---|---|
+| Time per call | 271–460 ms | 2–9 ms (33 ms when one card changes) |
+
+Tests: `tests/test_perf.py` (only changed cards rebuilt, forced card, signals coalesced).
 
 ## Outstanding / out of scope for now
 
