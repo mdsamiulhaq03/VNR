@@ -202,16 +202,26 @@ class Config:
         self.path = path or (config_dir() / "settings.json")
         self._lock = threading.RLock()
         self._migrated = False
+        self.load_problem = ""                   # shown once by the UI when not ""
         self.settings = self._load()
         if self._migrated:
             self.save()                          # the new voice set sticks
 
     def _load(self) -> Settings:
+        from . import jsonfile
+        raw, self.load_problem = jsonfile.read(self.path)
+        if raw is None:
+            return Settings()
         try:
-            data = _migrate(json.loads(self.path.read_text(encoding="utf-8")))
+            if not isinstance(raw, dict):
+                raise TypeError("not a settings object")
+            data = _migrate(raw)
             known = {k: v for k, v in data.items() if k in Settings.__dataclass_fields__}
             s = Settings(**known)
-        except (OSError, ValueError, TypeError):
+        except (ValueError, TypeError, AttributeError) as e:
+            kept = jsonfile.keep_copy(self.path)        # readable JSON, wrong shape
+            self.load_problem = (f"{self.path.name} couldn't be used ({e}): started fresh."
+                                 + (f" A copy was kept as {kept.name}." if kept else ""))
             return Settings()
         from .presets import PRESETS_VERSION, defaults
         if int(data.get("presets_version") or 0) < PRESETS_VERSION:   # older settings

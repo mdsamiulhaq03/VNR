@@ -423,10 +423,16 @@ class OcrSource:
             self.on_status("Draw the reading area first")
             return
         self._running = True
-        threading.Thread(target=self._run, name="ocr", daemon=True).start()
+        self._thread = threading.Thread(target=self._run, name="ocr", daemon=True)
+        self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self, wait: float = 0.0) -> None:
+        """Stop reading. wait: seconds to let the loop finish what it's doing (on
+        exit), so it never touches a closed window."""
         self._running = False
+        t = getattr(self, "_thread", None)
+        if wait > 0 and t is not None and t is not threading.current_thread():
+            t.join(wait)
 
     @property
     def running(self) -> bool:

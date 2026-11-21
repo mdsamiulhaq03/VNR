@@ -17,15 +17,25 @@ MARK = "vn_reader_backup.json"
 
 
 def backup(folder: Path, dest: Path) -> list[str]:
-    """Zip the data files in folder into dest. Returns the files saved."""
+    """Zip the data files in folder into dest. Returns the files saved. The zip is
+    written to `<dest>.part` first and renamed when complete, so an interrupted backup
+    never leaves a half-written file that looks like a good one."""
+    dest = Path(dest)
+    part = dest.with_name(dest.name + ".part")
     saved = []
-    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
-        for name in FILES:
-            p = folder / name
-            if p.exists():
-                z.write(p, name)
-                saved.append(name)
-        z.writestr(MARK, json.dumps({"version": 1, "made": time.time(), "files": saved}))
+    try:
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+            for name in FILES:
+                p = Path(folder) / name
+                if p.exists():
+                    z.write(p, name)
+                    saved.append(name)
+            z.writestr(MARK, json.dumps({"version": 1, "made": time.time(),
+                                         "files": saved}))
+        part.replace(dest)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
     return saved
 
 
@@ -43,6 +53,8 @@ def auto_backup(folder: Path, keep: int = 5) -> Path | None:
             dest = folder / f"{AUTO_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{n}.zip"
             n += 1
         backup(folder, dest)
+        for stale in folder.glob(f"{AUTO_PREFIX}*.zip.part"):   # from a crash
+            stale.unlink(missing_ok=True)
         old = sorted(folder.glob(f"{AUTO_PREFIX}*.zip"), key=lambda p: p.stat().st_mtime)
         for p in old[:-keep] if keep > 0 else old:
             p.unlink(missing_ok=True)
@@ -59,8 +71,11 @@ def restore(src: Path, folder: Path) -> list[str]:
         if MARK not in names:
             raise ValueError("not a VN Reader backup")
         data = {n: z.read(n) for n in FILES if n in names}
-    if "settings.json" in data:
-        json.loads(data["settings.json"].decode("utf-8"))       # must be valid
+    for name, raw in data.items():                           # every file must be valid
+        try:
+            json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as e:
+            raise ValueError(f"{name} in the backup is damaged ({e})") from e
     folder.mkdir(parents=True, exist_ok=True)
     for name, raw in data.items():
         p = folder / name

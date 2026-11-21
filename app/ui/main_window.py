@@ -225,6 +225,12 @@ class MainWindow(QMainWindow):
 
         # Play time + per-game history (Games tab), kept next to settings.json.
         self.playlog = PlayLog(Path(self.cfg.path).parent / "playlog.json")
+        problems = [m for m in (getattr(self.cfg, "load_problem", ""),
+                                self.playlog.load_problem) if m]
+        for m in problems:                   # a damaged file: say so (a copy was kept)
+            applog.warn("app", m)
+        if problems:
+            QTimer.singleShot(1500, lambda: self._toast(" ".join(problems), theme.WARN))
         self.clock: PlayClock | None = None
         self._line_source = "ocr"          # where the line being handled came from
         self._line_fixed = False           # ...and whether the script corrected the OCR
@@ -2348,7 +2354,10 @@ class MainWindow(QMainWindow):
         from .. import backup
         self.playlog.save(force=True)
         self.cfg.save()
-        backup.auto_backup(Path(self.cfg.path).parent)
+        if backup.auto_backup(Path(self.cfg.path).parent) is None:
+            applog.warn("games", "couldn't make the automatic backup before this change")
+            self._toast("Couldn't make the automatic backup (is the disk full?). Your "
+                        "data is still saved as usual.", theme.WARN)
 
     def _game_folder_dialog(self, game: str):
         info = self.cfg.game_info(game)
@@ -4202,12 +4211,13 @@ class MainWindow(QMainWindow):
             if hasattr(self.chat_head, "pill"):          # the bubble's control row
                 self.chat_head.pill.close()
             self.chat_head.close()
-        self.ocr.stop()
+        self.ocr.stop(wait=0.5)          # bounded waits: closing never hangs
         self.hook.stop()
+        self.prep.stop()                 # no more quiet-time voices
         self._end_session()
         self.playlog.save(force=True)
         self.hotkeys.clear()
-        self.queue.shutdown()
+        self.queue.shutdown(wait=0.5)
         self.player.close()
         self.cfg.save()
         super().closeEvent(e)

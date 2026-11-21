@@ -192,12 +192,17 @@ class SpeechQueue:
     def prefetching(self) -> int:
         return self._pf_live
 
-    def shutdown(self) -> None:
+    def shutdown(self, wait: float = 0.0) -> None:
+        """Stop for good. wait: seconds to let the speech thread finish (on exit, so it
+        never feeds a closed audio stream); it never waits for VoiceStudio itself."""
         with self._cond:
             self._stop = True
             self._gen += 1
             self._cond.notify_all()
         self.player.stop()
+        t = getattr(self, "_thread", None)
+        if wait > 0 and t is not None and t is not threading.current_thread():
+            t.join(wait)
 
     # ---- routing ----
     def attempts(self, line: Line, profile_id: str = "") -> list[Attempt]:

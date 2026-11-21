@@ -192,6 +192,25 @@ dialogue crops from your games.
 Tests: `tests/test_perf.py` (Quality/model change never reuses audio, model sent,
 counters).
 
+### 3.3 / 3.4 Data safety and clean shutdown
+- **A damaged `settings.json` or `playlog.json` is never written over.** It used to
+  load as empty settings/history, and the next save replaced the user's real data.
+  Now (`app/jsonfile.py`) a copy is kept as `*.corrupt-<time>.json`, an interrupted
+  save (`*.tmp`) is recovered when possible, and a warning toast says what happened.
+  This also covers readable JSON of the wrong shape.
+- **Backups are atomic.** They are written to `*.zip.part` and renamed when complete,
+  so an interrupted backup can't push a good one out of the 5 kept; leftover `.part`
+  files are cleaned up. Restore checks every file in the zip (playlog too) before
+  writing anything. A failed automatic backup before a relink is now reported instead
+  of ignored.
+- **Shutdown.** VoicePrep is stopped on close. OCR and speech threads get a bounded
+  0.5 s join (closing never hangs on VoiceStudio), so they no longer touch a closed
+  window or audio stream.
+
+Tests: new `tests/test_data_safety.py` (damaged/partial/wrong-shape files, recovery from
+`.tmp`, interrupted backup, damaged restore, shutdown during TTS never plays late
+audio, OCR stop waits).
+
 ## Outstanding / out of scope for now
 
 CosyVoice routing, LICENSE, audiobook export, choice-menu reading, preparing every

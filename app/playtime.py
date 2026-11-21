@@ -52,12 +52,14 @@ class PlayLog:
         self.games: dict[str, dict] = {}
         self._dirty = False
         self._saved = 0.0
-        try:
-            raw = json.loads(self.path.read_text("utf-8"))
-            if isinstance(raw, dict):
-                self.games = raw.get("games", {}) or {}
-        except (OSError, ValueError):
-            pass
+        from . import jsonfile
+        raw, self.load_problem = jsonfile.read(self.path)
+        if isinstance(raw, dict) and isinstance(raw.get("games") or {}, dict):
+            self.games = raw.get("games") or {}
+        elif raw is not None:                        # readable JSON, wrong shape
+            kept = jsonfile.keep_copy(self.path)
+            self.load_problem = (f"{self.path.name} couldn't be used: started fresh."
+                                 + (f" A copy was kept as {kept.name}." if kept else ""))
 
     # ---- records ----
     def game(self, name: str) -> dict:
