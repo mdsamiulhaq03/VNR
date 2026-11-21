@@ -66,7 +66,7 @@ Source: `%APPDATA%\VNReader` logs, 16–21 Nov 2026 sessions, `python tools/log_
 | 2.5 | OCR loop: adaptive polling | measured, not changed (see below) |
 | 2.6 | Cache/dedupe counters and key audit | done (key bug fixed) |
 | 2.7 | `vs_model` setting (default `tts-1`) | done |
-| 2.8 | RAM/VRAM in diagnostics | |
+| 2.8 | RAM/VRAM in diagnostics | done (in 3.6) |
 | 3.x | Fixtures to conftest, controllers out of MainWindow, worker shutdown, data safety, diagnostics export, notices | |
 | 4.x | UI refinement (stat cards, mini player, cover-art library, Read page focus) | |
 | 5.1 | Already-seen lines: skip / speed up | |
@@ -210,6 +210,31 @@ counters).
 Tests: new `tests/test_data_safety.py` (damaged/partial/wrong-shape files, recovery from
 `.tmp`, interrupted backup, damaged restore, shutdown during TTS never plays late
 audio, OCR stop waits).
+
+### 3.1 Shared fixtures
+`app` and `win` moved to `tests/conftest.py` unchanged; 18 files no longer import from
+`tests/test_v9_ui.py`.
+
+### 3.6 Troubleshooting report (with 2.8 resources)
+Settings → Data & performance → **Save a report…** writes a text file, built in a
+`report` worker thread. It contains:
+- versions (build, Python, PySide6, Qt, Windows)
+- the settings that matter (OCR engine/mode, voice quality, prepare ahead, cache)
+- VoiceStudio status, engine and model
+- VN Reader's RAM (`GetProcessMemoryInfo`), GPU memory and load (`nvidia-smi`, when
+  present), and the thread list
+- this run's voice-cache counters and dropped requests
+- voice delay and stall statistics from the logs
+- recent stalls with where they happened
+- recent warnings and errors
+
+`diagnostics.redact` removes quoted text (dialogue), every character, alias and game
+name, folders (only the last part stays) and the API key. The log statistics moved
+from `tools/log_stats.py` into `app/diagnostics.py` (the tool is now a thin wrapper),
+so the packaged exe can use them.
+Tests: `tests/test_diagnostics.py` (redaction cases, log statistics, resources never
+raise, a report saved from a real window contains no names, dialogue, key or user
+folder).
 
 ## Outstanding / out of scope for now
 

@@ -728,6 +728,12 @@ class SettingsView(QWidget):
                       "has been")
         bd.clicked.connect(self._diagnose)
         drow.addWidget(bd)
+        br = QPushButton("Save a report…")
+        br.setToolTip("A text file to share when asking for help: versions, settings, "
+                      "voice delays, memory, stalls and recent errors. No dialogue, names, "
+                      "folders or keys.")
+        br.clicked.connect(self._save_report)
+        drow.addWidget(br)
         drow.addStretch(1)
         df.addRow("Diagnostics:", drow)
         self.lbl_diag = QLabel("")
@@ -901,6 +907,7 @@ class SettingsView(QWidget):
     cache_clear = staticmethod(lambda: None)
     cache_budget = staticmethod(lambda mb: None)
     diagnostics = staticmethod(lambda: "")
+    save_report = staticmethod(lambda path: None)      # writes the report in the background
     restart = staticmethod(lambda: None)
 
     def refresh_cache_label(self):
@@ -919,6 +926,13 @@ class SettingsView(QWidget):
 
     def _diagnose(self):
         self.lbl_diag.setText(self.diagnostics() or "Nothing to report")
+
+    def _save_report(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save a troubleshooting report",
+            time.strftime("vn-reader-report-%Y%m%d-%H%M.txt"), "Text file (*.txt)")
+        if path:
+            self.save_report(path)
 
     def _backup(self):
         from pathlib import Path

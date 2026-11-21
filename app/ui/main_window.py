@@ -423,6 +423,7 @@ class MainWindow(QMainWindow):
         sv.cache_clear = self.queue.clear_cache
         sv.cache_budget = lambda mb: setattr(self.queue, "cache_budget", mb * 1024 * 1024)
         sv.diagnostics = self._diagnostics
+        sv.save_report = self._save_report
         sv.restart = self._restart
         self.queue.cache_budget = int(self.cfg.settings.audio_cache_mb or 24) * 1024 * 1024
         sv.refresh_cache_label()
@@ -4198,6 +4199,75 @@ class MainWindow(QMainWindow):
             f"{len(self.queue._cache)} clips",
         ]
         return "\n".join(lines)
+
+    def _report_context(self) -> dict:
+        """A snapshot (plain values, made on the UI thread) for the troubleshooting
+        report; app/diagnostics.py turns it into text in the background."""
+        from .. import perf
+        s = self.cfg.settings
+        info = self.vs.info or {}
+        st = self.queue.stats
+        problems = [e.line() for e in applog.since(0) if e.level in ("warn", "error")]
+        return {
+            "settings": {
+                "OCR engine": f"{s.ocr_engine} ({'GPU' if s.ocr_gpu else 'CPU'}), mode "
+                              f"{s.ocr_mode}, language {s.ocr_language}",
+                "Text source": self._text_source() if self.game else "-",
+                "Voice quality": f"{s.vs_quality}, quick start {'on' if s.quick_start else 'off'}",
+                "Prepare ahead": "on" if s.prepare_ahead else "off",
+                "Emotion": "on" if s.emotion else "off",
+                "Audio cache budget": f"{s.audio_cache_mb} MB",
+                "Theme": s.theme,
+            },
+            "voicestudio": {
+                "Status": "online" if self.vs.available_nowait() else "offline",
+                "Address": "local" if "127.0.0.1" in s.voicestudio_url or "localhost" in
+                           s.voicestudio_url else "another computer",
+                "Engine": f"{info.get('engine', '?')} on {info.get('device', '?')}",
+                "Model sent": self.vs.model,
+                "Voices made (voice bank)": len(s.vs_voice_bank),
+            },
+            "run": {
+                "Lines": f"{perf.counters['lines']} ({perf.counters['spoken']} spoken, "
+                         f"{perf.counters['skipped']} skipped)",
+                "Voice cache": f"{st['hit']} ready, {st['made']} made on the spot, "
+                               f"{st['prefetch_made']} made ahead, {st['joined']} joined a "
+                               f"request in flight, {st['evicted']} evicted",
+                "Cache size": f"{self.queue._cache_bytes / 1e6:.1f} MB in "
+                              f"{len(self.queue._cache)} clips",
+                "Requests dropped unsent": self.queue.dropped,
+                "Window stalls over 250 ms": perf.counters["stalls"],
+            },
+            "stalls": list(perf.recent_stalls),
+            "problems": problems,
+        }
+
+    def _report_names(self) -> set[str]:
+        names = set(self.cfg.settings.games) | set(self.cfg.settings.voices)
+        for chars in self.cfg.settings.voices.values():
+            for n, rec in chars.items():
+                names.add(n)
+                names.update(rec.get("aliases") or [])
+        return names - {NARRATOR}
+
+    def _save_report(self, path: str):
+        from .. import diagnostics
+        ctx, names = self._report_context(), self._report_names()
+        secrets = {self.cfg.settings.voicestudio_api_key}
+        folder = Path(self.cfg.path).parent
+
+        def work():
+            try:
+                text = diagnostics.report(ctx, folder, names, secrets)
+                Path(path).write_text(text, "utf-8")
+                msg = f"Report saved: {Path(path).name}"
+            except Exception as e:
+                msg = f"Couldn't save the report: {e}"
+            try:
+                self.bridge.status.emit(msg)
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, name="report", daemon=True).start()
 
     def closeEvent(self, e):
         if self._to_tray():
