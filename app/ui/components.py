@@ -207,18 +207,34 @@ class SegmentedControl(QWidget):
 
 
 class SearchField(QLineEdit):
+    """A search box with a magnifier. The magnifier is our own label, kept centred in
+    resizeEvent: as a Qt leading action it sat low, pushed down by the QSS padding."""
+
+    ICON = 14
+    ICON_X = 9
+
     def __init__(self, placeholder: str = "Search"):
         super().__init__()
         self.setPlaceholderText(placeholder)
         self.setAccessibleName(placeholder)
-        a = self.addAction(theme.icon("search", "TEXT_2", 14), QLineEdit.LeadingPosition)
-        a.setToolTip(placeholder)
+        self.icon = IconLabel("search", "TEXT_2", self.ICON)
+        self.icon.setParent(self)
+        self.icon.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.icon.setToolTip(placeholder)
+        self.setTextMargins(self.ICON + 6, 0, 0, 0)
         self.setClearButtonEnabled(True)
-        # Qt's own icon buttons inside the field get names too (screen readers, tooltips).
+        # Qt's own clear button inside the field gets a name too (screen readers, tooltips).
         for b in self.findChildren(QToolButton):
-            is_clear = b.defaultAction() is not None and b.defaultAction() is not a
-            b.setToolTip("Clear search" if is_clear else placeholder)
-            b.setAccessibleName("Clear search" if is_clear else placeholder)
+            b.setToolTip("Clear search")
+            b.setAccessibleName("Clear search")
+        self._place_icon()
+
+    def _place_icon(self):
+        self.icon.move(self.ICON_X, (self.height() - self.ICON) // 2)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_icon()
 
 
 class EmptyState(QWidget):
