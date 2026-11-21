@@ -748,6 +748,11 @@ QLineEdit#titleEdit:focus {{ background: {PANEL}; border: 1px solid {ACCENT}; }}
 QDialog#sheet {{ background: transparent; }}
 QFrame#popover {{ background: {CARD}; border: 1px solid {BORDER_HOVER};
     border-radius: {RADIUS_POP}px; }}
+QLabel#subtitleName {{ font-size: {FS_SM}px; font-weight: 600; }}
+QLabel#subtitleText {{ font-size: {FS_READ}px; color: {TEXT}; }}
+QPushButton#castVoice {{ background: transparent; border: none; padding: 0; text-align: left;
+    font-size: {FS_XS}px; color: {TEXT_2}; }}
+QPushButton#castVoice:hover, QPushButton#castVoice:focus {{ color: {TEXT}; }}
 QWidget#hookRow {{ background: {CARD}; border: 1px solid {BORDER};
     border-radius: {RADIUS}px; }}
 QFrame#sheetCard {{ background: {PANEL}; border: 1px solid {BORDER_HOVER};

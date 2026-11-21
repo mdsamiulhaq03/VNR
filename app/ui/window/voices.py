@@ -417,6 +417,7 @@ class VoicesMixin:
         busy = {n for n in names if self._making(n)}
         if hasattr(self, "cast"):
             self.cast.set_busy(busy)
+            self.cast.set_status({n: self._voice_status(n) for n in names})
         if hasattr(self, "chars"):
             for n in names:
                 if self.chars.cards.built(n) is not None:
@@ -440,6 +441,32 @@ class VoicesMixin:
         st = self._voice_status(name)
         card.set_voice_status(st)
         card.avatar.set_busy(st == "making" if busy is None else busy)
+
+    def _cast_voice_menu(self, name: str, pos):
+        """The Read panel's voice dropdown: every voice by category, the current one
+        ticked, "More voices…" for the full picker. Other settings stay as they are."""
+        from PySide6.QtWidgets import QMenu
+        rec = self.cfg.character(self.game, name)
+        cur = "" if rec.get("voice_override") else (rec.get("preset") or "")
+        m = QMenu(self)
+        groups: dict[str, list] = {}
+        for p in self.cfg.settings.presets:
+            groups.setdefault(presets_mod.category_of(p), []).append(p)
+        for c in presets_mod.CATEGORIES:
+            items = groups.get(c["key"])
+            if not items:
+                continue
+            sub = m.addMenu(c["title"])
+            for p in items:
+                a = sub.addAction(p.get("name", p["id"]),
+                                  lambda pid=p["id"]: self._char_voice(name, f"preset:{pid}"))
+                a.setCheckable(True)
+                a.setChecked(p["id"] == cur)
+                if p["id"] == cur:
+                    sub.setTitle("✓ " + c["title"])
+        m.addSeparator()
+        m.addAction("More voices…", lambda: self._pick_voice(name))
+        m.exec(pos)
 
     def _char_retry(self, name: str):
         self.bank.retry(self.cfg.design(self.game, name))

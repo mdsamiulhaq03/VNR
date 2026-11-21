@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxL
 from ..config import NARRATOR
 from . import theme
 from .components import (Avatar, ElidedLabel, EmptyState, IconLabel, SearchField, fade_in,
-                         icon_button)
+                         icon_button, label)
 from .settings_view import pil_to_pixmap
 
 
@@ -50,9 +50,9 @@ class LevelMeter(QWidget):
     """A live waveform of the voice (accent bars around a centre line). Nothing at all
     while it's quiet: no placeholder dots."""
 
-    def __init__(self, bars: int = 22):
+    def __init__(self, bars: int = 22, height: int = 24):
         super().__init__()
-        self.setFixedSize(bars * 5, 24)
+        self.setFixedSize(bars * 5, height)
         self.hist = deque([0.0] * bars, maxlen=bars)
         self.setAccessibleName("Voice level")
 
@@ -83,10 +83,11 @@ class LevelMeter(QWidget):
 class ProgressEdge(QWidget):
     """A thin progress line (along the bottom edge of the now-playing card)."""
 
-    def __init__(self, height: int = 3):
+    def __init__(self, height: int = 3, track: bool = False):
         super().__init__()
         self.setFixedHeight(height)
         self._v = 0.0
+        self.track = track                 # draw the empty part too (a progress bar)
 
     def set_value(self, v: float):
         v = max(0.0, min(1.0, float(v)))
@@ -98,13 +99,18 @@ class ProgressEdge(QWidget):
         return self._v
 
     def paintEvent(self, _e):
-        if self._v <= 0:
+        if self._v <= 0 and not self.track:
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(theme.ACCENT))
         h = self.height()
+        if self.track:
+            p.setBrush(QColor(theme.BORDER))
+            p.drawRoundedRect(QRectF(0, 0, self.width(), h), h / 2, h / 2)
+            if self._v <= 0:
+                return
+        p.setBrush(QColor(theme.ACCENT))
         p.drawRoundedRect(QRectF(0, 0, self.width() * self._v, h), h / 2, h / 2)
 
 
@@ -256,6 +262,162 @@ class AreaPreview(QLabel):
         self.setPixmap(scaled)
 
 
+# ------------------------------------------------------------ line editor
+class LineEditor(QFrame):
+    """Correct a line where it is: Enter saves it (and it's read again), "Add to
+    Fix-ups" also makes a rule from what changed, Esc cancels."""
+    done = Signal(str, bool)                  # new text, add a fix-up
+
+    def __init__(self, parent: QWidget, speaker: str, text: str):
+        super().__init__(parent)
+        self.setObjectName("popover")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(6)
+        from PySide6.QtWidgets import QLineEdit
+        self.field = QLineEdit(text)
+        who = "the line" if speaker == NARRATOR else f"{speaker}'s line"
+        self.field.setAccessibleName(f"Correct {who}")
+        self.field.returnPressed.connect(lambda: self._finish(False))
+        lay.addWidget(self.field)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(label("Enter: save and hear it  ·  Esc: cancel", "footnote"), 1)
+        b_fix = QPushButton("Add to Fix-ups")
+        b_fix.setObjectName("ghost")
+        b_fix.setToolTip("Save, and fix this word the same way in every later line")
+        b_fix.clicked.connect(lambda: self._finish(True))
+        row.addWidget(b_fix)
+        b_save = QPushButton("Save")
+        b_save.setObjectName("primary")
+        b_save.clicked.connect(lambda: self._finish(False))
+        row.addWidget(b_save)
+        lay.addLayout(row)
+        self._closed = False
+
+    def _finish(self, fix: bool):
+        if not self._closed:
+            self._closed = True
+            self.done.emit(self.field.text(), fix)
+        self.close()
+        self.deleteLater()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self._closed = True
+            self.close()
+            self.deleteLater()
+            return
+        super().keyPressEvent(e)
+
+
+def fixup_from_edit(old: str, new: str) -> dict | None:
+    """The first changed word(s) of a corrected line as a fix-up rule, or None."""
+    import difflib
+    import re
+    a, b = re.findall(r"\S+", old), re.findall(r"\S+", new)
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b).get_opcodes():
+        if tag == "equal":
+            continue
+        find, repl = " ".join(a[i1:i2]), " ".join(b[j1:j2])
+        punct = ".,!?…;:\"'()"
+        while find and repl and find[-1] in punct and find[-1] == repl[-1]:
+            find, repl = find[:-1], repl[:-1]
+        while find and repl and find[0] in punct and find[0] == repl[0]:
+            find, repl = find[1:], repl[1:]
+        if find and find != repl:
+            return {"find": find, "replace": repl, "whole_word": True,
+                    "case_sensitive": False}
+        return None
+    return None
+
+
+# -------------------------------------------------------------- edge bar
+class EdgeBar(QWidget):
+    """A thin rounded bar in a theme colour (role) or a character's colour: the line
+    card's left edge, in the speaker's colour (painted: follows theme switches)."""
+
+    W = 3
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.colour = ""
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def set_colour(self, colour: str):
+        self.colour = colour
+        self.setVisible(bool(colour))
+        self.update()
+
+    def place(self, h: int):
+        self.setGeometry(0, 18, self.W, max(0, h - 36))
+
+    def paintEvent(self, _e):
+        if not self.colour:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.resolve(self.colour)))
+        p.drawRoundedRect(QRectF(0, 0, self.W, self.height()), 1.5, 1.5)
+
+
+# ------------------------------------------------------------ start steps
+class StartSteps(QWidget):
+    """Before the first line: the three steps to get reading, each ticked off from the
+    app's own state, with a button that does that step."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("transparent")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        self.title = label("Get reading in three steps", "headline")
+        lay.addWidget(self.title)
+        self.rows: list[tuple] = []
+        for _ in range(3):
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            mark = QLabel()
+            mark.setFixedSize(24, 24)
+            mark.setAlignment(Qt.AlignCenter)
+            mark.setObjectName("stepNum")
+            text = label("", "")
+            btn = QPushButton()
+            btn.setObjectName("ghost")
+            btn.setCursor(Qt.PointingHandCursor)
+            row.addWidget(mark)
+            row.addWidget(text, 1)
+            row.addWidget(btn)
+            lay.addLayout(row)
+            self.rows.append((mark, text, btn))
+        self._slots = [None, None, None]
+        for i, (_m, _t, btn) in enumerate(self.rows):
+            btn.clicked.connect(lambda _=False, i=i: self._slots[i] and self._slots[i]())
+
+    def set_steps(self, steps: list[tuple[bool, str, str, object]]):
+        """steps: (done, text, button text, slot) x 3. The first open step is current."""
+        current = next((i for i, s in enumerate(steps) if not s[0]), len(steps))
+        for i, ((mark, text, btn), (done, t, action, slot)) in enumerate(zip(self.rows,
+                                                                                steps)):
+            mark.setText("✓" if done else str(i + 1))
+            mark.setProperty("state", "done" if done else ("current" if i == current else ""))
+            text.setText(t)
+            text.setObjectName("" if i == current else "muted")
+            for w in (mark, text):
+                w.style().unpolish(w)
+                w.style().polish(w)
+            btn.setText(action)
+            btn.setAccessibleName(action)
+            btn.setVisible(bool(action) and not done)
+            self._slots[i] = slot
+        self.title.setText("Ready: lines appear here" if current == len(steps)
+                           else "Get reading in three steps")
+
+
 # --------------------------------------------------------------- transcript
 _SPEAKER, _COLOUR, _TIME = Qt.UserRole, Qt.UserRole + 1, Qt.UserRole + 2
 _MOOD, _HEADER = Qt.UserRole + 3, Qt.UserRole + 4
@@ -285,6 +447,27 @@ class _LineDelegate(QStyledItemDelegate):
 
     def _text_width(self) -> int:
         return max(80, self.view.viewport().width() - 2 * self.PAD_X - 34)
+
+    # Hover toolbar (top right of the row): hear it again, correct it, copy it.
+    TOOLS = (("replay", "play", "Hear it again"), ("edit", "pencil", "Correct this line   F2"),
+             ("copy", "copy", "Copy   Ctrl+C"))
+    TOOL = 26
+
+    def tool_rects(self, rect: QRect) -> dict:
+        n = len(self.TOOLS)
+        w = n * self.TOOL + 6
+        box = QRect(rect.right() - w - 6, rect.top() + 4, w, self.TOOL + 2)
+        out = {"_box": box}
+        for i, (key, _ic, _tip) in enumerate(self.TOOLS):
+            out[key] = QRect(box.left() + 3 + i * self.TOOL, box.top() + 1, self.TOOL,
+                             self.TOOL)
+        return out
+
+    def name_rect(self, option_rect: QRect, speaker: str, font: QFont) -> QRect:
+        r = option_rect.adjusted(0, 1, 0, -1)
+        x, y = r.left() + self.PAD_X, r.top() + self.PAD_Y
+        fm = QFontMetrics(font)
+        return QRect(x, y, fm.horizontalAdvance(speaker), fm.height())
 
     def sizeHint(self, option, index):                 # noqa: N802
         if index.data(_HEADER):
@@ -371,10 +554,25 @@ class _LineDelegate(QStyledItemDelegate):
             p.setFont(narr)
             p.setPen(QColor(theme.TEXT_2))
         p.drawText(QRect(x, y, w, r.bottom() - y), Qt.TextWordWrap | Qt.AlignLeft, text)
-        if hover or playing:
-            ic = theme.pixmap("volume-2" if playing else "play",
-                              "ACCENT" if playing else "TEXT_2", 16)
+        if playing and not hover:
+            ic = theme.pixmap("volume-2", "ACCENT", 16)
             p.drawPixmap(r.right() - 26, r.top() + (r.height() - 16) // 2, ic)
+        if hover:                                  # the floating toolbar
+            tools = self.tool_rects(r)
+            box = QRectF(tools["_box"])
+            p.setPen(QPen(QColor(theme.BORDER_HOVER), 1))
+            p.setBrush(QColor(theme.CARD))
+            p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+            for key, ic, _tip in self.TOOLS:
+                t = tools[key]
+                active = getattr(self.view, "_tool_hover", "") == key
+                if active:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(theme.HOVER))
+                    p.drawRoundedRect(QRectF(t).adjusted(2, 2, -2, -2), 6, 6)
+                pm = theme.pixmap(ic, "TEXT" if active else "TEXT_2", 15)
+                p.drawPixmap(t.left() + (t.width() - 15) // 2, t.top() + (t.height() - 15) // 2,
+                             pm)
         p.restore()
 
 
@@ -400,6 +598,8 @@ class Transcript(QListWidget):
     hear it again; filter by text or character."""
     replay = Signal(str, str)
     line_action = Signal(str, str, str)      # action (LINE_ACTIONS), speaker, text
+    speaker_clicked = Signal(str)            # the name on a line: show only their lines
+    edited = Signal(str, str, str, bool)     # speaker, old text, new text, add a fix-up
     MAX = 500
 
     def __init__(self):
@@ -437,6 +637,89 @@ class Transcript(QListWidget):
         if d:
             self.replay.emit(*d)
 
+    def _hit(self, pos):
+        """(item, what) under the mouse: what is a toolbar key, "name" or ""."""
+        it = self.itemAt(pos)
+        d = it.data(_SPEAKER) if it is not None else None
+        if not d:
+            return None, ""
+        rect = self.visualItemRect(it)
+        for key, r in self.delegate.tool_rects(rect).items():
+            if key != "_box" and r.contains(pos):
+                return it, key
+        speaker = tuple(d)[0]
+        if speaker != NARRATOR:
+            _body, name, _narr = self.delegate._fonts(self._option())
+            if self.delegate.name_rect(rect, speaker, name).contains(pos):
+                return it, "name"
+        return it, ""
+
+    def _option(self):
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        o = QStyleOptionViewItem()
+        o.initFrom(self)
+        o.font = self.font()
+        return o
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            it, what = self._hit(e.position().toPoint())
+            if what:
+                d = tuple(it.data(_SPEAKER))
+                self.setCurrentItem(it)
+                if what == "replay":
+                    self.replay.emit(*d)
+                elif what == "copy":
+                    self.line_action.emit("copy", *d)
+                elif what == "edit":
+                    self.edit_line(it)
+                elif what == "name":
+                    self.speaker_clicked.emit(d[0])
+                e.accept()
+                return                             # (not also "hear it again")
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        it, what = self._hit(e.position().toPoint())
+        tips = {k: t for k, _i, t in self.delegate.TOOLS}
+        tips["name"] = "Show only this character's lines (click again for everyone)"
+        if what != getattr(self, "_tool_hover", ""):
+            self._tool_hover = what if what != "name" else ""
+            self.viewport().update()
+        self.viewport().setToolTip(tips.get(what, ""))
+        super().mouseMoveEvent(e)
+
+    # ---- correcting a line in place
+    def edit_line(self, it=None):
+        it = it or self.currentItem()
+        d = it.data(_SPEAKER) if it is not None else None
+        if not d:
+            return
+        speaker, text = tuple(d)
+        ed = getattr(self, "_editor", None)
+        if ed is not None:
+            ed.close()
+        self._editor = ed = LineEditor(self.viewport(), speaker, text)
+        r = self.visualItemRect(it)
+        ed.setGeometry(r.left() + 6, r.top() + 2, r.width() - 12, max(r.height() - 4, 64))
+        ed.done.connect(lambda new, fix, it=it, sp=speaker, old=text:
+                        self._edit_done(it, sp, old, new, fix))
+        ed.show()
+        ed.field.setFocus()
+
+    def _edit_done(self, it, speaker: str, old: str, new: str, fix: bool):
+        self._editor = None
+        new = new.strip()
+        if not new or (new == old and not fix):
+            return
+        if new != old:
+            for i in range(self.count()):
+                x = self.item(i)
+                if tuple(x.data(_SPEAKER) or ()) == (speaker, old):
+                    x.setData(_SPEAKER, (speaker, new))
+            self.doItemsLayout()
+        self.edited.emit(speaker, old, new, fix)
+
     def contextMenuEvent(self, e):
         """Right-click or the Menu key: replay, copy, bookmark, fix, wrong speaker."""
         it = self.itemAt(e.pos()) if e.reason() == e.Reason.Mouse else self.currentItem()
@@ -454,6 +737,9 @@ class Transcript(QListWidget):
             return
         if d and e.matches(QKeySequence.Copy):
             self.line_action.emit("copy", *d)
+            return
+        if d and e.key() == Qt.Key_F2:
+            self.edit_line(it)
             return
         super().keyPressEvent(e)
 
@@ -551,6 +837,7 @@ class Transcript(QListWidget):
 class CastRow(QFrame):
     preview = Signal(str)
     menu = Signal(str, object)       # name, global position
+    voice_menu = Signal(str, object)  # name, global position: pick a voice right here
 
     def __init__(self, name: str, rec: dict, voice_label: str, max_lines: int = 0):
         super().__init__()
@@ -577,7 +864,25 @@ class CastRow(QFrame):
         n.setToolTip(f"{cnt:,} line{'s' if cnt != 1 else ''}")
         top.addWidget(n)
         col.addLayout(top)
-        col.addWidget(ElidedLabel(voice_label, "footnote"))
+        # The voice: a small dropdown (pick another voice in place) + "No voice yet"
+        vrow = QHBoxLayout()
+        vrow.setSpacing(6)
+        self.b_voice = QPushButton((voice_label or "Pick a voice") + "  ▾")
+        self.b_voice.setObjectName("castVoice")
+        self.b_voice.setCursor(Qt.PointingHandCursor)
+        self.b_voice.setToolTip(f"Change {nm.text()}'s voice")
+        self.b_voice.setAccessibleName(f"{nm.text()}'s voice: {voice_label or 'none'}")
+        self.b_voice.clicked.connect(lambda: self.voice_menu.emit(
+            self.name, self.b_voice.mapToGlobal(self.b_voice.rect().bottomLeft())))
+        vrow.addWidget(self.b_voice, 0)
+        self.badge = label("No voice yet", "pill")
+        self.badge.setProperty("tone", "warn")
+        self.badge.setToolTip("Made the first time they speak (10–20 s, once). Voices → "
+                              "Prepare makes it now.")
+        self.badge.hide()
+        vrow.addWidget(self.badge, 0)
+        vrow.addStretch(1)
+        col.addLayout(vrow)
         # How much this character speaks, next to the others (a quiet bar).
         self.bar = _ShareBar(cnt / max_lines if max_lines else 0.0, ring or theme.TEXT_3)
         col.addWidget(self.bar)
@@ -588,13 +893,18 @@ class CastRow(QFrame):
                                   "delete", size=14)
         self.b_more.clicked.connect(lambda: self.menu.emit(
             self.name, self.b_more.mapToGlobal(self.b_more.rect().bottomLeft())))
-        # Actions show on hover or keyboard focus. Hidden = no icon (the space stays, so
-        # nothing jumps; no graphics effects, which misbehave inside scroll areas).
-        self._icons = {self.b_play: self.b_play.icon(), self.b_more: self.b_more.icon()}
+        # ▶ is always shown; the ⋯ menu on hover or keyboard focus. Hidden = no icon (the
+        # space stays, so nothing jumps; no graphics effects inside scroll areas).
+        self._icons = {self.b_more: self.b_more.icon()}
         for b in (self.b_play, self.b_more):
             b.installEventFilter(self)
             lay.addWidget(b)
         self._show_actions(False)
+
+    def set_status(self, status: str | None):
+        """'' / 'failed': no made voice yet; None: not a made voice (own / Windows)."""
+        self.badge.setVisible(status in ("", "failed"))
+        self.badge.setText("Voice failed" if status == "failed" else "No voice yet")
 
     def _show_actions(self, on: bool):
         for b, ic in self._icons.items():
@@ -643,7 +953,9 @@ class CastList(QWidget):
     preview = Signal(str)
     menu = Signal(str, object)
 
-    SORTS = [("lines", "Most lines"), ("az", "A–Z"), ("recent", "Recent")]
+    voice_menu = Signal(str, object)
+    SORTS = [("lines", "Most lines"), ("az", "A–Z"), ("recent", "Recent"),
+             ("unassigned", "No voice yet")]      # (a filter: only those, most lines first)
 
     def __init__(self):
         super().__init__()
@@ -678,6 +990,19 @@ class CastList(QWidget):
         self._chars: dict = {}
         self._labels: dict = {}
 
+    def set_status(self, status: dict):
+        """{name: voice state} ('ready' / 'making' / 'failed' / '' / None)."""
+        self._status = dict(status)
+        for i in range(self.rows.count()):
+            w = self.rows.itemAt(i).widget()
+            if isinstance(w, CastRow):
+                w.set_status(self._status.get(w.name))
+        if self.sort.currentData() == "unassigned":
+            self._render()
+
+    def unassigned(self, name: str) -> bool:
+        return getattr(self, "_status", {}).get(name, "ready") in ("", "failed")
+
     def set_busy(self, names: set):
         """Characters whose voice is being made get the turning arc."""
         self._busy = set(names)
@@ -699,6 +1024,8 @@ class CastList(QWidget):
         q = self.search.text().strip().lower()
         names = [n for n in self._chars if not q or q in n.lower()]
         key = self.sort.currentData()
+        if key == "unassigned":
+            names = [n for n in names if self.unassigned(n)]
         if key == "az":
             names.sort(key=lambda n: (n != NARRATOR, n.lower()))
         elif key == "recent":
@@ -715,7 +1042,9 @@ class CastList(QWidget):
             row = CastRow(n, self._chars[n], self._labels.get(n, ""), top)
             row.preview.connect(self.preview.emit)
             row.menu.connect(self.menu.emit)
+            row.voice_menu.connect(self.voice_menu.emit)
             row.av.set_busy(n in getattr(self, "_busy", ()))
+            row.set_status(getattr(self, "_status", {}).get(n))
             self.rows.insertWidget(i, row)
 
 

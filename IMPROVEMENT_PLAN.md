@@ -558,6 +558,87 @@ placeholders follow. This is item 4 of the 15-item list.
 
 Tests: `tests/test_contrast.py`.
 
+### The empty line card is a checklist
+Before: until the first line, the card said "Nobody yet" next to a grey "N" avatar, with
+one long sentence of instructions. After: "Get reading in three steps":
+1. Pick your game.
+2. Mark the name and dialogue (F6), or "Game hook connected: no areas needed".
+3. Start reading (F9).
+
+Each step ticks off from the app's own state (target window or game folder, the areas
+or a live hook, reading on), the current step is highlighted, and each open step has a
+button that does it. The hotkeys shown are the user's own. The card turns into the line
+display on the first line. This is item 6 of the 15-item list.
+
+Tests: `tests/test_start_steps.py`.
+
+### One colour per speaker
+`theme.char_colour` (the user's choice, else the game's name colour, else the gender
+colour) already coloured the avatar ring, the transcript names and the cast share bar.
+The line card now also gets a 3 px left edge in that colour (`EdgeBar`, painted, so it
+follows theme switches), and narration has none. One speaker reads as one colour
+everywhere. This is item 9 of the 15-item list.
+
+Tests: `tests/test_speaker_colour.py`.
+
+### Transcript: hover toolbar, correct in place, click a name
+Before: the only quick action was clicking a line to hear it again; everything else
+was in the right-click menu. After:
+- A hovered line shows a small floating toolbar at its top right, like a chat app:
+  ▶ hear it again, ✎ correct it, ⧉ copy.
+- **Correct it** (or F2) opens an editor on the line. Enter saves: the line is updated
+  in the transcript and History and read again. "Add to Fix-ups" also turns the first
+  changed word(s) into a rule (`fixup_from_edit`, whole word, punctuation trimmed), so
+  later lines come out right. Esc cancels.
+- **Click a speaker's name** to show only their lines; click it again for everyone.
+- The keyboard keeps Enter (replay), Ctrl+C (copy) and the Menu key, and adds F2 (edit).
+
+This is item 10 of the 15-item list. Tests: `tests/test_transcript_actions.py`.
+
+### Bottom bar: who, how far, how loud
+Before: the transport bar had only pause / stop / replay and the volume. After: it also
+shows the current speaker (a 22 px avatar in their colour, and their name), a progress
+track for the line being read, and a small level meter. The bar is always on screen,
+even when the line card is scrolled away. It's fed from the same 200 ms update as the
+card (no new timer) and is hidden until the first line. This is item 11 of the 15-item
+list.
+
+Tests: `tests/test_bottom_bar.py`.
+
+### Floating subtitles
+New: the line being read, shown over the game like film subtitles (`SubtitleWindow`).
+- It's frameless and always on top. It never takes focus from the game and is excluded
+  from screen capture, so OCR never reads it (same overlay helper as the bubble).
+- Drag it anywhere; double-click opens VN Reader.
+- The speaker's name is in their colour, and the sentence being spoken is highlighted,
+  as on the Read page.
+- Settings → General: "Show subtitles over the game" and a background-opacity slider
+  (the text stays solid). The position is remembered.
+- New global hotkey "Subtitles on / off", Ctrl+Shift+T. It's not F10, which stays
+  Replay. One-time flag `subtitles_v1` adds it to existing settings and keeps the
+  user's other keys.
+- Position saves through a Qt `moved` signal, not a stored window callback (no
+  reference cycle).
+
+This is item 12 of the 15-item list. Tests: `tests/test_subtitle_window.py`.
+
+### Read panel cast rows: preview, voice dropdown, "No voice yet"
+Before: each row's ▶ and ⋯ appeared only on hover, and changing a voice meant going to
+the Cast page. After:
+- ▶ preview is always shown.
+- The voice name is a small dropdown: every voice grouped by category with the current
+  one ticked, plus "More voices…" for the full picker. Choosing goes through
+  `_char_voice`, so the character's other settings stay as they are.
+- A "No voice yet" pill (or "Voice failed") marks characters whose VoiceStudio voice
+  hasn't been made, meaning their first line will wait 10–20 s. Windows or user-chosen
+  VoiceStudio voices have no pill.
+- The sort list gains "No voice yet", which shows only those characters.
+
+States come from `bank.status` on the coalesced voice-ready refresh and on game load,
+not on each line. These are items 13 and 14 of the 15-item list.
+
+Tests: `tests/test_cast_rows_v11.py`.
+
 ### Fix: the voice now follows a switch from speakers to headphones
 Reported: after switching Windows' sound output from the speakers to headphones, the
 voice kept playing on the speakers. Cause: the player keeps one low-latency PortAudio

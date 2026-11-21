@@ -10,7 +10,7 @@ from pathlib import Path
 NARRATOR = "(narrator)"
 
 DEFAULT_HOTKEYS = {"toggle": "F9", "replay": "F10", "pause": "F11", "stop": "F8",
-                   "advance": "F7", "areas": "F6"}
+                   "advance": "F7", "areas": "F6", "subtitles": "Ctrl+Shift+T"}
 
 DEFAULT_IGNORE_WORDS = ["Back", "History", "Skip", "Auto", "Save", "Load", "Q.Save", "Q.Load",
                         "QSave", "QLoad", "Prefs", "Settings", "Menu", "Log", "Config", "Hide",
@@ -123,6 +123,10 @@ class Settings:
     chat_head_pos: list[int] | None = None   # its top-left, logical px (None = right edge)
     float_style: str = "bubble"           # floating control: "bubble" or "mini" (mini-player)
     mini_player_pos: list[int] | None = None
+    show_subtitles: bool = False          # floating subtitles over the game
+    subtitle_pos: list[int] | None = None
+    subtitle_opacity: float = 0.75        # of the subtitles' background (text stays solid)
+    subtitles_v1: int = 1                 # 0 in older settings: add the subtitles hotkey
     setup_done: bool = False              # the first-launch setup guide was shown
     # Built-in preset ids already offered once (new ones get added to old settings, but
     # a preset the user deleted is never brought back).
@@ -239,6 +243,11 @@ class Config:
             self._migrated = True
         if not data.get("whisper_fix"):
             _whisper_fix(s)
+            self._migrated = True
+        if not data.get("subtitles_v1"):           # new hotkey: add it, keep the rest
+            s.hotkeys = {**s.hotkeys, "subtitles": s.hotkeys.get("subtitles")
+                         or DEFAULT_HOTKEYS["subtitles"]}
+            s.subtitles_v1 = 1
             self._migrated = True
         if not data.get("ocr_mode_v8"):            # the old default "auto" -> "learn"
             if s.ocr_mode == "auto":

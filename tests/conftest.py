@@ -56,8 +56,9 @@ def win(app):
     w.hide()
     # Delete it: windows left alive make every later theme switch restyle them all.
     w.hook.stop()
+    w.audio_watch.stop()
     for top in (getattr(w, "_guide", None), w.chat_head, getattr(w.chat_head, "pill", None),
-                w):
+                getattr(w, "subtitles", None), getattr(w, "speed_pop", None), w):
         if top is not None:
             top.deleteLater()
     from PySide6.QtCore import QCoreApplication, QEvent

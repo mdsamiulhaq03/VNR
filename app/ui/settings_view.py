@@ -40,7 +40,8 @@ GAME_KEYS = {"Space", "Return", "Enter", "Tab", "Esc", "Escape", "Ctrl", "Shift"
 HOTKEY_LABELS = {"toggle": "Start / stop reading", "replay": "Replay last line",
                  "pause": "Pause / resume", "stop": "Stop speaking",
                  "advance": "Auto-advance on / off",
-                 "areas": "Pick name + dialogue areas"}
+                 "areas": "Pick name + dialogue areas",
+                 "subtitles": "Subtitles on / off"}
 ADVANCE_KEYS = [("enter", "Press Enter"), ("space", "Press Space"),
                 ("click", "Click the dialogue box"), ("ctrl", "Press Ctrl")]
 
@@ -288,6 +289,7 @@ class SettingsView(QWidget):
     chat_head_changed = Signal()
     theme_changed = Signal(str)          # "system" / "light" / "dark"
     float_style_changed = Signal(str)    # "bubble" / "mini"
+    subtitles_changed = Signal()         # shown / opacity changed
     prepare_ahead_changed = Signal(bool)
     appearance_changed = Signal()        # accent, reading size, density, motion
     emotion_changed = Signal(bool)       # Voice > Emotion master switch
@@ -403,6 +405,26 @@ class SettingsView(QWidget):
         style_row.addWidget(self.seg_float)
         style_row.addStretch(1)
         wf.addLayout(style_row)
+        sub_row = QHBoxLayout()
+        sub_row.setSpacing(10)
+        self.cb_subtitles = QCheckBox("Show subtitles over the game")
+        self.cb_subtitles.setToolTip("The line being read, as film subtitles: always on top, "
+                                     "drag to move, never takes focus (Ctrl+Shift+T)")
+        self.cb_subtitles.setChecked(s.show_subtitles)
+        self.cb_subtitles.toggled.connect(self._subtitles_toggled)
+        sub_row.addWidget(self.cb_subtitles)
+        sub_row.addSpacing(12)
+        sub_row.addWidget(QLabel("Background:"))
+        self.sl_sub_opacity = QSlider(Qt.Horizontal, minimum=20, maximum=100,
+                                      value=int(s.subtitle_opacity * 100))
+        self.sl_sub_opacity.setAccessibleName("Subtitle background opacity")
+        self.sl_sub_opacity.setToolTip("How see-through the subtitles' background is "
+                                       "(the text stays solid)")
+        self.sl_sub_opacity.setMaximumWidth(160)
+        self.sl_sub_opacity.valueChanged.connect(self._subtitle_opacity)
+        sub_row.addWidget(self.sl_sub_opacity)
+        sub_row.addStretch(1)
+        wf.addLayout(sub_row)
         outer.addWidget(wg)
 
         # OCR cleanup
@@ -1064,6 +1086,21 @@ class SettingsView(QWidget):
         if best[0] is not None:
             self.show_section(best[0])
         return total
+
+    def _subtitles_toggled(self, on: bool):
+        self.cfg.settings.show_subtitles = on
+        self.cfg.save()
+        self.subtitles_changed.emit()
+
+    def set_subtitles_checked(self, on: bool):
+        self.cb_subtitles.blockSignals(True)
+        self.cb_subtitles.setChecked(on)
+        self.cb_subtitles.blockSignals(False)
+
+    def _subtitle_opacity(self, v: int):
+        self.cfg.settings.subtitle_opacity = v / 100
+        self.cfg.save_soon()
+        self.subtitles_changed.emit()
 
     def _skip_ms(self, v: int):
         self.cfg.settings.skip_threshold_ms = int(v)

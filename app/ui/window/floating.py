@@ -79,6 +79,50 @@ class FloatingMixin:
         self.cfg.save()
         self._build_chat_head()
 
+    # ========================================================= subtitles
+    def _build_subtitles(self):
+        from ..subtitle_window import SubtitleWindow
+        s = self.cfg.settings
+        self.subtitles = SubtitleWindow(s.subtitle_opacity)
+        self.subtitles.place(s.subtitle_pos)
+        self.subtitles.moved.connect(self._subtitles_moved)
+        self.subtitles.double_clicked.connect(self._show_window)
+        self._apply_subtitles()
+
+    def _apply_subtitles(self):
+        if not hasattr(self, "subtitles"):
+            return
+        s = self.cfg.settings
+        self.subtitles.set_opacity(s.subtitle_opacity)
+        self.subtitles.set_shown(s.show_subtitles)
+
+    def _toggle_subtitles(self):
+        s = self.cfg.settings
+        s.show_subtitles = not s.show_subtitles
+        self.cfg.save()
+        if hasattr(self, "settings_view"):
+            self.settings_view.set_subtitles_checked(s.show_subtitles)
+        self._apply_subtitles()
+        self._status_msg("Subtitles on" if s.show_subtitles else "Subtitles off", 1500)
+
+    def _subtitles_moved(self, pos: list):
+        self.cfg.settings.subtitle_pos = pos
+        self.cfg.save()
+
+    def _subtitle_line(self, html_text: str | None = None):
+        """The line on the subtitles (with the sentence being read highlighted)."""
+        sub = getattr(self, "subtitles", None)
+        last = getattr(self, "_last_shown", None)
+        if sub is None or last is None:
+            return
+        import html as _h
+        from ...config import NARRATOR
+        from .. import theme
+        name, text, rec = last[0], last[1], last[2]
+        sub.set_line("" if name == NARRATOR else name,
+                     html_text if html_text is not None else _h.escape(text),
+                     "" if name == NARRATOR else theme.char_colour(rec))
+
     def _float_note(self) -> str:
         """Why reading is held, for the bubble and the mini-player ("" = it isn't)."""
         if not self.ocr.running:
