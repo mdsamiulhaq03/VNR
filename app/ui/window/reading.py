@@ -1,0 +1,584 @@
+"""The line pipeline: OCR reads and hook lines -> speaker, text, mood -> speech, with look-ahead and skip detection.
+
+Part of MainWindow (app/ui/main_window.py): methods use the window's services and widgets
+through self."""
+from __future__ import annotations
+
+import threading
+import time
+from ... import applog, emotion, latency, name_colour, perf, text_fixes
+from ...game_scripts.renpy_script import Learned
+from ...config import NARRATOR
+from ...name_split import split_name
+from ...sources import ocr_filter
+from ...sources.capture import Capturer
+from ...sources.ocr_source import make_ocr
+from ...speech_queue import Line
+from ...text_clean import clean, clean_name, looks_wrong
+from ... import voice_prep
+from .. import theme
+from ..settings_view import QUALITY_STEPS, QUICK_STEPS
+from .common import iso_lang
+
+
+class ReadingMixin:
+    def _interpret(self, lines: list, boxes: list | None = None,
+                   name: str | None = None, styled: bool | None = None,
+                   count: bool = False) -> tuple[str, str, list]:
+        """OCR lines -> (speaker, dialogue, corrections). No name -> narrator.
+
+        name: the read of the separate name area ('' = nobody), or None when there is
+        no name area and the name is split off the top line.
+        styled: the top line has another colour/size than the dialogue (a name hint)."""
+        if isinstance(name, dict):              # {"name", "styled"} from OcrSource
+            name, styled = name.get("name"), name.get("styled")
+        s = self.cfg.settings
+        rules = self.cfg.all_fixups(self.game)
+        pairs = [(text_fixes.apply(clean(ln), rules, count),
+                  boxes[i] if boxes and i < len(boxes) else None) for i, ln in enumerate(lines)]
+        pairs = [p for p in pairs if p[0]]
+        if not pairs:
+            return NARRATOR, "", []
+        fixed = [p[0] for p in pairs]
+        bxs = [p[1] for p in pairs] if boxes and all(p[1] for p in pairs) else None
+        known = [k for k in self.cfg.characters(self.game) if k != NARRATOR]
+        aliases = self.cfg.alias_map(self.game)          # old names of renamed characters
+        if name is not None:          # name area: all of the reading area is dialogue
+            speaker = text_fixes.apply(clean(name), rules, count) if name else ""
+            text = " ".join(fixed)
+        else:
+            speaker, text = split_name(fixed, known + list(aliases), s.name_mode, bxs, styled)
+        text = clean(text)
+        fixes = []
+        if text and iso_lang(s.ocr_language) == "en":
+            names = known + [r.get("replace", "") for r in rules] + ([speaker] if speaker else [])
+            if s.ocr_autocorrect:
+                text, fixes = ocr_filter.correct(text, names, self.cfg.game_words(self.game))
+            else:
+                text, fixes = ocr_filter.repair_ocr(text, names,
+                                                    self.cfg.game_words(self.game))
+        speaker = clean_name(speaker)
+        if speaker:
+            if speaker.lower() in aliases:
+                speaker = aliases[speaker.lower()]
+            else:
+                speaker = text_fixes.match_speaker(speaker, known + list(aliases))
+                speaker = aliases.get(speaker.lower(), speaker)
+        return speaker or NARRATOR, text, fixes
+
+    def _quick_steps(self):
+        """Steps for each line's first sentence: a little fewer, so the voice starts
+        sooner (None: same as the rest, when the quality is already that fast)."""
+        s = self.cfg.settings
+        if not s.quick_start:
+            return None
+        full = QUALITY_STEPS.get(s.vs_quality)
+        if full is not None and full <= QUICK_STEPS:
+            return None
+        return QUICK_STEPS
+
+    def _on_candidate(self, lines: list, boxes: list | None = None, info=None):
+        """First read of a new line (still being confirmed): start making its voice."""
+        try:
+            name, text, _ = self._interpret(lines, boxes, info)
+        except Exception:
+            return
+        name, hint = self._speaker_tag(name)
+        if text:
+            name, text, _m = self._script_fix(name, text)
+        if not text or name not in self.cfg.characters(self.game):
+            return                       # never create characters from an unconfirmed read
+        if self._not_read(name, text):
+            return
+        if self.skip.skipping and self.cfg.settings.quiet_skip:
+            return                       # skipping: nothing is made ahead
+        self._cand_token = getattr(self, "_cand_token", 0) + 1
+        tok = self._cand_token
+        # A newer read (or skipping) drops this request if it wasn't sent yet.
+        self.queue.prefetch(self._make_line(name, text, hint),
+                            stale=lambda: tok != self._cand_token)
+
+    def _on_lines(self, lines: list, boxes: list | None = None, info=None):
+        self._advance_token += 1             # a new line cancels any pending advance
+        self._handle_reading(lines, boxes, info, auto_advance=True)
+
+    def _handle_reading(self, lines: list, boxes: list | None, info,
+                        auto_advance: bool = True) -> tuple[str, str]:
+        """A confirmed read (live area or Screenshot tab): learn from it, show it, count
+        it, put it in History and speak it. Returns (speaker, text)."""
+        name, text, _fixes = self._interpret(lines, boxes, info, count=True)
+        self._last_ocr_ms = info.get("ocr_ms") if isinstance(info, dict) else None
+        if not text:
+            return name, ""
+        name, hint = self._speaker_tag(name)
+        ocr_text = text
+        name, text, m = self._script_fix(name, text)
+        name = self._colour_fix(name, info, m)
+        self._line_source = "script" if m else "ocr"
+        self._line_fixed = bool(m) and text != ocr_text
+        if m:
+            self.playlog.mark_seen(self.game, m.line.id)
+        self._learn_from(name, text, info)
+        self._show_and_speak(name, text, auto_advance, hint)
+        return name, text
+
+    # ------------------------------------------------- text from the game
+    def _text_source(self, game: str | None = None) -> str:
+        return self.cfg.game_info(game or self.game).get("text_source", "auto")
+
+    def _script_fix(self, name: str, text: str):
+        """Swap an OCR read for the game script's exact line (and its speaker, when
+        the OCR couldn't read the name). Returns (name, text, match or None)."""
+        if (self._matcher is None or self._matcher_game != self.game
+                or self._text_source() == "ocr"):
+            return name, text, None
+        m = self._matcher.match(text, None if name == NARRATOR else name)
+        if m is None:
+            return name, text, None
+        known = self.cfg.characters(self.game)
+        if m.speaker_sure and (name == NARRATOR or name not in known):
+            if m.line.tag == "":
+                name = NARRATOR
+            elif m.speaker:
+                name = m.speaker
+        return name, m.text, m
+
+    def _colour_fix(self, name: str, info, m) -> str:
+        """Name colours: learn each speaker's, and use them to identify a name the OCR
+        garbled (only in games whose names really have different colours)."""
+        img = info.get("name_img") if isinstance(info, dict) else None
+        if img is None:
+            return name
+        chars = self.cfg.characters(self.game)
+        if name != NARRATOR and name not in chars and not (m and m.speaker_sure):
+            guess = name_colour.guess(chars, name_colour.measure(img))
+            if guess:
+                return guess
+        elif name in chars and name != NARRATOR:
+            name_colour.learn(chars[name], name_colour.measure(img))
+        return name
+
+    def _on_hook_line(self, who: str, text: str, line_id: str, extra=None):
+        """A line straight from the game (Ren'Py hook): exact text, and the speaker as
+        shown in the game's name box. A name that can't be right (the game gave none
+        usable, or it looks like program code) is read from the screen instead (OCR,
+        the last fallback)."""
+        if not self.ocr.running or self._auto_paused or self._text_source() != "auto":
+            applog.log("hook", f"ignored (not reading right now): {(who or '-').strip()} | "
+                               f"{applog.short(text, 60)!r}")
+            return
+        extra = extra if isinstance(extra, dict) else {}
+        name = (who or "").strip()
+        applog.log("hook", f"{line_id}: {name or '-'} | {applog.short(text, 70)!r}")
+        if extra.get("odd") or looks_wrong(name):
+            self._hook_name_by_ocr(text, line_id, extra)
+            return
+        self._learn_script_line(name, text, line_id)
+        self._speak_hook_line(name, text, line_id, extra)
+
+    def _learn_script_line(self, who: str, text: str, line_id: str):
+        """Remember what the game showed for names and [variables] its script leaves
+        open (only from the hook's exact lines, never from OCR), so lines of e.g. a
+        hero whose name the player typed can be prepared ahead too."""
+        if self._matcher is None or self._matcher_game != self.game:
+            return
+        lid = line_id[5:] if line_id.startswith("game/") else line_id
+        learned = getattr(self, "_learned", None)
+        if learned is None:
+            learned = self._learned = Learned()
+        try:
+            changed = learned.learn(self._matcher.script, lid, who, text)
+        except Exception as e:                       # never let a guess break reading
+            applog.warn("hook", f"couldn't learn from the line: {e}")
+            return
+        if changed:
+            gi = self.cfg.settings.games.get(self.game)
+            if gi is not None:
+                gi["script_learned"] = learned.to_dict()
+                self.cfg.save_soon()
+
+    def _speak_hook_line(self, name: str, text: str, line_id: str, extra: dict):
+        name, hint = self._speaker_tag(name)          # "X (thinking)" -> X, thought
+        if name and extra.get("dyn") and self.cfg.absorb_broken(self.game, name):
+            self._reload_characters()                 # a broken old record became `name`
+        self._advance_token += 1
+        self._line_source, self._line_fixed = "hook", False
+        lid = line_id[5:] if line_id.startswith("game/") else line_id
+        self.playlog.mark_seen(self.game, lid)
+        gi = self.cfg.settings.games.get(self.game)
+        if gi is not None and not gi.get("hook"):
+            gi["hook"] = True                 # re-installed by itself in a new version
+            self.cfg.save_soon()
+        self._show_and_speak(name or NARRATOR, text, True, hint)
+        if not (self.skip.skipping and self.cfg.settings.quiet_skip):
+            self._prefetch_next(lid)         # skipping: no guesses about the next line
+
+    AHEAD = 3              # script lines made ahead with "prepare ahead" on
+
+    def _prefetch_next(self, lid: str):
+        """Make the script's next lines while this one plays, so they're ready when the
+        player clicks. Only a guess (menus and jumps go elsewhere): the next line is made
+        in the background (after the line being read), the ones after it in quiet time,
+        and a new line drops whatever of the old guess wasn't sent yet."""
+        if self._matcher is None or self._matcher_game != self.game:
+            return
+        self._ahead_token += 1
+        tok = self._ahead_token
+        whole = self.cfg.settings.prepare_ahead
+        cur = lid
+        for i in range(self.AHEAD if whole else 1):
+            try:
+                nxt = self._matcher.script.next_line(cur)
+            except Exception:
+                return
+            if nxt is None:
+                return
+            cur = nxt.id
+            line = self._ahead_line(nxt)
+            if line is None:
+                continue
+            if not whole:
+                self.queue.prefetch(line, background=True,
+                                    stale=lambda t=tok: t != self._ahead_token)
+                continue
+            self.queue.prefetch(line, whole=True, tier="bg" if i == 0 else "idle",
+                                stale=lambda t=tok: t != self._ahead_token)
+            applog.log("speech", f"ahead +{i + 1} ({'next line' if i == 0 else 'quiet time'})"
+                                 f": {line.speaker} | {applog.short(line.text, 60)!r}")
+
+    def _ahead_line(self, nxt):
+        """The Line a script line would be spoken as, or None (a speaker or [variable]
+        the game hasn't shown yet, narration with the narrator off, a character not met
+        yet)."""
+        learned = getattr(self, "_learned", None) or Learned()
+        script = self._matcher.script
+        name = learned.speaker(script, nxt.tag) if nxt.tag else NARRATOR
+        if not name:                                       # a name the game sets later
+            return None
+        text = learned.fill(nxt.text)                      # [variables] seen before
+        if text is None:
+            return None
+        if name == NARRATOR and not self.cfg.settings.read_narrator:
+            return None
+        name, hint = self._speaker_tag(name)
+        if name not in self.cfg.characters(self.game) or self._not_read(name, text):
+            return None
+        return self._make_line(name, text, hint)
+
+    # ---- quiet time: voices made before they're needed ----
+    def _start_voice_prep(self):
+        """Make the main cast's voices (and the moods their lines use) in quiet time,
+        from the game's script. Characters not met yet are added to the Cast now, so
+        their voice is the one they'll speak with."""
+        s = self.cfg.settings
+        if not (s.prepare_ahead and self.bank.enabled() and self._matcher is not None
+                and self._matcher_game == self.game and getattr(self, "_vs_ok", False)):
+            return
+        if self.prep.running:
+            return
+        script, game = self._matcher.script, self.game
+
+        def work():                      # scanning the script takes a moment: not on the UI
+            try:
+                found = voice_prep.plan(script, self._speaker_tag, s.read_narrator)
+            except Exception as e:
+                applog.error("app", f"voice prep: couldn't read the cast: {e}")
+                return
+            try:
+                self.bridge.prep_plan.emit(game, found)
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, name="voice-plan", daemon=True).start()
+
+    def _on_prep_plan(self, game: str, found: list):
+        if game != self.game or not self.cfg.settings.prepare_ahead:
+            return
+        known = set(self.cfg.characters(game))
+        try:
+            seen = set(self.playlog.game(game).get("seen") or [])
+        except Exception:
+            seen = set()
+        skipped = [p.name for p in found if voice_prep.shown_as_someone_else(p, known, seen)]
+        found = [p for p in found if p.name not in skipped]
+        if skipped:
+            applog.log("app", "voice prep: skipping names the game shows differently "
+                              f"(already heard under another name): {', '.join(skipped)}")
+        added = [p.name for p in found if p.name not in known]
+        jobs: list = []
+        moods: list = []
+        for p in found:
+            rec = self.cfg.character(game, p.name)        # creates the main cast's records
+            if rec.get("voice_override"):
+                continue                                   # their own / a Windows voice
+            design = self.cfg.design(game, p.name)
+            jobs.append((p.name, design, ""))
+            if self.cfg.emotion_on(game, p.name):           # Emotion off: no mood voices
+                moods += [(p.name, design, m) for m in p.moods]
+        if added:
+            self.cfg.save()
+            self._reload_cast()
+            applog.log("app", f"voice prep: added the main cast to {game}'s Cast: "
+                              f"{', '.join(added)}")
+        self.prep.start(jobs + moods, game)
+
+    def _prepare_ahead_changed(self, on: bool):
+        self._ahead_token += 1                             # drop queued guesses
+        if on:
+            self._start_voice_prep()
+        else:
+            self.prep.stop()
+
+    def _speaker_tag(self, name: str) -> tuple[str, str]:
+        """A speaker name with a mood tag ("Zalton (thinking)", "Mika [whispering]") is
+        the base character, said in that mood. Names the user already has as a character
+        or alias stay as they are. Returns (speaker, mood hint)."""
+        if not name or name == NARRATOR:
+            return name, ""
+        chars = self.cfg.characters(self.game)
+        aliases = self.cfg.alias_map(self.game)          # old names of renamed characters
+        if name in chars:
+            return name, ""
+        if name.lower() in aliases:
+            return aliases[name.lower()], ""
+        base, hint = emotion.split_speaker_tag(name)
+        if base == name:
+            return name, ""
+        fx = emotion.tag_effect(name)                    # "(on the phone)" -> phone sound
+        if fx:
+            hint = f"{hint}+{fx}"
+        if base.lower() in aliases:
+            base = aliases[base.lower()]
+        elif base not in chars:
+            known = [k for k in chars if k != NARRATOR]
+            base = text_fixes.match_speaker(base, known + list(aliases))
+            base = aliases.get(base.lower(), base)
+        return base, hint
+
+    def _hook_name_by_ocr(self, text: str, line_id: str, extra: dict):
+        """Read the speaker's name from the name area on screen (background thread)."""
+        spec, opts = self.ocr.spec, self.ocr.opts
+        if not spec.name:
+            if not getattr(self, "_name_area_hint", False):
+                self._name_area_hint = True
+                self._status_msg("The game didn't give this speaker's name: set a name area "
+                                 "(F6) so VN Reader can read it from the screen", 8000)
+            self._speak_hook_line("", text, line_id, extra)
+            return
+
+        def job():
+            name = ""
+            try:
+                cap = Capturer()
+                try:
+                    _img, name_img = cap.grab_pair(spec)
+                finally:
+                    cap.close()
+                if name_img is not None:
+                    name = make_ocr(opts).read_name(name_img, opts) or ""
+            except Exception:
+                name = ""
+            try:
+                self.bridge.hook_named.emit(name, text, line_id, extra)
+            except RuntimeError:                      # the window closed meanwhile
+                pass
+        threading.Thread(target=job, name="hook-name", daemon=True).start()
+
+    def _on_hook_named(self, name: str, text: str, line_id: str, extra):
+        name = (name or "").strip()
+        if looks_wrong(name):
+            name = ""
+        if name:
+            known = [k for k in self.cfg.characters(self.game) if k != NARRATOR]
+            aliases = self.cfg.alias_map(self.game)
+            name = text_fixes.match_speaker(name, known + list(aliases)) or name
+        self._speak_hook_line(name, text, line_id, extra if isinstance(extra, dict) else {})
+
+    def _on_hook_live(self, live: bool):
+        self._hook_live = live
+        self._sync_ocr_pause()
+        if self.ocr.running and self._text_source() == "auto":
+            self._status_msg("Reading straight from the game (game hook)" if live else
+                             "The game hook stopped: reading the screen (OCR) again", 5000)
+
+    def _sync_ocr_pause(self):
+        """OCR rests while the game isn't in front, or while the game hook delivers."""
+        self.ocr.paused = self._auto_paused or (self._hook_live and
+                                                self._text_source() == "auto")
+        self._update_source_chip()
+
+    def _update_source_chip(self):
+        if not hasattr(self, "st_src"):
+            return
+        src = self._text_source()
+        if self._hook_live and src == "auto":
+            self.st_src.set("Text: game (live)", theme.OK)
+        elif self._matcher is not None and self._matcher_game == self.game and src != "ocr":
+            self.st_src.set("Text: script + OCR", theme.TEXT_2)
+        else:
+            self.st_src.set("Text: OCR", theme.TEXT_3)
+
+    def _learn_from(self, name: str, text: str, info):
+        """Word memory (made-up words seen in 3 lines are protected) and the dialogue
+        text colour (after 5 agreeing lines, used to clean up busy backgrounds)."""
+        s = self.cfg.settings
+        if iso_lang(s.ocr_language) == "en":
+            known = [k for k in self.cfg.characters(self.game)] + [name]
+            new = self.cfg.learn_words(self.game, ocr_filter.unknown_words(text, known))
+            if new and hasattr(self, "fixups"):
+                self.fixups.reload()
+        colour = info.get("colour") if isinstance(info, dict) else None
+        if colour and self.cfg.record_text_colour(self.game, colour):
+            self._apply_ocr_options()
+            if s.ocr_mode == "learn":
+                self._set_status("Learned this game's text colour: busy backgrounds are "
+                                 "now filtered out")
+
+    def _show_and_speak(self, name: str, text: str, auto_advance: bool = True,
+                        mood_hint: str = ""):
+        t0 = time.perf_counter()
+        self._line_source_was = self._line_source
+        self._mood_demo.clear()                       # a game line ends a mood demo
+        self.history.stop_playing()                   # ...and History's Play all
+        new = name not in self.cfg.characters(self.game)
+        rec = self.cfg.character(self.game, name)
+        design = self.cfg.design(self.game, name)
+        self._advance_ok = auto_advance      # screenshots never move the game on
+        skip = self._not_read(name, text, rec)
+        gap = self._line_gap_ms()
+        # Lines from the game go through skip detection (screenshots never skip).
+        verdict = self._skip_verdict((name, text, mood_hint)) if auto_advance else "speak"
+        uid = 0
+        spoken = verdict == "speak" and not skip
+        if spoken:
+            self._speak(name, text, mood_hint)   # first: the voice must not wait for the UI
+            uid = getattr(self, "_speaking_uid", 0)
+        how = "spoken" if spoken else ("skipped" if verdict != "speak" else "not read (rule)")
+        skipping = self.skip.skipping
+        self.cfg.count_line(self.game, name)
+        if self.clock is not None and auto_advance:
+            self.clock.line(text, self._line_source, new, self._line_fixed)
+        self._line_source, self._line_fixed = "ocr", False
+        if skipping and not new:
+            self._skip_seen.add(name)        # its Cast card is updated once skipping ends
+        else:
+            self.chars.ensure(name, rec, design)
+        if new:
+            self._seed_script_colours(name)
+            self.bank.prewarm(design)
+            self._refresh_recent()
+        if skipping:
+            self._ui_soon()                  # cast and stats: once a second while skipping
+        else:
+            self._reload_cast()
+            self._update_stats()
+        self.preview.set_name_on_top(name != NARRATOR)
+        self._show_line(name, text, rec, design, mood_hint)
+        mood = ""
+        if self.cfg.settings.expressive and not skipping and                 self.cfg.emotion_on(self.game, name):
+            mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
+                                 hint=mood_hint).mood
+        col = "" if name == NARRATOR else theme.char_colour(rec)
+        self._log_line(name, text, mood, theme.role_of(col) or col, skipping)
+        if skip and not skipping:
+            self._schedule_advance()         # not spoken: still move on
+        if not skipping and auto_advance:
+            n = int(self.cfg.settings.games.get(self.game, {}).get("lines", 0))
+            if n % 25 == 0:                  # milestones are round numbers: check now
+                self._check_milestones()
+        if not uid:
+            self._perf_uid = getattr(self, "_perf_uid", 0) - 1
+        fields = {"how": how, "ui": (time.perf_counter() - t0) * 1000,
+                  "queue": self.vs.queued, "prefetch": self.queue.prefetching,
+                  "dropped": self.queue.dropped,
+                  "emotion": self.cfg.emotion_on(self.game, name), "moods": emotion.runs}
+        if gap is not None:
+            fields["gap"] = gap
+        ocr_ms = getattr(self, "_last_ocr_ms", None)
+        if ocr_ms is not None and self._line_source_was == "ocr":
+            fields["ocr"] = ocr_ms
+        perf.line(uid or self._perf_uid, **fields)
+
+    def _not_read(self, name: str, text: str, rec: dict | None = None) -> bool:
+        """Skip rules: the narrator off, a muted character, a line too short."""
+        s = self.cfg.settings
+        if name == NARRATOR and not s.read_narrator:
+            return True
+        rec = rec if rec is not None else self.cfg.characters(self.game).get(name) or {}
+        if rec.get("muted"):
+            return True
+        n = int(s.skip_short or 0)
+        return bool(n and len(text.strip()) < n)
+
+    def _line_gap_ms(self):
+        now = time.perf_counter()
+        last, self._last_arrival = self._last_arrival, now
+        return None if last is None else (now - last) * 1000
+
+    def _skip_verdict(self, held) -> str:
+        """"speak" or "hold" for a line from the game (see SkipGate)."""
+        s = self.cfg.settings
+        self.skip.threshold_ms = max(100, int(s.skip_threshold_ms or 700))
+        v = self.skip.arrive(held)
+        if v == "enter":
+            # Skipping: stop the voice, drop requests not sent yet and every guess
+            # made ahead. Nothing new is made until a line stays on screen.
+            self.queue.stop()
+            self._ahead_token += 1
+            self._set_skipping(True)
+            perf.note(f"skipping started (lines < {self.skip.threshold_ms} ms apart)")
+        if v == "speak":
+            return "speak"
+        self._skip_timer.start(int(self.skip.due() * 1000) + 15)
+        return "hold" if s.quiet_skip else "speak"
+
+    def _skip_settle(self):
+        held = self.skip.settle()
+        if held is None:
+            if self.skip.skipping:
+                self._skip_timer.start(int(self.skip.due() * 1000) + 15)
+            return
+        self._set_skipping(False)
+        perf.note(f"skipping ended: {self.skip.skipped + 1} line(s) not spoken")
+        self._ui_refresh()
+        self._flush_rows()
+        if not self.cfg.settings.quiet_skip or not self.ocr.running:
+            return                               # it was spoken already / stopped
+        name, text, hint = held
+        if self._not_read(name, text):
+            self._schedule_advance()
+            return
+        self._speak(name, text, hint)
+        perf.line(self._speaking_uid, how="spoken", queue=self.vs.queued,
+                  prefetch=self.queue.prefetching, dropped=self.queue.dropped,
+                  emotion=self.cfg.emotion_on(self.game, name), moods=emotion.runs)
+
+    def _set_skipping(self, on: bool):
+        if hasattr(self, "skip_pill"):
+            self.skip_pill.setVisible(on)
+        if on:
+            self._status_msg("Skipping… (lines are logged, not read aloud)", 1500)
+
+    def _stop_skip(self):
+        self.skip.reset()
+        self._skip_timer.stop()
+        self._set_skipping(False)
+        self._ui_refresh()
+        self._flush_rows()
+
+    def _make_line(self, name: str, text: str, mood_hint: str = "") -> Line:
+        rec = self.cfg.character(self.game, name)
+        if self.cfg.settings.read_names and name != NARRATOR:
+            text = f"{name}. {text}"
+        mood, effect = emotion.split_hint(mood_hint)
+        self._line_uid = getattr(self, "_line_uid", 0) + 1
+        return Line(self.game, name, text, dict(rec), iso_lang(self.cfg.settings.ocr_language),
+                    self.cfg.design(self.game, name), mood,
+                    effect or rec.get("effect", ""), self._line_uid)
+
+    def _speak(self, name: str, text: str, mood_hint: str = ""):
+        if hasattr(self, "transcript"):
+            self.transcript.set_playing(name, text)   # the line being spoken is highlighted
+        line = self._make_line(name, text, mood_hint)
+        self._speaking_uid = line.uid             # the now-playing card follows this line
+        latency.speak(line.text)
+        self.queue.say(line)

@@ -88,7 +88,7 @@ def test_themed_dialogs_return_values(win, app):
 
 
 def test_rename_through_the_ui(win, app, monkeypatch):
-    from app.ui import main_window
+    from app.ui.window import voices as main_window
     win._handle_reading(["PRESENTER", "Welcome back, everyone!"], None, None, False)
     monkeypatch.setattr(main_window, "prompt", lambda *a, **k: ("Presenter", True))
     win._rename_character("PRESENTER")

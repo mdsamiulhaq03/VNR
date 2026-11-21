@@ -107,7 +107,7 @@ def test_new_version_folder_keeps_everything(win, app, tmp_path, monkeypatch):
     new = _renpy_game(tmp_path / "StudioHearts-0.6-pc", "StudioHearts-0.6.exe")
     monkeypatch.setattr("app.ui.main_window.QFileDialog.getExistingDirectory",
                         lambda *a, **k: str(new))
-    monkeypatch.setattr("app.ui.main_window.confirm", lambda *a, **k: False)
+    monkeypatch.setattr("app.ui.window.games.confirm", lambda *a, **k: False)
     win._game_folder_dialog(g)
 
     info = win.cfg.game_info(g)
@@ -133,7 +133,7 @@ def test_running_new_version_is_recognised(win, tmp_path, monkeypatch):
     shutil.rmtree(old)
     new = _renpy_game(tmp_path / "v2", "Hearts-2.0.exe", title="Hearts")
     asked = []
-    monkeypatch.setattr("app.ui.main_window.confirm",
+    monkeypatch.setattr("app.ui.window.games.confirm",
                         lambda *a, **k: asked.append(a) or True)
     # Same Ren'Py title, old copy gone: moved over without a question.
     assert win._version_of(str(new), "Hearts-2.0.exe", "Hearts") == g
@@ -151,10 +151,10 @@ def test_a_guess_asks_first(win, tmp_path, monkeypatch):
     new = tmp_path / "v2"
     new.mkdir()
     (new / "Moon-2.0.exe").write_bytes(b"MZ")
-    monkeypatch.setattr("app.ui.main_window.confirm", lambda *a, **k: False)
+    monkeypatch.setattr("app.ui.window.games.confirm", lambda *a, **k: False)
     assert win._version_of(str(new), "Moon-2.0.exe", "") == ""     # said no: a new game
     assert win.cfg.game_info(g)["exe"] == "Moon-1.0.exe"
-    monkeypatch.setattr("app.ui.main_window.confirm", lambda *a, **k: True)
+    monkeypatch.setattr("app.ui.window.games.confirm", lambda *a, **k: True)
     assert win._version_of(str(new), "Moon-2.0.exe", "") == g
     assert win.cfg.game_info(g)["exe"] == "Moon-2.0.exe"
 

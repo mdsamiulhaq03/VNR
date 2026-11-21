@@ -198,7 +198,7 @@ def test_cast_selects_a_character_on_load(win, app):  # noqa: F811
 
 
 def test_reassign_voices_asks_first(win, app, monkeypatch):  # noqa: F811
-    from app.ui import main_window as mw
+    from app.ui.window import voices as mw
     win.cfg.character(win.game, "Mila")
     before = dict(win.cfg.characters(win.game)["Mila"])
     asked = []
@@ -244,7 +244,7 @@ def test_voice_picker_keyboard_and_selection(win, app):  # noqa: F811
 
 
 def test_voice_status_badges_and_destructive_confirms(win, app, monkeypatch):  # noqa: F811
-    from app.ui import main_window as mw
+    from app.ui.window import voices as mw
     st = win._preset_status()
     assert set(st.values()) <= {"ready", "making", "failed", ""}
     asked = []

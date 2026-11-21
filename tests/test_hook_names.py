@@ -80,8 +80,8 @@ def test_wrong_name_is_read_from_the_screen(win, app, monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr("app.ui.main_window.Capturer", FakeCap)
-    monkeypatch.setattr("app.ui.main_window.make_ocr", lambda opts: FakeOcr())
+    monkeypatch.setattr("app.ui.window.reading.Capturer", FakeCap)
+    monkeypatch.setattr("app.ui.window.reading.make_ocr", lambda opts: FakeOcr())
     orig = win._on_hook_named
     monkeypatch.setattr(win, "_on_hook_named",
                         lambda *a: (orig(*a), done.set()))

@@ -139,7 +139,7 @@ def test_rename_game_moves_everything(win, app, monkeypatch):
     c = PlayClock(win.playlog, "Old Name", now=time.time() - 100)
     c.session.seconds = 60
     c.flush()
-    monkeypatch.setattr("app.ui.main_window.prompt", lambda *a, **k: ("New Name", True))
+    monkeypatch.setattr("app.ui.window.games.prompt", lambda *a, **k: ("New Name", True))
     win._rename_game()
     assert win.game == "New Name" and "Old Name" not in win.cfg.settings.games
     assert win.cfg.characters("New Name")["Mila"]["lines"] == 3
@@ -148,7 +148,7 @@ def test_rename_game_moves_everything(win, app, monkeypatch):
 
 
 def test_delete_another_game_from_games_page(win, app, monkeypatch):
-    monkeypatch.setattr("app.ui.main_window.confirm", lambda *a, **k: True)
+    monkeypatch.setattr("app.ui.window.games.confirm", lambda *a, **k: True)
     keep = win.game
     win.cfg.character("Unwanted", "Bob")["lines"] = 2
     win.cfg.touch_game("Unwanted", "unwanted.exe", "Unwanted")
