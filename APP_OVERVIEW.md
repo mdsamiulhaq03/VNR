@@ -1,0 +1,1110 @@
+# VN Reader: complete technical overview
+
+This document describes the whole VN Reader codebase so that someone (or an AI agent)
+who has never seen it can work on it. It covers what the app does, how the pieces fit,
+every module, the data on disk, the threading model, the conventions and the traps.
+
+Snapshot: branch `ui-redesign`, November 2026. Last commit `7e9fa72` ("Command palette,
+focus mode, line quick actions, Quotes, fix-up regex, data tools, game stats"). The
+working tree also has uncommitted work on **game versions** (relinking a game to a new
+folder or .exe, merging two game entries, automatic backups); see section 17.
+
+---
+
+## 1. What the app is
+
+VN Reader is a **Windows desktop app** (Python + PySide6/Qt 6) that **reads visual novel
+dialogue aloud**, with a **separate AI voice for every character**.
+
+The loop:
+
+1. **Get the text.** One of three ways:
+   - **Screen OCR** (works with any game): the user marks a *dialogue area* and an
+     optional *name area* on the game window; the app watches those areas, waits until
+     the text stops changing, OCRs it twice and only uses it when both reads agree.
+   - **Ren'Py script files**: for Ren'Py games, the app parses the game's `.rpy` files
+     (also inside `.rpa` archives) and swaps each OCR read for the exact script line and
+     speaker.
+   - **Ren'Py game hook**: an optional file `game/zz_vnreader_hook.rpy` that the app
+     installs into the game. It sends every line (exact text and speaker) over UDP to
+     `127.0.0.1:47811` the moment it is shown. No OCR needed.
+2. **Work out the speaker.** From the name area, the top line of the dialogue area, the
+   script, or the hook. Name tags like `Zalton (thinking)` become a mood, not a new
+   character. Misread names are matched to known ones.
+3. **Give every character a voice.** New characters get a gender guess and an unused
+   voice preset (60 built-in presets in 12 categories). Each voice is turned into a
+   stable **VoiceStudio clone profile** so it sounds the same on every sentence.
+4. **Work out the emotion.** Stage directions (`*whispers*`), hearts, `~`, stutters,
+   capitals, moans and name tags pick a mood. The mood selects an emotional *variant*
+   clone of the voice (seductive, aroused, whisper, happy, sad, angry), a speed change,
+   punctuation shaping and VoiceStudio expression tags (`[laughter]`, `[sigh]`).
+   Directions are never read aloud.
+5. **Speak it.** Sentence by sentence through VoiceStudio (a local TTS server, HTTP API
+   at `http://127.0.0.1:3900`), with Windows SAPI voices as a fallback. A newer line
+   always interrupts the older one. Next lines are prepared ahead of time.
+6. **Optionally advance the game** (auto-advance: press Enter/Space/Ctrl or click).
+
+Everything runs locally. Nothing is sent to the internet.
+
+The content is **adult-oriented**: the presets, mood scripts, moan detection and word
+lists include sexual vocabulary on purpose (these games are commonly adult VNs). Ages are
+always adult (`ADULT_AGES`); never introduce child or teen voices.
+
+---
+
+## 2. Tech stack
+
+| Area | Used |
+|---|---|
+| Language | Python 3.11 to 3.13 (the `.venv` and build use `py -3.13`) |
+| UI | PySide6 (Qt 6), Lucide SVG icons (`assets/icons/`), Inter and Geist fonts (`assets/fonts/`) |
+| Voices | VoiceStudio (separate local app, AGPL, OmniVoice engine by default) over HTTP; Windows SAPI via `comtypes` as fallback |
+| OCR | PaddleOCR PP-OCRv6 *small* models via `rapidocr` + `onnxruntime-directml` (GPU optional); Windows.Media.Ocr via `winocr` |
+| Capture | `mss` (screen grabs), Win32/DWM via `ctypes` (`PrintWindow` background capture) |
+| Audio | `sounddevice` (one low-latency output stream), `soundfile`, NumPy |
+| Text | `pyspellchecker` (OCR spell-fix), `gender-guesser` (name to gender) |
+| Packaging | PyInstaller single-file exe (`vn_reader.spec`, `build_exe.bat`) |
+| Tests | pytest, 333 test functions in `tests/`; they open real (invisible) Qt windows and need Windows |
+
+`requirements.txt`: PySide6, requests, numpy, sounddevice, soundfile, mss, Pillow, winocr,
+comtypes, gender-guesser, pyspellchecker, rapidocr, onnxruntime-directml.
+`requirements-dev.txt`: pyinstaller, pytest.
+
+Platform: **Windows only** (Win32 APIs, DWM, Windows OCR, SAPI, `RegisterHotKey`).
+
+---
+
+## 3. Running, testing, building
+
+```bat
+:: run from source (first run creates .venv and installs requirements)
+"VN Reader.bat"
+:: or
+.venv\Scripts\python main.py
+
+:: tests
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest -q
+
+:: build dist\VN Reader.exe
+build_exe.bat
+"dist\VN Reader.exe" --selftest result.txt     :: checks OCR, fonts, icons, presets, SAPI, VoiceStudio
+```
+
+Environment variables (all optional; `tests/conftest.py` sets them):
+
+| Variable | Effect |
+|---|---|
+| `VNR_HOOK_PORT` | UDP port for the Ren'Py hook listener (`0` = any free port; tests use this) |
+| `VNR_NO_AUTOSTART` | Never launch VoiceStudio automatically |
+| `VNR_NO_SETUP_GUIDE` | Don't open the first-launch setup guide |
+| `QT_SCALE_FACTOR` | Set by `main.py` from `settings.ui_scale` unless already set |
+
+`conftest.py` also sets `applog.to_file = False` so tests never write to the user's log.
+
+### `main.py`
+
+- `main()`: installs `applog` (crash/warning capture), loads `Config`, applies
+  `ui_scale` through `QT_SCALE_FACTOR`, sets the Windows AppUserModelID
+  `"VNReader.App"` (own taskbar icon), creates `QApplication`, loads the icon, calls
+  `theme.set_prefs(...)` then `theme.apply(app, s.theme)` **before** any window (no flash
+  of the wrong theme), then shows `MainWindow(cfg)`.
+- `selftest(out_path)`: `--selftest out.txt` runs a non-UI smoke test of the packaged
+  exe (Windows OCR, PaddleOCR, name split, screenshot dialogue finder, presets, OCR
+  filter, emotion tags, SAPI synthesis, VoiceStudio if online, audio devices) and writes
+  the results to a file. Exit code 0/1.
+
+### PyInstaller (`vn_reader.spec`)
+
+Collects `winrt`, `winocr`, `sounddevice`, `soundfile`, `gender_guesser`, `spellchecker`,
+`comtypes`, `rapidocr`, `onnxruntime`, `omegaconf`, `pyclipper`, `shapely`. Only the two
+ONNX models the app uses are bundled: `PP-OCRv6_det_small.onnx` and
+`PP-OCRv6_rec_small.onnx`. Bundles `assets/vnr.ico`, `assets/vnr.png`, `assets/fonts`,
+`assets/icons`. `console=False`, `upx=False`. At run time, assets are found through
+`sys._MEIPASS` (see `theme.asset_dir`, `main_window.asset_path`, `paddle_ocr._models_dir`).
+
+---
+
+## 4. Repository map
+
+```text
+main.py                     entry point + --selftest
+VN Reader.bat               run from source (creates .venv on first run)
+build_exe.bat, vn_reader.spec   PyInstaller build
+requirements*.txt
+README.md                   user-facing readme (features, hotkeys, troubleshooting)
+app/
+  config.py                 Settings dataclass, Config (load/migrate/save), per-game records
+  presets.py                60 built-in voice presets, 12 categories, roles, sample lines
+  voices.py                 gender guessing, effective design, instruct string, voice key,
+                            preset picking, "Younger X" age variants
+  voice_bank.py             one VoiceStudio clone per design (+ emotional variants)
+  voice_prep.py             makes the main cast's voices ahead, in quiet time
+  emotion.py                stage directions, moods, speaker-name tags, expression tags
+  speech_queue.py           the speech worker: Line, chunking, prefetch, cache, fallback
+  skip_gate.py              detects the player skipping (lines arriving too fast)
+  text_clean.py             cleaning text for TTS, sentence splitting, looks_wrong(name)
+  text_fixes.py             user fix-up rules (plain/regex), fuzzy speaker matching
+  name_split.py             splitting the speaker name off the top OCR line
+  name_colour.py            identifying speakers by the colour of their name
+  audio_qa.py               pitch/voicing analysis to reject bad reference clips
+  playtime.py               PlayClock, PlayLog (playlog.json), stats, streaks, milestones
+  latency.py                per-line timing trace -> latency.log
+  perf.py                   per-line performance entries -> applog "perf"
+  applog.py                 in-memory ring buffer + vnreader.log writer
+  backup.py                 zip backup/restore of settings.json + playlog.json, auto-backups
+  export.py                 History export as txt / md / srt
+  hotkeys.py                global hotkeys via RegisterHotKey
+  winapi.py                 Win32/DWM helpers: windows, capture, input, overlays
+  vs_launcher.py            starts VoiceStudio.exe when it isn't running
+  audio/
+    player.py               gapless chunk player (one sounddevice stream), sentence tags
+    effects.py              phone / radio sound effects (numpy FFT band-pass)
+    split.py                cut one audio clip back into sentences at pauses
+  tts/
+    base.py                 TTSEngine ABC, TTSError, TTSCancelled
+    voicestudio.py          VoiceStudio HTTP client, one-request-at-a-time tiered queue
+    sapi_fallback.py        Windows SAPI voices with pitch per character
+  sources/
+    capture.py              CaptureSpec, Capturer (screen or window-relative), fractions
+    ocr_source.py           OcrSource (polling loop), WindowsOcr, OcrOptions, Reading, helpers
+    paddle_ocr.py           PaddleOcr (RapidOCR + ONNX Runtime, DirectML GPU)
+    preprocess.py           Otsu / colour masks, upscaling, change signature
+    ocr_filter.py           drop menu/junk lines, repair OCR misreads, spell-fix, word scores
+    screenshot_reader.py    find name + dialogue in a whole screenshot
+    hook_source.py          UDP listener for the Ren'Py hook
+  game_scripts/
+    detect.py               engine detection, exe discovery, exe_stem/best_exe, Ren'Py title
+    renpy_script.py         .rpy parser, Script, Matcher (OCR read -> script line)
+    rpa.py                  safe .rpa archive reader (restricted unpickler)
+    renpy_hook.py           the hook template, install/uninstall/version
+  ui/
+    main_window.py          MainWindow: owns everything, the Read page, all glue (4,130 lines)
+    shell.py                Sidebar, Page, FadeStack, StatusSegment, TabsAdapter
+    theme.py                design tokens, light/dark palettes, QSS, icons, fonts
+    components.py           buttons, dialogs/sheets, avatars, banners, layouts, switches
+    dashboard.py            Read-page widgets: transcript, preview, cast list, toast, meter
+    characters_view.py      Cast page
+    presets_view.py         Voices page
+    voice_picker.py         grouped voice picker dialog
+    fixups_view.py          Fix-ups page (rules + game word memory)
+    history_view.py         History page (sessions, Quotes/bookmarks, export, play all)
+    games_view.py           Games page (library, play time charts, records, notes)
+    screenshot_view.py      Screenshot page (drop/paste an image, it's read aloud)
+    settings_view.py        Settings page (9 sections)
+    logs_view.py            Settings -> Logs live viewer
+    setup_wizard.py         first-launch 4-step guide
+    region_picker.py        full-screen overlay to drag a rectangle
+    chat_head.py            floating "bubble" control over the game
+    mini_player.py          floating mini-player strip over the game
+    command_palette.py      Ctrl+K command palette
+    shortcuts.py            F1 shortcuts sheet
+    tray.py                 system tray icon
+assets/                     icons (Lucide SVG), fonts, vnr.ico/png
+docs/screenshots/           README images
+tests/                      pytest suite (see section 15)
+tools/                      check_voices.py (tune preset seeds), emotion_demo.py, make_icon.py
+```
+
+---
+
+## 5. Architecture and threading
+
+`MainWindow` (in `app/ui/main_window.py`) is the composition root and the glue. It
+creates and owns every service:
+
+```text
+MainWindow
+ ├─ cfg: Config                    settings.json, per-game records (thread-safe RLock)
+ ├─ player: Player                 audio output (sounddevice callback thread)
+ ├─ vs: VoiceStudioEngine          HTTP client, tiered one-at-a-time queue
+ ├─ sapi: SapiEngine               Windows voices
+ ├─ vs_starter: AutoStarter        launches VoiceStudio.exe
+ ├─ bank: VoiceBank                design -> clone profile id (+ mood variants)
+ ├─ prep: VoicePrep                quiet-time voice making for the main cast
+ ├─ queue: SpeechQueue             "speech" worker thread
+ ├─ ocr: OcrSource                 "ocr" polling thread
+ ├─ hook: HookSource               "hook" UDP thread
+ ├─ playlog: PlayLog, clock: PlayClock
+ ├─ skip: SkipGate
+ ├─ hotkeys: HotkeyManager
+ ├─ tray, chat_head / mini player
+ └─ pages: Read, Screenshot, Cast, Voices, Fix-ups, History, Games, Settings
+```
+
+**Threads.** The UI thread runs Qt. Background threads: `ocr` (capture + OCR loop),
+`speech` (SpeechQueue worker), per-request helper threads (`_abandonable`), `prefetch`
+threads, `hook` (UDP), `cfg-save` (debounced settings writer), `latency-log` and the
+applog writer, `vs-health` refresh, `script` (parse a game's scripts), `voice-plan`,
+`screenshot`, `hook-name`, `warm-ocr`, and VoiceBank/VoicePrep workers.
+
+**Thread to UI** always goes through `Bridge(QObject)` signals (queued connections):
+`lines`, `candidate`, `preview`, `status`, `tags`, `line_done`, `voices`, `health`,
+`voice_ready`, `shot`, `detected`, `moods_ready`, `latency`, `hook_line`, `hook_named`,
+`hook_live`, `script_ready`, `prep_plan`. Background code must never touch widgets
+directly. Emitting after the window closed raises `RuntimeError`; callers catch it.
+
+**The UI thread must never block on the network.** Use
+`VoiceStudioEngine.available_nowait()` from UI code (it refreshes in the background);
+`available()` can do a 2 s `/health` request.
+
+**Timers in MainWindow:** health check every 5 s, `_update_speaking` every 200 ms
+(now-playing highlight), `_check_away` every 250 ms (pause when the game isn't in front,
+ticks the play clock), the UI-stall watchdog every 100 ms (logs stalls > 250 ms), plus
+single-shot timers for skip settling, batched transcript rows (500 ms) and UI refresh
+while skipping (1 s).
+
+---
+
+## 6. End-to-end line pipelines
+
+### 6.1 Screen OCR path
+
+```text
+OcrSource._run (ocr thread, every 80 ms)
+  Capturer.grab_pair(spec)           one frame -> (dialogue img, name img)
+  preprocess.signature(...)          96x24 fingerprint; identical pixels skip the work
+  wait one still frame (max SETTLE=0.3 s if the area keeps moving)
+  ocr.read_dialogue(img, opts)       -> Reading (lines, boxes, top_styled)
+  ocr.read_name(name_img, opts)      if a name area is set
+  first read  -> candidate  -> on_candidate  (Bridge.candidate -> prefetch the voice)
+  second read agrees (or same pixels) and >= DEBOUNCE 0.15 s later
+              -> on_lines(first read's lines, boxes, {name, styled, colour, name_img, ocr_ms})
+MainWindow._on_lines -> _handle_reading
+  _interpret()      fix-up rules, clean(), name split or name area, spell/repair, alias map,
+                    fuzzy match to known speakers  -> (speaker or NARRATOR, text, fixes)
+  _speaker_tag()    "X (whispering)" -> ("X", "whisper"); "(on the phone)" -> "+phone"
+  _script_fix()     Matcher swaps in the exact script line (+ speaker if OCR had none)
+  _colour_fix()     guess a garbled name from the name's colour / learn colours
+  _learn_from()     word memory + learned dialogue text colour
+  _show_and_speak() (below)
+```
+
+Important details of the OCR loop:
+- Only the **dialogue area** decides "something changed" (name boxes are often
+  see-through over animated scenes).
+- The **first** read is passed on, not the second: the voice for the first read is
+  already being made (the second read often differs by one letter).
+- `_still_typing()` treats growing text (typewriter effect) as not yet confirmed.
+- The same `(name, text)` as the last spoken line is ignored (`_same_line`, 0.9
+  SequenceMatcher ratio, a different speaker is always a new line).
+- `paused` (game not in front, or the hook is live in `auto` mode) skips capture.
+- The OCR engine is rebuilt live when `engine`/`lang`/`gpu` change in Settings.
+- `WindowLost` (the game closed) keeps waiting and reports when it comes back.
+
+### 6.2 Ren'Py hook path
+
+```text
+game: zz_vnreader_hook.rpy -> UDP JSON {"t":"say","who","what","id":"file:line","how","odd","dyn"}
+                              and heartbeat {"t":"hb","v":2,"game":config.name} every 1 s
+HookSource.feed -> Bridge.hook_line -> MainWindow._on_hook_line
+  ignored unless reading is on, not auto-paused, and text_source == "auto"
+  name looks wrong (code, placeholder) or "odd" -> _hook_name_by_ocr (read the name area)
+  _speak_hook_line: _speaker_tag, absorb_broken (old "<function ...>" records), mark_seen,
+                    _show_and_speak, then _prefetch_next(line id)
+```
+
+The hook counts as **live** for 3 s after its last packet (`LIVE_FOR`). While live and
+the game's `text_source` is `auto`, OCR pauses (`_sync_ocr_pause`). Duplicate ids (Ren'Py
+`{w}` pauses resend the line) are dropped.
+
+### 6.3 Screenshot path
+
+Screenshot page: drop/paste an image -> `_read_screenshot` (thread) ->
+`screenshot_reader.find_dialogue` (saved areas when the image has the game window's
+aspect ratio within 2%, else auto-detect the biggest text block in the lower part of the
+screen, with a short line just above it as the name) -> `Bridge.shot` -> `_on_shot` ->
+`_handle_reading(..., auto_advance=False)`. Screenshots never skip and never advance the
+game.
+
+### 6.4 `_show_and_speak(name, text, auto_advance, mood_hint)`
+
+The common end of every path:
+1. Creates the character if new (`cfg.character`), gets the effective design.
+2. `_not_read()`: narrator off, character muted, or line shorter than `skip_short`.
+3. `_skip_verdict()` through `SkipGate` (game lines only).
+4. If spoken: `_speak()` **first** (the voice must not wait for the UI), which builds a
+   `Line` via `_make_line()` (prepends "Name." when `read_names`; splits the hint into
+   mood and effect; character `effect` as fallback) and calls `queue.say(line)`.
+5. Counts the line (`cfg.count_line`, `clock.line`), updates the Cast card (deferred
+   while skipping), prewarms a new character's voice, refreshes the cast list and stats,
+   shows the line, logs it to Transcript and History (batched while skipping), schedules
+   auto-advance for unspoken lines, checks milestones every 25 lines, writes a perf
+   entry.
+
+### 6.5 Skipping (`app/skip_gate.py`)
+
+A line arriving less than `skip_threshold_ms` (default 700 ms) after the previous one
+starts "skipping". `arrive()` returns `"speak"`, `"enter"` (stop the voice, cancel
+prefetches, bump `_ahead_token`, show the skip pill) or `"hold"`. While skipping, lines
+are only shown and logged. A timer calls `settle()`; the first line that stays on screen
+for the threshold ends skipping and is spoken (`quiet_skip`). Pure logic with an
+injectable clock (fully unit-tested).
+
+### 6.6 Auto-advance
+
+`queue.on_done` -> `Bridge.line_done` -> `_schedule_advance()`: after `advance_delay`
+seconds (default 0.8), if still the same line (`_advance_token`), `winapi.send_advance()`
+presses Enter/Space/Ctrl (real `keybd_event` when the game is in front, `PostMessage`
+otherwise) or posts a click in the middle of the dialogue area. Never while paused.
+
+### 6.7 Away pause
+
+`_check_away` (250 ms): if `pause_when_away` and the foreground app is not the game's exe
+(VN Reader's own windows and "nothing" don't count, see `winapi.is_away`), pause the voice
+and the OCR; resume when the game is back, keeping a pause the user made by hand. The
+play clock only counts while reading is on, the game is in front and the voice isn't
+paused.
+
+---
+
+## 7. Speech engine
+
+### 7.1 `SpeechQueue` (`app/speech_queue.py`)
+
+`Line` dataclass: `game, speaker, text, char (record copy), language (ISO 639-1),
+design (effective design), mood_hint, effect ("phone"/"radio"/""), uid`.
+
+- `say(line)`: newest line wins. Bumps `_gen`, replaces `_pending`, stops the player.
+- `stop()`, `replay()`, `shutdown()`, `clear_cache()`, `cancel_prefetch()` (new epoch).
+- Worker `_run()`:
+  1. `direct(line)` -> `emotion.Directed` (or `emotion.plain` when emotion is off).
+     Nothing spoken (only directions) -> just signal done.
+  2. Speed = user speed x mood speed x character speed (`char["speed"]`, 0.5..2).
+  3. Profile id: `bank.cached(design)`, else `bank.get_profile(design)` (blocks once,
+     10-20 s, status "Preparing X's voice (first time only)"), abandonable.
+  4. `_variant()`: the emotional clone for the mood if ready (else the base clone; the
+     variant is built in the background for next time).
+  5. `attempts()`: ordered plan. User `voice_override` `"vs:<id>"` or `"sapi:<name>"`
+     wins; else `[clone profile, "default" voice with instruct+seed design, SAPI voice
+     of the same gender with pitch]`.
+  6. `split_sentences()` then `chunks()`: the first sentence alone (merged with the next
+     while shorter than `FIRST_MIN`=25 chars), the rest in as few requests as possible
+     (`CHUNK_MAX`=280 chars). Reason: OmniVoice costs about the same per request
+     regardless of length (measured "Yes." 2.7 s, four sentences 3.2 s).
+  7. The first chunk uses `quick_steps()` diffusion steps (quick start); the rest use the
+     quality setting.
+  8. Each chunk's audio goes to the player tagged `(uid, sentence index, count)`; a
+     multi-sentence chunk is cut at pauses (`player.enqueue_parts` -> `audio/split.py`)
+     so the UI can highlight the sentence being heard.
+  9. Effect (`effects.get(line.effect)`) and character volume are applied at enqueue;
+     the cache keeps clean audio.
+  10. `_wait_played()` then `on_done(line)`.
+- `_abandonable(fn, gen, cancel)`: runs fn in a helper thread; stops waiting as soon as
+  a newer line arrives. With `cancel=True`, requests not yet sent are dropped
+  (`TTSCancelled` via `vs.cancel_when`).
+- **Cache**: `OrderedDict` keyed by `(engine, voice, sorted opts, speed rounded, text)`,
+  LRU by count (`cache_size` 256) and bytes (`cache_budget`, default 24 MB from
+  `audio_cache_mb`). `_inflight` events dedupe identical requests: a line that needs a
+  request already being prefetched waits for it (`"waited for prefetch"`), and marks it
+  `_wanted` so a queued prefetch is promoted to line priority.
+- **Prefetch** `prefetch(line, background, whole, stale, tier)`: builds exactly the same
+  requests `_run` would send (same text, tags and steps, so the cache key matches). Skips
+  SAPI voices and voices not yet made. Max 6 live prefetch threads (`MAX_PREFETCH`)
+  except `tier="line"`. Tiers: `""` (line priority, used for OCR candidates), `"bg"`
+  (next line) and `"idle"` (quiet time). A prefetch is dropped unsent when its epoch is
+  old, the queue stopped, or `stale()` is true, unless a line is waiting for it.
+- Hooks set by MainWindow: `expressive`, `emotion_on(line)`, `emotion_voices`,
+  `vocalize`, `strength`, `quick_steps`, `on_done`, `on_timing`, `expression_tags`
+  (filled from VoiceStudio's `/engines/tts` at startup).
+
+### 7.2 `VoiceStudioEngine` (`app/tts/voicestudio.py`)
+
+VoiceStudio does **one request at a time** and answers HTTP 429 to anything sent
+meanwhile. So the client serializes requests itself with a condition variable and three
+priority tiers:
+
+| Tier | Used for | Rank |
+|---|---|---|
+| `line` | the line being read (default) | 0 |
+| `bg` | the next line (`with vs.background(urgent=...)`) | 1 |
+| `idle` | voices and lines further ahead; only when nothing else waits and `idle_ok()` | 2 |
+
+A bg/idle request whose `urgent()` turns true (a line now waits for it) ranks 0. The tier
+is thread-local (context managers `background()`, `idle()`, `cancel_when(stale)`).
+`_post()` retries 429 for 30 s (line) or 120 s (background).
+
+Endpoints used:
+- `GET /health` (cached 10 s when OK, 3 s when down; fills `info` with engine/device).
+- `POST /v1/audio/speech` JSON `{model:"tts-1", input, voice, response_format:"wav",
+  speed?, instruct?, seed?, language?, num_step?}`. `voice` is a profile id or
+  `"default"` (then `instruct` + `seed` design the voice).
+- `GET /profiles`, `POST /profiles` (multipart clone: `name, kind:"clone", ref_text,
+  language` + `ref_audio` WAV; or `kind:"design"`), `DELETE /profiles/{id}`.
+- `GET /engines/tts` (expression tags of the active backend), `POST /design/describe`.
+
+`num_step` (diffusion steps) comes from the quality setting:
+`QUALITY_STEPS = {"fast": 6, "balanced": 12, "best": None}` (None = server default) and
+`QUICK_STEPS = 16` for the first sentence on Best (about 1.7 s instead of 3 s). Measured
+on the user's RTX 3060 Ti: Instant ~1 s, Balanced ~1.5 s, Best ~3 s per sentence.
+
+Errors: `TTSError`; `is_temporary(err)` is true for 429, 503 and unreachable (retry
+later, don't mark a voice as failed). `TTSCancelled` = dropped before sending.
+
+### 7.3 `SapiEngine` (`app/tts/sapi_fallback.py`)
+
+Windows voices via COM (`SAPI.SpVoice` to a temp WAV). `voice_for_gender(gender, seed)`
+picks one by gender; `pitch_for(rec)` maps the pitch tag to SAPI pitch (-6..6) plus a
+seed jitter so same-tag characters differ. Voice ids are `"sapi:<description>"`.
+Expression tags are stripped before SAPI speaks.
+
+### 7.4 `Player` (`app/audio/player.py`)
+
+One `sounddevice.OutputStream` (mono float32, low latency). Chunks are queued and played
+back to back without gaps; each chunk carries a tag. `current()` returns
+`(tag, progress)`. `stop()` drops everything; `paused` outputs silence; `volume` is live;
+`level` (RMS) drives meters; `on_start` fires when sound starts after silence (used for
+latency). Audio is resampled to the stream's rate with linear interpolation.
+
+### 7.5 Effects and splitting
+
+`audio/effects.py`: `phone` (300-3400 Hz band-pass + tanh crunch) and `radio`
+(500-3000 Hz, more crunch, a little hiss). Pure numpy FFT with cosine edges.
+`audio/split.py`: `split_at_pauses(data, sr, weights)` cuts one clip into sentences at
+the quietest 20 ms frame near each expected cut (by text-length share).
+
+### 7.6 VoiceStudio auto-start (`app/vs_launcher.py`)
+
+Only for a local URL. Finds `VoiceStudio.exe` (Settings path, else
+`%LOCALAPPDATA%\Programs\VoiceStudio\VoiceStudio.exe`), checks `tasklist`, launches it
+detached. At most once per 90 s; "timed out" after 120 s. Returns a status string
+(`started`, `running`, `recent`, `not-local`, `not-found`, `off`, `failed`). Triggered at
+launch and when reading starts. The status light in the status bar shows
+ready / making a voice / starting / offline.
+
+---
+
+## 8. Voices
+
+### 8.1 Character record (`settings.voices[game][name]`)
+
+```jsonc
+{
+  "gender": "female" | "male" | "unknown",
+  "gender_auto": true,          // false once the user picked it
+  "preset": "f-sakura",         // preset id, "" = custom design below
+  "accent": "",                 // per-character accent on top of the preset
+  "age_override": "",           // per-character age
+  "pitch_override": "",         // e.g. "Younger X" one step higher
+  "age", "pitch", "style", "vibe", "seed",   // custom design (used when preset == "")
+  "voice_override": "",         // "vs:<profile id>" | "sapi:<voice>" chosen by the user
+  "role": "girlfriend",         // optional, steers preset choice
+  "variant_of": "Zalton",       // "Younger Zalton" records
+  "aliases": ["Zalt0n"],        // old names (renames/merges) still mapped to this one
+  "lines": 123, "first_seen": ts, "last_seen": ts,
+  "muted": false, "speed": 1.0, "volume": 1.0, "emotion": true,   // Cast page controls
+  "effect": "phone" | "radio" | "",     // always sounds like a call / radio
+  "name_colour": [r,g,b], "name_colour_source": "script", "colours": [...]  // name colours
+}
+```
+
+`NARRATOR = "(narrator)"` is the key for narration (no name). It can't be deleted,
+renamed or merged.
+
+### 8.2 Presets (`app/presets.py`)
+
+`PRESETS_VERSION = 3`. 60 presets = 12 categories x 5: seductive, flirty, sweet, shy,
+mature, energetic, cool (female); lead, charming, commanding, rough (male); narrator
+(any). Each preset: `id` (`f-…`, `m-…`, `n-…`, user presets `u-<hex>`), `name`, `gender`,
+`age` (young adult / middle-aged / elderly), `pitch` (5 levels), `accent`
+(american/british/australian/canadian/indian/japanese/korean/chinese/russian/portuguese),
+`style` (`""` or `"whisper"`), `vibe` (picks the reference script), `seed`, `note`,
+`category`, `best_for`. `ROLES`/`ROLE_CATEGORY` map roles (girlfriend, boss, villain…) to
+categories. `VIBE_SAMPLES` and `sample_line(p)` give preview lines. Users can edit, add,
+duplicate and delete presets (Voices page).
+
+On load (`Config._load`): settings from an older `PRESETS_VERSION` get the whole set
+replaced and every character re-assigned (`_replace_presets`, user `voice_override`s
+kept); new built-in presets are added once (`preset_defaults_seen`), deleted ones never
+return.
+
+### 8.3 Designs and keys (`app/voices.py`)
+
+- `guess_gender(name)`: titles/family words (Mr, Onee-chan, Mother…), `-kun`/`-chan`,
+  Japanese given-name lists, `gender_guesser`, then name-ending heuristics.
+- `effective(rec, presets, accent_override, name)`: final design = preset (or custom
+  fields) + character accent/age/pitch overrides + global `accent_override`.
+- `instruct(design)`: `"female, young adult, high pitch, japanese accent"`.
+- `voice_key(design)`: `"<instruct>|<seed>"` (+ `"|<vibe>"` when set). **Same key = same
+  VoiceStudio clone.** Mood variants are `"<key>#<mood key>"`.
+- `pick_preset(gender, others, presets, role, narrator)`: an unused preset, round robin
+  over categories in `AUTO_ORDER` (female: sweet, flirty, seductive, energetic, cool,
+  mature, shy; male: lead, charming, rough, commanding), role category first, whisper
+  presets last. Narrator only gets narrator presets.
+- `custom_design()`: when presets of that gender run out (pitch/accent/vibe cycles,
+  fresh unique seed).
+- `age_variant()` / `related_voice()`: "Younger Zalton", "Old Zalton",
+  "Zalton (young)" -> Zalton's voice one age step younger/older and one pitch step
+  higher/lower (never below young adult).
+- `complete_character(name, rec, others, presets)`: fills a new/legacy record.
+
+### 8.4 `VoiceBank` (`app/voice_bank.py`)
+
+Why: a VoiceStudio *design* (instruct + seed) re-invents the voice on every request, so
+it drifts between sentences. A *clone* stays identical. For each design:
+1. Synthesize a ~7 s reference with the design (`REF_STEPS=16`, deterministic retry
+   seeds `seed + attempt*7919`, up to `MAX_TRIES=5`), reading the vibe's script
+   (`VIBE_SCRIPTS`, e.g. sultry, sweet, dominant…).
+2. Check it with `audio_qa.reference_ok` (>= 3 s, >= 50% voiced, median F0 in range for
+   the gender). Whisper presets may be unvoiced. Keep the clearest of up to
+   `GOOD_TAKES=3`.
+3. Save as clone profile `"VNR - <label> [<instruct> #<seed>]"`; store
+   `settings.vs_voice_bank[key] = {"id", "label"}`.
+
+Emotional variants (`MOOD_SCRIPTS`: seductive, aroused, whisper, happy, sad, angry):
+the base clone reads a mood script and that take becomes the variant's reference
+(`"VNR - <label> ~<mood> [<key>]"`). Whisper is special: clones ignore "whisper", so the
+same design is asked for a whisper instead. `MOOD_KEYS` lets one mood be remade by
+bumping its suffix (`aroused` -> `aroused2`). Variants are built in the background the
+first time a line needs them; the line uses the base clone meanwhile.
+
+Other API: `cached`, `enabled` (`save_vs_profiles`), `status` (ready/making/failed/""),
+`retry`, `get_profile` (marks the key urgent so quiet-time work for it goes like a line),
+`prewarm`, `forget` (after a re-roll, deletes clones), `variant`, `ensure_variant`,
+`prune(used_keys)` (deletes clones no character/preset uses; `Config.used_voice_keys`),
+`cleanup_legacy` (old v3 design profiles). Background work runs in `vs.idle()` when
+"prepare ahead" is on, else `vs.background()`.
+
+### 8.5 `VoicePrep` (`app/voice_prep.py`)
+
+With a game's script known and `prepare_ahead` on: `plan()` finds the "main cast"
+(characters with >= `MIN_LINES`=20 script lines) and the mood variants their lines use
+at least `MIN_MOOD`=3 times. `_on_prep_plan` adds them to the Cast (so the voice made is
+the one they'll use), skips names the player already heard under another name
+(`shown_as_someone_else`), and `VoicePrep.start(jobs)` makes them in quiet time.
+
+---
+
+## 9. Emotion (`app/emotion.py`)
+
+`parse(text, act, vocalize, tags, strength, hint) -> Directed(spoken, mood, variant,
+speed, directions)`.
+
+1. `_extract()`: `*stage directions*` (also with one lost asterisk from OCR) and
+   `(sighs)`-style parentheses that are known actions become placeholders. `I *really*
+   like you` (one emphasised word mid-sentence) is kept as text.
+2. Each direction matches `MOODS` in priority order (regex triggers at word starts):
+   climax, aroused, seductive, begging, dominant, submissive, tender, kiss, whisper, shy,
+   scared, playful, laugh, happy, drunk, sleepy, sad, jealous, soft, cold, angry,
+   disgust, pout, confused, surprised, sigh. Each `Mood` has a `variant` (one of
+   `VARIANTS` or `""`), a `speed`, an optional expression `tag` and a `shape`
+   (`trail`: `.` -> `…`; `breathy`: also `,` -> `…`; `exclaim`: -> `!`).
+3. With `vocalize`, sound actions are performed instead of dropped (`_VOCAL`):
+   `*moans*` -> "Mmmh…", `*kisses*` -> "Mwah.", `*giggles*` -> `[laughter]` if supported…
+4. Without a direction, the hint from the speaker tag is used; else moods are inferred
+   from the dialogue: `(inner thought)` -> thought, moan words -> aroused, hearts ->
+   seductive, `~` -> playful, 2+ ALL-CAPS words or `!!` -> angry/excited, stutters
+   (`I-I`) -> shy/scared, many ellipses -> shy.
+5. Hearts, notes, `~` are removed; shouted caps are lowered (so TTS doesn't spell
+   "WHAT"); text is tidied and capitalized.
+6. `strength`: subtle (half the speed change, no variant voices), normal, strong (1.5x);
+   speed clamped to 0.7..1.3. `loud`/`soft` adverbs tweak speed and shape.
+
+`plain(text)` (emotion off): only strips directions/hearts, neutral voice, speed 1.0, no
+tags. `add_tags(text, supported)` adds tags for sounds in the dialogue ("Ahaha" ->
+`[laughter] Ahaha`, "Eh?!" -> `[question-ei]`); `strip_tags` removes them.
+
+**Speaker-name tags:** `split_speaker_tag("Zalton (thinking)") -> ("Zalton",
+"thought")`; known tags map to moods (`mood_of_tag`), neutral tags (off-screen, V.O.,
+phone, radio, flashback…) map to `""`, unknown tags (`Bro (Mark)`) keep the full name as
+its own character. `tag_effect()` gives `"phone"`/`"radio"`. Hints are `"mood+effect"`
+strings (`split_hint`).
+
+**Emotion switches:** `settings.emotion` (master), per-game `games[g]["emotion"]`
+(overrides the master), per-character `rec["emotion"]` (only while emotion is on);
+combined in `Config.emotion_on(game, speaker)`. `expressive` (act out directions),
+`emotion_voices` (use variant clones), `vocalize`, `emotion_strength`.
+
+---
+
+## 10. OCR in detail
+
+### 10.1 Capture (`app/sources/capture.py`, `app/winapi.py`)
+
+`CaptureSpec(mode "screen"|"window", text, name, exe, title, hwnd, background)`. In
+window mode, areas are **fractions of the game window's client area** (so they survive
+moving/resizing the window), stored per exe in `settings.regions_by_exe[exe.lower()] =
+{"text": [fx,fy,fw,fh], "name": [...]|None, "aspect"?}`. In screen mode they are physical
+pixels (`ocr_text_region`, `ocr_name_region`). `grab_pair()` cuts both areas from **one**
+frame so the name and dialogue always belong together. `background=True` uses
+`PrintWindow(PW_RENDERFULLCONTENT)` so the game can be covered; some games block that
+(black image) and the user is told to keep the game visible. Minimized windows return
+`(None, None)`.
+
+`winapi` also provides: `list_windows`, `find_window(exe, title)`, `window_at(x, y)`,
+`foreground_window`, `foreground_kind`, `is_away`, `client_rect_screen`, `exe_path`,
+`send_advance`, `capture_window`, `dark_title_bar`/`title_bar` (DWM title bar colours),
+`make_overlay(hwnd)` (no-activate tool window **excluded from screen capture** with
+`WDA_EXCLUDEFROMCAPTURE`, so the floating bubble/mini-player never appears in OCR),
+`keep_topmost`, `ADVANCE_KEYS`.
+
+### 10.2 Engines
+
+- `make_ocr(opts, limit=960, gpu=None)`: PaddleOCR when `engine == "paddle"`, the
+  language is English and `rapidocr`/`onnxruntime` import; else `WindowsOcr`. Whole
+  screenshots use `limit=1920, gpu=True`.
+- `PaddleOcr` (`paddle_ocr.py`): shared RapidOCR engines per `(gpu, limit)`, PP-OCRv6
+  small det+rec, no classifier, `MIN_SCORE` 0.5, DirectML GPU with automatic CPU
+  fallback (`gpu_failed`). Accents stripped (`_plain`). With a learned dialogue colour,
+  a colour-masked re-read removes busy backgrounds (`_with_learned_colour`).
+  Measured: 37/38 exact lines vs 30/38 for PP-OCRv4; ~57 ms per box on CPU.
+- `WindowsOcr` (`ocr_source.py`): `winocr` on its own asyncio loop. `read_dialogue`
+  reads the cleaned and the plain image and keeps the better (plain wins when it is a
+  superset, e.g. it kept a name on a coloured box). A short top line is re-read from
+  tight crops with several clean-ups that vote (`_reread_line`, `_vote`,
+  `_name_variants`). CJK joins words without spaces.
+- `read_name(img, opts)`: tight crop around the text, several clean-ups, vote,
+  `clean_name_read` junk guard (max 30 chars / 4 words, not a menu word, mostly letters),
+  lowercase names capitalized.
+
+### 10.3 Preprocess (`preprocess.py`)
+
+Modes (`settings.ocr_mode`): `learn` (default: auto + this game's learned text colour),
+`auto` (Otsu threshold, minority class = text), `color` (pixels within `tolerance` of
+`text_color`), `off`. `process()` upscales 3x (<150 px tall) or 2x and pads 12 px;
+`signature()` is a 96x24 fingerprint for change detection. Boxes from OCR are converted
+back to the captured area's pixels.
+
+### 10.4 Filter and repair (`ocr_filter.py`)
+
+- `filter_lines(lines, ignore_words, lang) -> FilterResult(lines, boxes, dropped,
+  corrections, top_styled)`: drops rows that are >= 60% menu words
+  (`DEFAULT_IGNORE_WORDS`: Back, History, Skip, Auto, Save, Load…), tiny text
+  (< 55% of the median height), junk (`junk_reason`: no letters, mostly symbols, no
+  vowels, scattered single characters; moans/hums allowed), and strips menu words glued
+  to line edges.
+- `repair_ocr()`: safe whole-token fixes: I'm/I'd/I'll/I've variants, apostrophe read as
+  a letter (`itrs` -> `it's`), `@` for `a`, split or glued contractions, missing space
+  after a comma, two words glued together. Never touches names or game words.
+- `correct()`: `repair_ocr` + per-word fixes (`_CONFUSIONS` like `rn`->`m`, `0`->`o`, and
+  distance-1 spell-fix for lowercase words of 4+ letters). Protected: names, game words,
+  `VN_WORDS` (anime/VN and adult vocabulary), interjections, stutters, drawn-out sounds,
+  cut-off words. Off with `ocr_autocorrect=False` (then only `repair_ocr`).
+- `unknown_words()`: candidates for the per-game **word memory** (a word seen in 3
+  different lines, `Config.LEARN_AFTER`, is trusted and never auto-corrected).
+- `text_quality()`, `word_score()`: compare reads.
+
+### 10.5 Name splitting (`name_split.py`)
+
+`split_name(lines, known, mode, boxes, styled) -> (speaker, dialogue)`. `name_mode`:
+`never`, `always`, `auto`. In auto, the top line is the name when it matches a known
+character (fuzzy), or it stands apart (bigger gap / different indent, `separated_top`)
+or is styled differently (colour/size, `top_line_styled`) and looks like a name, or it's
+short ALL CAPS over normal text, or (no layout info) it passes strict name rules; also
+inline `Name: text` / `Name「text」`. **When unsure, it's narration** (never cut
+narration).
+
+### 10.6 Name colours (`name_colour.py`)
+
+Learns each character's name colour (8 samples). Only used when every two characters'
+colours are >= 60 apart (`colour_coded`); then a garbled name within 45 of a known colour
+is that character (`guess`). Ren'Py scripts seed colours from `Character(color=...)`.
+
+### 10.7 Dialogue text colour learning
+
+`Config.record_text_colour(game, rgb)`: after 5 agreeing lines (within 40), it becomes
+`games[g]["text_color_auto"]`, used by `learn` mode and PaddleOCR's colour-masked re-read.
+
+---
+
+## 11. Ren'Py support (`app/game_scripts/`)
+
+- `detect.py`: `game_root(path)` (folder or exe), `detect(path)` -> `"renpy"` (has
+  `renpy/`, or `game/` with `.rpa/.rpy/.rpyc`) or `"unknown"`; `find_exes()` (skips
+  uninstallers, crash handlers, python, `-32` builds…); `exe_stem()` removes versions and
+  platform suffixes (`Studio_Hearts-0.6.1-pc.exe` -> `studiohearts`); `best_exe(exes,
+  old)`; `game_title(path)` reads `define config.name` from `options.rpy` (loose or in an
+  `.rpa`).
+- `rpa.py`: reads RPA-2.0/3.0 archives. The index is a pickle and **must never be
+  trusted**: `_SafeUnpickler` refuses every class except a few that build plain
+  bytes/str.
+- `renpy_script.py`: `parse(sources)` finds `Character(...)` definitions (display name,
+  colour; names with `[variables]` are dynamic = "") and say statements (`tag "text"`,
+  `extend`), skipping python blocks and `tl/` translations; text tags removed.
+  `Script.next_line(id)` gives the next line in the same file. `Matcher.match(ocr_text,
+  name)`: word-index candidates, `SequenceMatcher` ratio, +0.03 for lines just after the
+  last match, +0.02 when the speaker matches, threshold 0.8. `speaker_sure` is false
+  when the same words are said by several characters or the line is < 3 words.
+  `fill_vars()` fills `[variables]` from the OCR text.
+- `renpy_hook.py`: `PORT = 47811`, `VERSION = 2`, `FILE = "zz_vnreader_hook.rpy"`,
+  first line starts with `# VN Reader hook`. The template works on Ren'Py 7 (Python 2)
+  and 8 (Python 3) (no f-strings) and never raises in the game. It registers
+  `config.all_character_callbacks` and `config.periodic_callbacks`; it sends the line on
+  `show_done`/`end` so the name box is up, reading the name from the say screen's `who`
+  variable, else `str(character)` + prefix/suffix. `install`, `uninstall` (only deletes
+  our own file + compiled copies), `installed`, `installed_version`, `needs_update`.
+  The game must be restarted after installing/removing. An older hook is updated
+  automatically (`MainWindow._update_hook`); a game that had the hook gets it back in a
+  new version's folder.
+
+Per-game `text_source`: `auto` (hook when live, else script + OCR), `hook`, `files`
+(script + OCR), `ocr` (OCR only). Status bar chip: "Text: game (live)" / "Text: script +
+OCR" / "Text: OCR".
+
+When the hook delivers a line, `_prefetch_next()` makes the script's next lines ahead:
+with `prepare_ahead`, `AHEAD=3` lines (the next on tier `bg`, the rest `idle`); without,
+the first sentence of the next line only. Lines with `[variables]` are not prefetched. A
+new line bumps `_ahead_token`, which makes old guesses stale.
+
+---
+
+## 12. Data on disk
+
+All in `%APPDATA%\VNReader\` (`config.config_dir()`):
+
+| File | What |
+|---|---|
+| `settings.json` | everything in `Settings` (section 12.1), written atomically via `.tmp` + replace |
+| `playlog.json` | play history `{"version": 1, "games": {name: {...}}}` |
+| `vnreader.log`, `vnreader.old.log` | app log (rolls at 1 MB) |
+| `latency.log`, `latency.old.log` | one line per spoken line with stage timings (rolls at 512 KB) |
+| `auto-backup-*.zip` | automatic backups before relinking a game (keeps 5) |
+| `*.before-restore` | copies kept when a backup is restored |
+
+### 12.1 `Settings` fields (`app/config.py`)
+
+Voice server: `voicestudio_url` (`http://127.0.0.1:3900`), `voicestudio_api_key`,
+`vs_autostart`, `vs_exe`, `save_vs_profiles`, `vs_quality` (`fast`/`balanced`/`best`,
+default best), `quick_start`, `prepare_ahead`, `vs_voice_bank` (voice key -> {id, label}).
+
+Appearance: `theme` (`system`/`light`/`dark`), `accent_color`, `read_font_px` (21),
+`density` (`comfortable`/`compact`), `ui_scale` (restart), `reduce_motion`.
+
+Playback: `volume`, `speed` (0.5..2), `muted`, `read_narrator`, `read_names`,
+`pause_when_away`, `audio_cache_mb` (24).
+
+Reading/OCR: `name_mode`, `ocr_text_region`, `ocr_name_region`, `ocr_language`
+(`en-US`), `ocr_profile` (= the current game's name), `target_window` (`{"title",
+"exe"}` or None = whole screen), `background_capture`, `regions_by_exe`, `ocr_engine`
+(`paddle`/`windows`), `ocr_gpu`, `ocr_mode` (`learn`), `text_color`, `color_tolerance`,
+`ignore_words`, `ocr_autocorrect`.
+
+Fix-ups: `fixups_global` (list of rules), `fixups` (game -> rules). A rule:
+`{"find", "replace", "whole_word", "case_sensitive", "regex"?, "hits"?, "last_used"?}`.
+
+Voices: `voices` (game -> name -> character record), `presets`, `accent_override`,
+`preset_defaults_seen`, `presets_version`.
+
+Emotion: `emotion`, `expressive`, `emotion_voices`, `vocalize`, `emotion_strength`.
+
+Hands-free and skipping: `auto_advance`, `advance_key` (`enter`/`space`/`click`/`ctrl`),
+`advance_delay` (0.8 s), `skip_threshold_ms` (700), `quiet_skip`, `skip_short`.
+
+UI state: `hotkeys` (`DEFAULT_HOTKEYS`: toggle F9, replay F10, pause F11, stop F8,
+advance F7, areas F6), `cast_group`, `show_tray`, `close_to_tray`, `tray_hint_shown`,
+`sidebar_collapsed`, `inspector_open`, `inspector_width`, `show_chat_head`,
+`chat_head_pos`, `float_style` (`bubble`/`mini`), `mini_player_pos`, `setup_done`,
+`bookmarks` (Quotes: `{"game", "speaker", "text", "t", "note"}`).
+
+Migration flags: `whisper_fix`, `quality_v3`, `ocr_mode_v8` (old settings missing them
+are migrated once in `_load`).
+
+Unknown keys in the JSON are ignored on load; a broken file gives default `Settings()`.
+
+### 12.2 Game record (`settings.games[name]`)
+
+```jsonc
+{
+  "exe": "StudioHearts-0.6.exe", "title": "window title", "path": "D:\\Games\\SH-0.6",
+  "engine": "renpy" | "unknown", "renpy_name": "Studio Hearts",
+  "text_source": "auto" | "hook" | "files" | "ocr", "hook": true,
+  "lines": 4211, "last_played": ts, "emotion": null | true | false,
+  "words": [...], "learned": {"word": count}, "blocked": [...],   // word memory
+  "text_color_auto": [r,g,b], "colour_samples": [[r,g,b], ...],
+  "milestones_seen": [...], "tags": [...]
+}
+```
+
+**Games are keyed by name** in `games`, `voices` and `fixups` (settings.json) and in
+`playlog.json`. Renaming a game moves all of them (`Config.rename_game`,
+`PlayLog.rename`).
+
+### 12.3 `playlog.json` per game
+
+`{"sessions": [Session...], "seen": [line ids], "notes": "", "hidden": false,
+"script_lines": N}`. `Session`: `start, end, seconds (counted play time), lines, words,
+new_chars, delays (voice delays s, max 500), sources {"hook"/"script"/"ocr": n}, fixed,
+days {"YYYY-MM-DD": seconds}`. Saved every 30 s by `PlayClock.tick` and on session end.
+Helpers: `records()`, `per_day()`, `last_days()`, `current_streak()`, `lines_per_hour()`,
+`milestones()` / `milestone_states()` (100…50,000 lines; 1…500 hours; 500…5,000 lines
+with one character; 3/7/30-day streaks), `fmt_duration`.
+
+### 12.4 `Config` methods worth knowing
+
+Loading/saving: `save()` (immediate, sequence-numbered so an older snapshot never
+overwrites a newer one), `save_soon()` (background writer at most every 1.5 s, for
+per-line counters), `flush()`.
+
+Characters: `characters(game)`, `character(game, speaker)` (creates with a fresh design),
+`design(game, speaker)`, `update_character`, `count_line`, `delete_character`,
+`rename_character` (old name kept as alias; renaming onto an existing one merges),
+`merge_character(src, dst)` (also adds a fix-up rule src -> dst), `alias_map`,
+`tagged_pairs` / `fold_tagged` (fold old `X (tag)` records into X), `absorb_broken`
+(records named like program code from an old hook), `used_voice_keys`.
+
+Games: `game_info`, `touch_game`, `recent_games`, `delete_game`, `rename_game`,
+`relink_exe(game, old, new)` (new exe name; reading areas and target window follow),
+`merge_game(src, dst)` (characters, fix-ups, counts move; dst wins), `emotion_on`.
+
+Words/colours/fix-ups: `game_words`, `word_entries`, `learn_words`, `add_game_word`,
+`remove_game_word` (also blocks re-learning), `learned_text_colour`,
+`record_text_colour`, `game_fixups`, `all_fixups` (global + game), `window_regions(exe)`.
+
+Thread safety: `cfg._lock` (RLock) guards mutations; background code (VoiceBank) takes it
+when writing `vs_voice_bank`.
+
+---
+
+## 13. User interface
+
+### 13.1 Shell
+
+`shell.py`: `Sidebar` (collapsible, Ctrl+B), `Page` (header with toolbar, height
+`theme.HEADER_H`=56), `FadeStack` (page switching), `StatusSegment` (status bar items),
+`TabsAdapter` (lets old code call `self.tabs.setCurrentIndex(i)`). An **inspector** panel
+on the right of the Read page (Ctrl+I, resizable, width saved).
+
+Pages (`MainWindow.PAGES`, index = tab index):
+
+| # | Page | Shortcut | Module |
+|---|---|---|---|
+| 0 | Read | Ctrl+1 | built in `main_window._build_read_page` + `dashboard.py` |
+| 1 | Screenshot | Ctrl+2 | `screenshot_view.py` |
+| 2 | Cast | Ctrl+3 | `characters_view.py` |
+| 3 | Voices | Ctrl+4 | `presets_view.py` |
+| 4 | Fix-ups | Ctrl+5 | `fixups_view.py` |
+| 5 | History | Ctrl+6 | `history_view.py` |
+| 6 | Games | Ctrl+7 | `games_view.py` |
+| 7 | Settings | Ctrl+, | `settings_view.py` |
+
+Other window shortcuts: Ctrl+Enter start/stop reading, Ctrl+K command palette,
+Ctrl+Shift+S game setup, Ctrl+Shift+M mini-player, F12 focus mode (hide sidebar and
+inspector), F1 shortcuts sheet. Global hotkeys (work while the game has focus) are in
+`settings.hotkeys` and registered with `RegisterHotKey` (`MOD_NOREPEAT`) on the main
+window's HWND.
+
+### 13.2 Pages
+
+- **Read**: the game chip and menu (switch game, rename, emotion override, folder,
+  hook, delete), Start/Stop reading, the line being read in large type with the current
+  sentence highlighted (`sentence_html`, `match_sentence`), the speaker's avatar and
+  mood, a level meter, a live preview of the reading area with OCR boxes
+  (`AreaPreview`), an areas checklist, the transcript (`Transcript`: filter by text or
+  speaker, right-click/quick actions `LINE_ACTIONS`: hear again, copy, bookmark, wrong
+  speaker, add fix-up…), the cast list with line shares, stats chips, speed chips, auto
+  advance switch, play timer, skip pill, toasts with Undo.
+- **Screenshot**: drop/paste a screenshot; it shows boxes for name and dialogue, the
+  read speaker and line (editable), Read again, Copy, Add fix-up; thumbnails of this
+  session's screenshots (memory only).
+- **Cast**: master-detail editor of the current game's characters. Group by voice type,
+  colour, name or lines; filters (All/Female/Male/main characters…). Per character:
+  voice card, Change voice (`VoicePicker`), role, gender, ✨ different voice (re-roll),
+  age, accent, speed, volume, mute, emotion, sound effect (phone/radio), name colour,
+  Moods demo (the same line in every mood), rename, merge into, delete. "Merge mood
+  duplicates" folds `X (tag)` records. "Re-assign voices" re-picks every voice.
+- **Voices**: the presets grouped by category, edit fields, preview, re-roll seed,
+  duplicate, add, delete, reset to defaults; status per voice (ready / generating /
+  failed + retry) and which characters use it.
+- **Fix-ups**: rules table (find, replace, whole word, match case, regex, used count),
+  live Test box, import/export rules, suggestions; game word memory as chips (learned
+  ones dimmed).
+- **History**: every line this run, grouped by reading session with pinned headings;
+  multi-select, double-click to replay, Play all, search, character filter, copy, export
+  (`export.py`: txt, md, srt with caption timing 1-8 s); Quotes tab (bookmarks with
+  notes).
+- **Games**: library list + the selected game's page: play time, 14-day bars
+  (`DayBars`), heatmap, story progress (script lines seen / total), characters,
+  sessions, records, milestones, notes, hide. Menu: change folder (new version), hook
+  on/off, open folder, export history to CSV, rename, merge into another game, delete,
+  play (start the .exe), continue (switch + start reading).
+- **Settings** sections (`settings_view.SECTIONS`): Appearance, General, Text
+  recognition (engine, GPU, mode, colour, language, Test OCR), Hotkeys, Voice
+  (VoiceStudio URL/key/exe/autostart, quality, quick start, prepare ahead, emotion
+  switches and strength, read narrator/names, skip rules), Auto-advance, Text clean-up
+  (ignore words, autocorrect), Data & performance (backup/restore, audio cache, clear
+  cache, health check `_diagnostics`), Logs (`logs_view.py`, live `applog` with source
+  filters).
+
+### 13.3 Floating controls and overlays
+
+- `chat_head.py` `ChatHead`: a round always-on-top bubble that snaps to screen edges;
+  click for a control pill (start/stop, pause, replay, auto, mute), double-click opens
+  the window, right-click menu. `mini_player.py` `MiniPlayer`: a strip with speaker,
+  mood, sentence highlight, progress; same interface (`update_state`, `set_level`,
+  `place`, `set_shown`). Both use `winapi.make_overlay` (never take focus, invisible to
+  screen capture). Choice: `float_style`.
+- `region_picker.py` `RegionPicker`: full-screen overlay to drag the name box, then the
+  dialogue box (F6; Enter skips the name; Esc cancels). "Find them for me" auto-detects
+  both after a countdown (`CountdownBadge`, `_auto_detect_areas` ->
+  `screenshot_reader.areas_from_result`).
+- `AreaFlash`: outlines the area on screen for 1.5 s (eye button).
+- `setup_wizard.py`: first-launch guide (pick game window, mark areas, connect
+  VoiceStudio + quality, hear a test line). Shown once (`setup_done`) unless
+  `VNR_NO_SETUP_GUIDE`.
+- `tray.py`: tray menu; closing the window hides to tray when `close_to_tray`.
+- `command_palette.py`: commands from `MainWindow._commands()` (actions, pages,
+  settings sections, characters, voices, games); every typed word must match, word
+  starts rank first.
+
+### 13.4 Design system (`app/ui/theme.py`, `components.py`)
+
+Apple-inspired light and dark themes. **Tokens are module attributes** (`theme.BG`,
+`theme.PANEL`, `theme.CARD`, `theme.TEXT`, `theme.TEXT_2`, `theme.TEXT_3`,
+`theme.ACCENT`, `theme.OK`, `theme.WARN`, `theme.DANGER`, `theme.FEMALE`, `theme.MALE`…)
+rewritten by `set_mode()`, which rebuilds the QSS and palette for the running app. Icons
+made with `theme.icon(name, "TEXT_2")` remember their colour **role** and re-colour on a
+theme switch; self-painting widgets read `theme.X` in `paintEvent`. `set_prefs(accent,
+read_px, density, reduce_motion)`. `system` mode follows Windows. Fonts: Inter (sans),
+Geist / Cascadia Mono (mono), loaded from `assets/fonts` (`load_fonts`). Default accent
+`#3B82F6`. Lucide icons in `assets/icons/*.svg` (`theme.pixmap`, `has_icon`).
+
+`components.py` holds the shared widgets: `button`, `icon_button`, `SegmentedControl`,
+`SearchField`, `EmptyState`, `Avatar`, `Dot`, `Banner`, `Callout`, `Dialog` (a styled
+sheet) with `confirm`, `confirm_destructive`, `prompt`, `info`, `ElidedLabel`,
+`FlowLayout`, `GridFlow`, `chip`, `Skeleton`, `CollapsibleSection`, `SplitButton`,
+`toggle_switch`, `fade_in`, `float_shadow`.
+
+**Rule: no hard-coded colours in widgets.** `tests/test_theme.py` fails when a
+`setStyleSheet(` line contains a hex colour. Use theme tokens, and check both themes.
+
+---
+
+## 14. Logging, timing, diagnostics
+
+- `applog.log(source, text, level)`, `warn`, `error`: ring buffer (3,000 entries) +
+  file writer thread. Sources: `app`, `voice`, `speech`, `ocr`, `hook`, `timing`,
+  `perf`, `games`, `error`. `applog.install()` captures uncaught exceptions (main and
+  threads) and Python warnings. `short(text, n)` for previews.
+- `latency.py`: `changed()` (area changed / hook line arrived) starts a trace,
+  `mark(stage)` adds stages (ocr, read, prefetch, confirmed, hook, voice…), `speak()`
+  arms it, `audio_started()` (from the audio callback, no I/O there) ends it and queues
+  a line for `latency.log`, e.g. `1.02s  stable 0.09 | ocr 0.27 | ... | audio 1.02 "Hello"`.
+  The UI shows the last delay.
+- `perf.py`: one entry per line (`how`: spoken / skipped / not read; gap, UI ms, OCR ms,
+  TTS ms, queue length, prefetches, dropped requests, emotion on/off), UI stall
+  warnings, counters used by the health check.
+
+---
+
+## 15. Tests (`tests/`)
+
+333 tests. They create real Qt windows (invisible) and need Windows; fixtures `app` and
+`win` live in `tests/test_v9_ui.py` and are imported by other files. They never start
+VoiceStudio, never open the setup guide, and use a free hook port (conftest). Config
+tests use `Config(tmp_path / "s.json")`. Files are named by feature or by the version in
+which the feature arrived (`test_v5.py` … `test_v9_ui.py`, `test_*_v10.py`). Notable:
+
+| File | Covers |
+|---|---|
+| `test_core.py`, `test_v5..v8.py` | text cleaning, name split, fix-ups, config, OCR filters |
+| `test_emotion.py`, `test_emotion_switch.py`, `test_speaker_tag.py`, `test_effects_tags.py`, `test_fold_tagged.py`, `test_age_variant.py` | emotion and speaker tags |
+| `test_voices.py`, `test_presets.py`, `test_voicestudio_gate.py`, `test_vs_launcher.py` | voices, presets, tiered queue, autostart |
+| `test_prepare_ahead.py`, `test_hook_prefetch.py`, `test_hook_names.py`, `test_game_scripts.py` | Ren'Py, prefetch, hook names |
+| `test_skipping.py`, `test_ocr_loop.py`, `test_ocr_filter.py`, `test_latency.py`, `test_perf.py` | skipping, OCR loop, timing |
+| `test_theme.py`, `test_ui_acceptance.py`, `test_v9_ui.py`, `test_games_ui.py`, `test_chat_head.py`, `test_settings_v10.py` | UI, themes, no hard-coded colours |
+| `test_playtime_colour.py`, `test_away.py`, `test_cast_games_v2.py`, `test_cast_games_v10.py`, `test_features_v10.py`, `test_fixups_v10.py`, `test_phase_c.py` | play time, away pause, cast/games features |
+| `test_game_versions.py` (new, uncommitted) | exe_stem/best_exe, relink_exe, merge_game, playlog merge, auto-backup, folder moves |
+
+`tools/check_voices.py` was used to tune preset seeds against a running VoiceStudio;
+`tools/emotion_demo.py` prints what `emotion.parse` does to sample lines;
+`tools/make_icon.py` renders the app icon.
+
+---
+
+## 16. Conventions and design rules
+
+1. **User-facing text is plain, short English**, written for players, not developers
+   ("Couldn't make a stable voice for Mila", "Paused: the game isn't in front"). Code
+   comments follow the same plain style and explain *why*.
+2. **Never block the UI thread** on network, OCR or disk-heavy work. Use threads plus
+   `Bridge` signals; use `available_nowait()`.
+3. **A newer line always wins.** Anything slow (voice creation, synthesis) must be
+   abandonable or cancellable, and stale prefetches must be dropped unsent.
+4. **The line being read has priority** over every background request (tiers).
+5. **Per-line work must be cheap**: counters use `save_soon()`, not `save()`; identical
+   frames skip OCR; skipping batches UI updates.
+6. **Never lose user history.** Game data is keyed by game name; renames, merges and
+   relinks move everything (settings.json and playlog.json). Back up before relinking.
+7. **Game folders are not ours.** Only write our hook file; never delete a game file
+   that isn't ours; never trust pickles from games.
+8. **Narration is never cut.** When unsure whether a top line is a name, treat it as
+   narration.
+9. **Names and made-up words are never "corrected"** by the OCR spell-fix.
+10. **Stage directions are never spoken.**
+11. **UI colours come from `theme`**; check light and dark.
+12. **Tests for every change**, run `pytest -q` (needs Windows).
+13. Settings changes that need a data migration get a one-time flag field in `Settings`
+    and a branch in `Config._load` (see `whisper_fix`, `quality_v3`, `ocr_mode_v8`,
+    `presets_version`).
+
+---
+
+## 17. Current in-progress work (uncommitted on `ui-redesign`)
+
+Modified: `app/backup.py`, `app/config.py`, `app/game_scripts/detect.py`,
+`app/playtime.py`, `app/ui/games_view.py`, `app/ui/main_window.py`; new
+`tests/test_game_versions.py`. About +391/-46 lines. Theme: **a game updated to a new
+version keeps its history.**
+
+- `detect.exe_stem`, `detect.best_exe`: recognise `Game-0.5.exe` and `Game-0.6.exe` as
+  the same game.
+- `Config.relink_exe`, `Config.merge_game`, `PlayLog.merge`.
+- `backup.auto_backup(folder, keep=5)`: `auto-backup-*.zip` before a relink.
+- `MainWindow.game_missing`, `_move_game_to_folder`, `_match_existing_game` (sure: same
+  exe or same Ren'Py title; guess: same exe stem or window title), `_version_of` (quietly
+  relinks when the match is sure and the old copy is gone, else asks "A new version?"),
+  `_game_folder_dialog`, `_launch_game` (asks for the new exe when the old one is gone),
+  `_update_hook` (puts the hook back in the new folder), `_merge_game`.
+- Games page: "Merge into another game…" action, `merge_requested` signal.
+
+The user's real workflow (important for any game identity/path logic): when a VN gets a
+new version, they **delete the old exe, often the whole old folder**, then point VN
+Reader at the new one, whose exe name usually differs. Treat "the stored path or exe no
+longer exists" as the normal case; never require the old folder to read, uninstall or
+migrate anything.
+
+---
+
+## 18. Environment facts (the developer's PC)
+
+- GPU: RTX 3060 Ti, 8 GB. With VoiceStudio's OmniVoice and CosyVoice 3 both loaded,
+  about 5.7 GB is used.
+- OmniVoice: about 2-3 s per line at Best. CosyVoice 3: about 10 s for a 3-4 s line
+  (slower than real time), first call after loading ~95 s, but it follows `instruct`
+  text well on clones (sad and whisper clearly different).
+- VoiceStudio accepts `model=<backend id>` per `/v1/audio/speech` request, so lines
+  could be routed to an engine without changing VoiceStudio's active engine. The app
+  currently always sends `model: "tts-1"`.
+- Microsoft C++ Build Tools are installed (needed for CosyVoice's `pyworld`).
+
+---
+
+## 19. Known gaps and roadmap (from README)
+
+Not done yet: prepare every character's voice from the script in advance (partly done by
+VoicePrep for the main cast), skip or speed up lines already heard, read choice menus
+aloud, export a session as an audiobook (MP3 with chapters), share a game's cast as a
+file, translation mode (read Japanese, speak English), translucent Mica sidebar. Other
+engines (Unity, RPG Maker, TyranoBuilder) only work through OCR. PaddleOCR is
+English-only here; other languages use Windows OCR. No license file yet (all rights
+reserved); third-party licences: Inter (OFL), Lucide (ISC), PaddleOCR models (Apache
+2.0), ONNX Runtime (MIT), Qt for Python (LGPL v3); VoiceStudio is a separate AGPL app
+and none of its code is included.
+
+---
+
+## 20. Where to look for common tasks
+
+| Task | Start here |
+|---|---|
+| A line isn't read / read wrong | `OcrSource._run`, `MainWindow._interpret`, `ocr_filter.filter_lines`, `name_split.split_name` |
+| Wrong speaker | `_interpret`, `_speaker_tag`, `_script_fix`, `_colour_fix`, `text_fixes.match_speaker`, `Config.alias_map` |
+| Voice slow to start | `latency.log`, `SpeechQueue.chunks`, `_quick_steps`, `VoiceStudioEngine._turn`, prefetch in `_on_candidate` / `_prefetch_next` |
+| Voice changes between sentences | `VoiceBank` (clone missing or failed), `attempts()` falling back to `"default"` design |
+| Wrong mood / direction spoken | `emotion.parse`, `_extract`, `MOODS`, `_VOCAL` |
+| New setting | `Settings` field + `settings_view.py` control + read it where used (+ migration if needed) |
+| New page | `MainWindow.PAGES`, `_build_ui`, `shell.Page`, command palette entries |
+| Game hook behaviour | `renpy_hook.TEMPLATE` (bump `VERSION` so installed hooks update), `HookSource.feed`, `_on_hook_line` |
+| Game versions / folders | `_move_game_to_folder`, `_version_of`, `Config.relink_exe`, `Config.merge_game`, `detect.best_exe` |
+| Skipping behaviour | `SkipGate`, `_skip_verdict`, `_skip_settle` |
+| Theme / colours | `theme.py` palettes and tokens; never hex in widgets |

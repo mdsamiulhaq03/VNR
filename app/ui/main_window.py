@@ -10,8 +10,8 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout,
-                               QFrame,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog,
+                               QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu,
                                QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
@@ -436,6 +436,7 @@ class MainWindow(QMainWindow):
         self.games_view.delete_requested.connect(self._delete_game)
         self.games_view.play_requested.connect(self._launch_game)
         self.games_view.rename_requested.connect(self._rename_game)
+        self.games_view.merge_requested.connect(lambda g: self._merge_game(g))
         games_page = Page("Games")
         games_page.set_body(self.games_view)
 
@@ -1161,10 +1162,15 @@ class MainWindow(QMainWindow):
             s.target_window = {"title": w.title, "exe": w.exe}
             self._hwnd = w.hwnd
             if not same:
-                # Re-use the profile this exe was saved under before, else its exe name.
-                known = [g for g, i in s.games.items()
-                         if i.get("exe", "").lower() == w.exe.lower()]
-                self._use_game(known[0] if known else self._title_name(w.title, w.exe))
+                # Re-use the profile this exe was saved under before (also when it's a
+                # new version of a game, in a new folder or with a new .exe name), else
+                # a new one named after the game.
+                exe_full = winapi.exe_path(w.hwnd) if w.hwnd else ""
+                folder = os.path.dirname(exe_full) if exe_full else ""
+                game = self._version_of(folder, w.exe, w.title)
+                self._use_game(game or self._title_name(w.title, w.exe))
+                if game:
+                    self._update_hook(game)
             self.cfg.touch_game(self.game, w.exe, w.title)
             self._refresh_recent()
         self.cfg.save()
@@ -1644,6 +1650,65 @@ class MainWindow(QMainWindow):
                 t = t.split(sep)[0].strip()
         return t if 2 <= len(t) <= 60 else (os.path.splitext(exe)[0] or "My game")
 
+    def _match_existing_game(self, folder: str, exe: str, title: str = ""
+                             ) -> tuple[str, bool] | None:
+        """The known game a (new version's) folder / .exe belongs to, and whether the match
+        is sure (same .exe name, or the same Ren'Py title) rather than a guess from a
+        similar .exe name or the window title. None = a game VN Reader hasn't seen."""
+        games = self.cfg.settings.games
+        low = (exe or "").lower()
+        for g, i in games.items():
+            if low and (i.get("exe") or "").lower() == low:
+                return g, True
+        rn = game_detect.game_title(folder) if folder and os.path.isdir(folder) else ""
+        if rn:
+            for g, i in games.items():
+                if (i.get("renpy_name") or "").lower() == rn.lower() or g.lower() == rn.lower():
+                    return g, True
+        stem = game_detect.exe_stem(exe) if exe else ""
+        if len(stem) >= 3:
+            for g, i in games.items():
+                if i.get("exe") and game_detect.exe_stem(i["exe"]) == stem:
+                    return g, False
+        tn = self._title_name(title, exe).lower() if title else ""
+        if tn:
+            for g, i in games.items():
+                if g.lower() == tn or (i.get("title") and
+                                       self._title_name(i["title"], "").lower() == tn):
+                    return g, False
+        return None
+
+    def _version_of(self, folder: str, exe: str, title: str = "") -> str:
+        """The known game this running / chosen game is a version of ("" = a new game).
+        Its folder and .exe are updated so its history carries on: quietly when the
+        match is sure and the old copy is gone (the usual update: old version deleted),
+        else after asking."""
+        m = self._match_existing_game(folder, exe, title)
+        if not m:
+            return ""
+        game, sure = m
+        info = self.cfg.settings.games.get(game) or {}
+        old_path = info.get("path") or ""
+        same_exe = (info.get("exe") or "").lower() == (exe or "").lower()
+        norm = lambda x: os.path.normcase(os.path.normpath(x))  # noqa: E731
+        same_place = bool(folder) and bool(old_path) and norm(old_path) == norm(folder)
+        if same_exe and (not old_path or same_place or not folder or
+                         not self.game_missing(game)):
+            return game                          # the same game as before
+        gone = not old_path or self.game_missing(game)
+        if not (sure and gone) and not confirm(
+                self, "A new version?",
+                f"“{exe}”" + (f" in {os.path.basename(folder)}" if folder else "") +
+                f" looks like a new version of “{game}”. Keep its play time, notes, cast "
+                "and voices?", ok=f"Keep {game}'s history", icon="history"):
+            return ""
+        if folder:
+            self._move_game_to_folder(game, folder, exe)
+        else:
+            self.cfg.relink_exe(game, info.get("exe", ""), exe)
+        self._toast(f"{game}: new version found. Play time, notes and cast kept.")
+        return game
+
     def _choose_game_folder(self):
         """Pick a game's folder: the game is found (or created) from the .exe in it."""
         start = (self.cfg.game_info(self.game).get("path") or "")
@@ -1669,18 +1734,18 @@ class MainWindow(QMainWindow):
         elif known:
             game = known[0]
         else:
-            game = (game_detect.game_title(path)
-                    or (os.path.splitext(exes[0])[0] if exes else "")
-                    or os.path.basename(path) or "My game")
-            if game in self.cfg.settings.games:
-                game = f"{game} ({os.path.basename(path)})"
+            # A new version of a known game (new .exe name, old folder deleted)?
+            game = self._version_of(path, game_detect.best_exe(exes),
+                                    game_detect.game_title(path))
+            if not game:
+                game = (game_detect.game_title(path)
+                        or (os.path.splitext(exes[0])[0] if exes else "")
+                        or os.path.basename(path) or "My game")
+                if game in self.cfg.settings.games:
+                    game = f"{game} ({os.path.basename(path)})"
+        self._move_game_to_folder(game, path)
         info = self.cfg.game_info(game)
-        exe = info.get("exe") or (exes[0] if exes else "")
-        if exe and not info.get("exe"):
-            info["exe"], info["title"] = exe, info.get("title") or game
-        info.update(path=path, engine=game_detect.detect(path))
-        info.setdefault("text_source", "auto")
-        self.cfg.save()
+        exe = info.get("exe", "")
         if game != self.game:
             if exe:
                 self.cfg.settings.target_window = {"exe": exe, "title": info.get("title", "")}
@@ -1695,7 +1760,11 @@ class MainWindow(QMainWindow):
         info = self.cfg.game_info(game)
         path = info.get("path", "")
         if info.get("engine") == "renpy":
-            if not renpy_hook.installed(path) and confirm(
+            if info.get("hook") and not renpy_hook.installed(path):
+                if self._update_hook(game):      # had it before: put it back, no question
+                    self._toast("Game hook added to the new folder. Restart the game once "
+                                "if it's running.")
+            elif not renpy_hook.installed(path) and confirm(
                     self, "Read the text straight from the game?",
                     f"{game} is a Ren'Py game. VN Reader can add one small file to its game "
                     "folder (zz_vnreader_hook.rpy) that sends every line to VN Reader the "
@@ -1938,6 +2007,10 @@ class MainWindow(QMainWindow):
         self._line_source, self._line_fixed = "hook", False
         lid = line_id[5:] if line_id.startswith("game/") else line_id
         self.playlog.mark_seen(self.game, lid)
+        gi = self.cfg.settings.games.get(self.game)
+        if gi is not None and not gi.get("hook"):
+            gi["hook"] = True                 # re-installed by itself in a new version
+            self.cfg.save_soon()
         self._show_and_speak(name or NARRATOR, text, True, hint)
         if not (self.skip.skipping and self.cfg.settings.quiet_skip):
             self._prefetch_next(lid)         # skipping: no guesses about the next line
@@ -2198,31 +2271,83 @@ class MainWindow(QMainWindow):
                     chars[cd.name]["name_colour_source"] = "script"
 
     # ------------------------------------------------------ game folder
+    def game_missing(self, game: str) -> bool:
+        """The game's folder (or its .exe) is gone: usually a new version replaced it."""
+        info = self.cfg.settings.games.get(game) or {}
+        path, exe = info.get("path", ""), info.get("exe", "")
+        if not path:
+            return False
+        return not os.path.isdir(path) or bool(exe) and not os.path.isfile(
+            os.path.join(path, exe))
+
+    def _move_game_to_folder(self, game: str, path: str, exe_hint: str = "") -> bool:
+        """Point `game` at a (new version's) folder. Its play time, notes, cast, voices,
+        fix-ups and reading area all stay; a changed .exe name is followed. Returns True
+        when the folder or .exe changed."""
+        info = self.cfg.game_info(game)
+        path = os.path.normpath(path)
+        old_path, old_exe = info.get("path", ""), info.get("exe", "")
+        if old_path and os.path.isdir(old_path) and renpy_hook.installed(old_path):
+            info["hook"] = True
+        exes = game_detect.find_exes(path)
+        new_exe = exe_hint if exe_hint and os.path.isfile(os.path.join(path, exe_hint)) \
+            else game_detect.best_exe(exes, old_exe)
+        changed = (os.path.normcase(old_path) != os.path.normcase(path) or
+                   (new_exe or "").lower() != (old_exe or "").lower())
+        if changed and (old_path or old_exe):
+            self._auto_backup()
+        if new_exe and new_exe.lower() != (old_exe or "").lower():
+            self.cfg.relink_exe(game, old_exe, new_exe)
+        info.update(path=path, engine=game_detect.detect(path))
+        title = game_detect.game_title(path)
+        if title:
+            info["renpy_name"] = title
+        info["title"] = info.get("title") or game
+        info.setdefault("text_source", "auto")
+        self.cfg.save()
+        applog.log("games", f"{game}: folder {old_path or '-'} -> {path}, exe "
+                            f"{old_exe or '-'} -> {info.get('exe') or '-'}")
+        return changed
+
+    def _auto_backup(self):
+        from .. import backup
+        self.playlog.save(force=True)
+        self.cfg.save()
+        backup.auto_backup(Path(self.cfg.path).parent)
+
     def _game_folder_dialog(self, game: str):
         info = self.cfg.game_info(game)
-        start = info.get("path", "")
+        old = info.get("path", "")
+        # The new version usually sits next to the old one (which is often deleted).
+        start = old if old and os.path.isdir(old) else os.path.dirname(old) if old else ""
+        while start and not os.path.isdir(start):
+            parent = os.path.dirname(start)
+            start = "" if parent == start else parent
         if not start and game == self.game and self.cfg.settings.target_window:
             hwnd = self._resolve_hwnd()
             exe = winapi.exe_path(hwnd) if hwnd else ""
             start = os.path.dirname(exe) if exe else ""
         path = QFileDialog.getExistingDirectory(
-            self, f"{game}: choose the game's folder (where its .exe is)", start)
+            self, f"{game}: choose the game's folder (the new version's, where its .exe "
+                  "is)", start)
         if not path:
             return
-        path = os.path.normpath(path)
-        info.update(path=path, engine=game_detect.detect(path))
-        info.setdefault("text_source", "auto")
-        if not info.get("exe"):
-            exes = game_detect.find_exes(path)
-            if exes:
-                info["exe"], info["title"] = exes[0], info.get("title") or game
-        self.cfg.save()
+        changed = self._move_game_to_folder(game, path)
+        if changed and old:
+            self._toast(f"{game} now uses {os.path.basename(os.path.normpath(path))}: play "
+                        "time, notes and cast kept.")
         self._after_folder_set(game)
 
     def _update_hook(self, game: str) -> bool:
-        """An older game hook in the game's folder is replaced by the current one."""
-        path = self.cfg.game_info(game).get("path", "")
-        if not path or not renpy_hook.needs_update(path):
+        """An older game hook in the game's folder is replaced by the current one; a game
+        that had the hook gets it back in a new version's folder."""
+        info = self.cfg.game_info(game)
+        path = info.get("path", "")
+        if not path or not os.path.isdir(path):
+            return False
+        again = (info.get("hook") and info.get("engine") == "renpy" and
+                 not renpy_hook.installed(path))
+        if not again and not renpy_hook.needs_update(path):
             return False
         try:
             renpy_hook.install(path)
@@ -2241,18 +2366,20 @@ class MainWindow(QMainWindow):
         exe = os.path.join(info.get("path", ""), info.get("exe", "")) \
             if info.get("path") and info.get("exe") else ""
         if not exe or not os.path.isfile(exe):
+            old = info.get("path", "")
+            start = old if os.path.isdir(old) else os.path.dirname(old) if old else ""
             exe, _ = QFileDialog.getOpenFileName(
-                self, f"{game}: choose the game's .exe", info.get("path", ""),
-                "Programs (*.exe)")
+                self, f"{game}: choose the game's .exe (the new version's, if it was "
+                      "updated)", start, "Programs (*.exe)")
             if not exe:
                 return
             exe = os.path.normpath(exe)
-            folder = os.path.dirname(exe)
-            info.update(path=folder, exe=os.path.basename(exe),
-                        engine=game_detect.detect(folder))
-            info.setdefault("title", game)
-            info.setdefault("text_source", "auto")
-            self.cfg.save()
+            if self._move_game_to_folder(game, os.path.dirname(exe),
+                                         os.path.basename(exe)) and old:
+                self._toast(f"{game} now starts {os.path.basename(exe)}: play time, notes "
+                            "and cast kept.")
+                if game == self.game:
+                    self._load_script(game)
         self._update_hook(game)
         try:
             flags = getattr(subprocess, "DETACHED_PROCESS", 0) | \
@@ -2267,15 +2394,19 @@ class MainWindow(QMainWindow):
 
     def _toggle_hook(self, game: str):
         path = self.cfg.game_info(game).get("path", "")
-        if not path:
+        if not path or not os.path.isdir(path):
             self._game_folder_dialog(game)
             return
         try:
             if renpy_hook.installed(path):
                 renpy_hook.uninstall(path)
+                self.cfg.game_info(game)["hook"] = False
+                self.cfg.save()
                 self._toast("Game hook removed. Restart the game to finish.")
             else:
                 renpy_hook.install(path)
+                self.cfg.game_info(game)["hook"] = True
+                self.cfg.save()
                 self._toast("Game hook installed. Restart the game once: VN Reader then "
                             "reads every line straight from it.")
         except OSError as e:
@@ -2907,7 +3038,9 @@ class MainWindow(QMainWindow):
                        f"{'s' if n != 1 else ''}, their voice choices, fix-ups, reading "
                        "areas, play time and notes." +
                        (" The game hook is removed from its folder too." if hook else "") +
-                       " Your shared voice presets are kept. The game itself isn't touched.",
+                       " Your shared voice presets are kept. The game itself isn't touched."
+                       "\n\nUpdating to a new version? Don't delete: use ⋯ → Change game "
+                       "folder (new version) to keep all of this.",
                        "Delete game", destructive=True):
             return
         current = g == self.game
@@ -2929,6 +3062,53 @@ class MainWindow(QMainWindow):
             self.games_view.current = None
             self._refresh_games_view()
         self._set_status(f"Deleted {g}")
+
+    def _merge_game(self, src: str, dst: str | None = None, ask: bool = True) -> bool:
+        """Fold game `src` into `dst` (one game that ended up as two entries, e.g. an
+        older version): play time, sessions, lines seen, notes, cast and fix-ups move
+        over, and src is removed. A backup is made first."""
+        others = sorted((g for g in self.games_view.game_names(include_hidden=True)
+                         if g != src), key=str.lower)
+        if dst is None:
+            if not others:
+                info_dialog(self, "Nothing to merge with", "There's no other game yet.")
+                return False
+            d = Dialog(self, f"Merge “{src}” into…", "Pick the game to keep. Everything "
+                       f"from “{src}” (play time, sessions, notes, cast, voices, fix-ups) "
+                       "is added to it, then “" + src + "” is removed.", "merge")
+            cb = QComboBox()
+            cb.setAccessibleName("Game to keep")
+            for g in others:
+                cb.addItem(g, g)
+            d.content.addWidget(cb)
+            d.add_button("Cancel", accept=False)
+            b = d.add_button("Merge", "primary")
+            b.setDefault(True)
+            if d.exec() != QDialog.Accepted:
+                return False
+            dst = cb.currentData()
+            ask = False
+        if not dst or dst == src:
+            return False
+        if ask and not confirm(self, "Merge games", f"Add everything from “{src}” to "
+                               f"“{dst}” and remove “{src}”?", "Merge", icon="merge"):
+            return False
+        if self.game == src:
+            self._use_game(dst)              # closes src's session first
+        self._auto_backup()
+        self.cfg.merge_game(src, dst)
+        self.playlog.merge(src, dst)
+        self.playlog.save()
+        if self.game == dst:
+            self._load_game(dst)
+            self._update_timer()
+        self._refresh_recent()
+        self._update_setup_game()
+        if hasattr(self, "games_view"):
+            self.games_view.current = dst
+            self._refresh_games_view()
+        self._toast(f"Merged {src} into {dst}")
+        return True
 
     def _char_menu(self, name: str, pos):
         others = list(self.cfg.characters(self.game))

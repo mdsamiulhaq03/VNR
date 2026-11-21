@@ -131,6 +131,28 @@ class PlayLog:
                 self.games[new] = self.games.pop(old)
                 self._dirty = True
 
+    def merge(self, src: str, dst: str) -> bool:
+        """Fold game `src`'s history into `dst`: sessions, lines seen, notes. src is
+        removed. False when src has no history."""
+        with self._lock:
+            if src == dst or src not in self.games:
+                return False
+            a = self.games.pop(src)
+            b = self.game(dst)
+            starts = {x.get("start") for x in b["sessions"]}
+            b["sessions"] = sorted(b["sessions"] + [x for x in a.get("sessions", [])
+                                                    if x.get("start") not in starts],
+                                   key=lambda x: x.get("start", 0))
+            b["seen"] = list(dict.fromkeys(b["seen"] + list(a.get("seen", []))))
+            b.pop("_seen_set", None)
+            na, nb = (a.get("notes") or "").strip(), (b.get("notes") or "").strip()
+            if na and na != nb:
+                b["notes"] = f"{nb}\n\n— from {src} —\n{na}" if nb else na
+            if not b.get("script_lines") and a.get("script_lines"):
+                b["script_lines"] = a["script_lines"]
+            self._dirty = True
+            return True
+
     def remove(self, name: str) -> None:
         with self._lock:
             if self.games.pop(name, None) is not None:

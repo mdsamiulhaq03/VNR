@@ -29,6 +29,28 @@ def backup(folder: Path, dest: Path) -> list[str]:
     return saved
 
 
+AUTO_PREFIX = "auto-backup-"
+
+
+def auto_backup(folder: Path, keep: int = 5) -> Path | None:
+    """A quiet backup next to the data files before a big change (merging games,
+    moving a game to a new version's folder). Keeps the newest `keep`."""
+    folder = Path(folder)
+    dest = folder / f"{AUTO_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    try:
+        n = 1
+        while dest.exists():
+            dest = folder / f"{AUTO_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{n}.zip"
+            n += 1
+        backup(folder, dest)
+        old = sorted(folder.glob(f"{AUTO_PREFIX}*.zip"), key=lambda p: p.stat().st_mtime)
+        for p in old[:-keep] if keep > 0 else old:
+            p.unlink(missing_ok=True)
+    except OSError:
+        return None
+    return dest
+
+
 def restore(src: Path, folder: Path) -> list[str]:
     """Put a backup's files back into folder (old ones kept as *.before-restore).
     Raises ValueError for a file that isn't a VN Reader backup."""

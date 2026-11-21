@@ -387,6 +387,69 @@ class Config:
             self.save()
         return new
 
+    def relink_exe(self, game: str, old: str, new: str) -> None:
+        """A new version of the game has a different .exe name: the game now uses `new`,
+        and the reading area learned for `old` comes along."""
+        s = self.settings
+        with self._lock:
+            info = s.games.setdefault(game, {})
+            info["exe"] = new
+            if old and new and old.lower() != new.lower():
+                regs = s.regions_by_exe.get(old.lower())
+                cur = s.regions_by_exe.get(new.lower())
+                if regs and not (cur and (cur.get("text") or cur.get("name"))):
+                    s.regions_by_exe[new.lower()] = dict(regs)
+                t = s.target_window or {}
+                if (t.get("exe") or "").lower() == old.lower():
+                    s.target_window = {"exe": new, "title": t.get("title", "")}
+            self.save()
+
+    def merge_game(self, src: str, dst: str) -> bool:
+        """Fold game `src` into `dst` (two entries for one game, e.g. an older version):
+        characters, fix-ups and counts move over; dst's own settings win. src is removed.
+        Returns False when there's nothing to do."""
+        s = self.settings
+        if src == dst or src not in s.games and src not in s.voices:
+            return False
+        with self._lock:
+            a = s.games.pop(src, {}) or {}
+            b = s.games.setdefault(dst, {})
+            for k, v in a.items():
+                if k not in b or b[k] in ("", None, [], {}):
+                    b[k] = v
+            b["lines"] = int(b.get("lines", 0) or 0) + int(a.get("lines", 0) or 0)
+            b["last_played"] = max(float(a.get("last_played", 0) or 0),
+                                   float(b.get("last_played", 0) or 0))
+            if a.get("tags") or b.get("tags"):
+                b["tags"] = list(dict.fromkeys((b.get("tags") or []) + (a.get("tags") or [])))
+            src_chars = s.voices.pop(src, {}) or {}
+            dst_chars = s.voices.setdefault(dst, {})
+            for name, rec in src_chars.items():
+                have = dst_chars.get(name)
+                if have is None:
+                    dst_chars[name] = rec
+                    continue
+                have["lines"] = int(have.get("lines", 0) or 0) + int(rec.get("lines", 0) or 0)
+                if rec.get("aliases"):
+                    have["aliases"] = list(dict.fromkeys(have.get("aliases", []) +
+                                                         rec["aliases"]))
+                for k in ("first_seen", "last_seen"):
+                    if rec.get(k):
+                        pick = min if k == "first_seen" else max
+                        have[k] = pick(rec[k], have.get(k) or rec[k])
+            rules = s.fixups.setdefault(dst, [])
+            seen = {((r.get("find") or "").lower(), (r.get("replace") or "").lower())
+                    for r in rules}
+            for r in s.fixups.pop(src, []) or []:
+                key = ((r.get("find") or "").lower(), (r.get("replace") or "").lower())
+                if key not in seen:
+                    rules.append(r)
+                    seen.add(key)
+            if s.ocr_profile == src:
+                s.ocr_profile = dst
+            self.save()
+        return True
+
     def absorb_broken(self, game: str, name: str = "") -> int:
         """Characters with names that can't be real ('<function pov_view at 0x…>', from
         an older game hook): with `name` (the real name of a character whose name the

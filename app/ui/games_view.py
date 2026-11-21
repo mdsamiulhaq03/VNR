@@ -23,7 +23,8 @@ from ..game_scripts.detect import ENGINE_LABEL
 from ..playtime import (PlayLog, current_streak, fmt_duration, lines_per_hour,
                         milestone_states, milestones)
 from . import theme
-from .components import (ElidedLabel, EmptyState, FlowLayout, GridFlow, button, icon_button,
+from .components import (Banner, ElidedLabel, EmptyState, FlowLayout, GridFlow, button,
+                         icon_button,
                          label, section)
 
 SOURCE_LABEL = {"auto": "Automatic", "hook": "Game hook (live)", "files": "Script + OCR",
@@ -310,6 +311,7 @@ class GamesView(QWidget):
     delete_requested = Signal(str)            # delete this game (asks first)
     play_requested = Signal(str)              # start the game's .exe
     rename_requested = Signal(str)
+    merge_requested = Signal(str)             # fold this game into another one
 
     def __init__(self, cfg, log: PlayLog, voice_label: Callable[[str, str], str]):
         super().__init__()
@@ -392,6 +394,14 @@ class GamesView(QWidget):
         ss = self.log.sessions(g)
         return max([self._info(g).get("last_played", 0)] + [s.end for s in ss])
 
+    def missing(self, g: str) -> bool:
+        """The game's folder or .exe is gone (usually: a new version replaced it)."""
+        info = self._info(g)
+        path, exe = info.get("path", ""), info.get("exe", "")
+        if not path:
+            return False
+        return not Path(path).is_dir() or bool(exe) and not (Path(path) / exe).is_file()
+
     def exe_path(self, g: str) -> str:
         info = self._info(g)
         path, exe = info.get("path", ""), info.get("exe", "")
@@ -452,6 +462,8 @@ class GamesView(QWidget):
             last = self._last_played(n)
             hidden = self.log.game(n).get("hidden")
             status = STATUS_LABEL.get(self._info(n).get("status", "playing"), "Playing")
+            if self.missing(n):
+                status += "  ·  folder missing"
             sub = (f"{status}  ·  {fmt_duration(self.log.total_seconds(n), short=True)}  ·  "
                    f"{_day(last) if last else 'not played yet'}")
             it = QListWidgetItem()
@@ -543,6 +555,15 @@ class GamesView(QWidget):
         hv.addLayout(pr)
         head.addLayout(hv, 1)
         v.addLayout(head)
+        if self.missing(g):
+            self.missing_banner = Banner(
+                f"Can't find the game at {folder}. Updated to a new version? Point VN "
+                "Reader to the new folder: play time, notes, cast and voices are kept.",
+                "warn", "triangle-alert", "Locate new version…",
+                lambda: self.folder_requested.emit(g))
+            v.addWidget(self.missing_banner)
+        else:
+            self.missing_banner = None
 
         # actions: Play, Continue reading, everything else in ⋯
         b = QHBoxLayout()
@@ -719,6 +740,8 @@ class GamesView(QWidget):
             if it.data(Qt.UserRole) == g:
                 last = self._last_played(g)
                 status = STATUS_LABEL.get(self._info(g).get("status", "playing"), "Playing")
+                if self.missing(g):
+                    status += "  ·  folder missing"
                 sub = (f"{status}  ·  {fmt_duration(self.log.total_seconds(g), short=True)}"
                        f"  ·  {_day(last) if last else 'not played yet'}")
                 self.list.setItemWidget(it, _GameRow(self._icon(g), g, sub,
@@ -727,14 +750,18 @@ class GamesView(QWidget):
     def _more_menu(self, g: str, anchor):
         info = self._info(g)
         m = QMenu(self)
-        m.addAction(theme.icon("folder-open", "TEXT_2"), "Game folder…",
-                    lambda: self.folder_requested.emit(g))
-        if info.get("engine") == "renpy" and info.get("path"):
+        m.setToolTipsVisible(True)
+        a = m.addAction(theme.icon("folder-open", "TEXT_2"),
+                        "Change game folder (new version)…" if info.get("path")
+                        else "Game folder…", lambda: self.folder_requested.emit(g))
+        a.setToolTip("A new version in another folder: play time, notes, cast and voices "
+                     "are kept")
+        if info.get("engine") == "renpy" and info.get("path") and Path(info["path"]).is_dir():
             on = renpy_hook.installed(info["path"])
             m.addAction(theme.icon("x" if on else "zap", "TEXT_2"),
                         "Remove game hook" if on else "Install game hook (exact text, no OCR)",
                         lambda: self.hook_requested.emit(g))
-        if info.get("path"):
+        if info.get("path") and Path(info["path"]).is_dir():
             m.addAction(theme.icon("external-link", "TEXT_2"), "Open the game folder",
                         lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(info["path"])))
         m.addAction(theme.icon("file-down", "TEXT_2"), "Export history to CSV…",
@@ -745,6 +772,8 @@ class GamesView(QWidget):
                     lambda: self._toggle_hidden(g))
         m.addAction(theme.icon("square-pen", "TEXT_2"), "Rename…",
                     lambda: self.rename_requested.emit(g))
+        m.addAction(theme.icon("merge", "TEXT_2"), "Merge into another game…",
+                    lambda: self.merge_requested.emit(g))
         m.addSeparator()
         m.addAction(theme.icon("trash-2", "DANGER"), "Delete game…",
                     lambda: self.delete_requested.emit(g))

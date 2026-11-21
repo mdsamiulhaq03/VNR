@@ -45,6 +45,35 @@ def find_exes(path: str | Path) -> list[str]:
     return sorted(out, key=lambda n: (len(n), n.lower()))
 
 
+def exe_stem(name: str) -> str:
+    """An exe's name without its version: "Studio_Hearts-0.6.1.exe" -> "studiohearts".
+    Two builds of the same game usually share this."""
+    s = Path(name).stem.lower()
+    while True:
+        t = re.sub(r"[\s._-]+(pc|win|windows|x64|x86|64bit|32bit)$", "", s)  # platform
+        t = re.sub(r"[\s._-]*v?\d+([._-]\d+)*[a-z]?$", "", t)              # version
+        if t == s or not t:
+            break
+        s = t
+    return re.sub(r"[^a-z0-9]", "", s)
+
+
+def best_exe(exes: list[str], old: str = "") -> str:
+    """The game's exe among exes: the same name as before, else the one that is the old
+    exe with a different version number, else the main-looking one ("" if none)."""
+    if not exes:
+        return ""
+    low = {e.lower(): e for e in exes}
+    if old and old.lower() in low:
+        return low[old.lower()]
+    stem = exe_stem(old) if old else ""
+    if stem:
+        for e in exes:
+            if exe_stem(e) == stem:
+                return e
+    return exes[0]
+
+
 _TITLE = re.compile(r"""^\s*define\s+config\.name\s*=\s*_{0,2}\(?\s*["']([^"']+)["']""",
                     re.M)
 
