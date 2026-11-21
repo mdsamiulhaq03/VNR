@@ -301,6 +301,26 @@ The current-line card has a subtle diagonal glow: `theme.mix(CARD, ACCENT, 6–1
 `CARD`, so it follows the accent and both themes. There is deliberately no drop shadow:
 a Qt graphics effect re-renders the card on every sentence highlight.
 
+## UI round 2 (November 2026)
+
+### Search fields: the magnifier is centred
+Before: the magnifier was a Qt leading action. Qt places it from the contents rect,
+so the field's QSS padding pushed it about 3 px below the text's centre line (visible
+in every search box). After: `SearchField` draws its own `IconLabel` and re-centres it
+in `resizeEvent`, with text margins keeping the text clear of it. It is centred to
+within 1 px at 24, 30 and 40 px field heights (`tests/test_playtime_history.py`).
+
+### Games: play time history for any month
+Before: one fixed "Play time, last 14 days" chart, with no way to see older days, even
+though `playlog.json` keeps every day ever played (`Session.days`). After:
+`PlayTimeHistory` has a month picker (every month from the first one played to now,
+with no gaps) and ‹ › buttons that step 10 days at a time (1–10, 11–20, 21–end). The
+arrows carry on into the previous or next month. The chart opens on the 10 days around
+today and shows the month's total. All of a month's windows share the month's best day
+as their scale, so bars compare across windows. Bars grow in over 220 ms (none with
+reduced motion). Keys: Left/Right step through the windows, PageUp/PageDown change the
+month. New `PlayLog.history_months` / `month_days`; no data or format change.
+
 ## Outstanding / out of scope for now
 
 CosyVoice routing, LICENSE, audiobook export, choice-menu reading, preparing every

@@ -11,7 +11,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QFileInfo, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (QEasingCurve, QFileInfo, QRectF, QSize, Qt, QTimer, QUrl,
+                            QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QLinearGradient,
                            QPainter, QPainterPath, QPixmap)
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog,
@@ -46,15 +47,38 @@ class DayBars(QWidget):
 
     LABEL_H = 18
 
-    def __init__(self):
+    def __init__(self, name: str = "Play time per day, last 14 days"):
         super().__init__()
         self.days: list[tuple[str, float]] = []
+        self.today: date | None = None
+        self.top = 0.0                 # fixed scale (e.g. the month's best day); 0 = auto
+        self._grow = 1.0               # 0..1 while the bars grow in after a change
+        self._anim = QVariantAnimation(self)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._grew)
         self.setMinimumHeight(130)
         self.setMouseTracking(True)
-        self.setAccessibleName("Play time per day, last 14 days")
+        self.setAccessibleName(name)
 
-    def set_days(self, days: list[tuple[str, float]]):
+    def set_days(self, days: list[tuple[str, float]], today: date | None = None,
+                 top: float = 0.0, animate: bool = False):
         self.days = days
+        self.today = today
+        self.top = top
+        ms = theme.motion(220) if animate else 0
+        self._anim.stop()
+        if ms:
+            self._grow = 0.0
+            self._anim.setDuration(ms)
+            self._anim.start()
+        else:
+            self._grow = 1.0
+        self.update()
+
+    def _grew(self, v):
+        self._grow = float(v)
         self.update()
 
     def _bar_rects(self):
@@ -62,15 +86,15 @@ class DayBars(QWidget):
         w, h = self.width(), self.height() - self.LABEL_H - 4
         gap = 8 if w / n > 30 else 4
         bw = max(4.0, (w - gap * (n - 1)) / n)
-        top = max((s for _, s in self.days), default=0) or 1
+        top = self.top or max((s for _, s in self.days), default=0) or 1
         for i, (_d, s) in enumerate(self.days):
-            bh = max(3.0, (h - 6) * s / top) if s > 0 else 2.0
+            bh = max(3.0, (h - 6) * min(1.0, s / top) * self._grow) if s > 0 else 2.0
             yield i, QRectF(i * (bw + gap), h - bh, bw, bh)
 
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        today = date.today().isoformat()
+        today = (self.today or date.today()).isoformat()
         f = QFont(theme.SANS)
         f.setPixelSize(theme.FS_XS)
         p.setFont(f)
@@ -79,17 +103,19 @@ class DayBars(QWidget):
         for i, r in rects:
             d, s = self.days[i]
             is_today = d == today
+            future = d > today
             p.setPen(Qt.NoPen)
             col = QColor(theme.ACCENT if is_today else theme.TEXT_3)
             if s <= 0:
-                col = QColor(theme.BORDER_HOVER)       # a thin baseline: not played
+                col = QColor(theme.BORDER if future else theme.BORDER_HOVER)  # not played
             p.setBrush(col)
             p.drawRoundedRect(r, 3, 3)
             if narrow and i % 2 and not is_today:
                 continue                               # every other label when tight
             day = datetime.fromisoformat(d)
             text = "Today" if is_today and not narrow else str(day.day)
-            p.setPen(QColor(theme.ACCENT if is_today else theme.TEXT_2))
+            p.setPen(QColor(theme.ACCENT if is_today else
+                            theme.TEXT_3 if future else theme.TEXT_2))
             p.drawText(QRectF(r.left() - 8, self.height() - self.LABEL_H, r.width() + 16,
                               self.LABEL_H), Qt.AlignHCenter | Qt.AlignBottom, text)
 
@@ -97,11 +123,149 @@ class DayBars(QWidget):
         for i, r in self._bar_rects():
             if r.left() <= e.position().x() <= r.right():
                 d, s = self.days[i]
+                future = d > (self.today or date.today()).isoformat()
                 QToolTip.showText(e.globalPosition().toPoint(),
                                   f"{datetime.fromisoformat(d).strftime('%a %d %b')}: "
-                                  f"{fmt_duration(s, short=False) if s else 'not played'}", self)
+                                  f"{fmt_duration(s, short=False) if s else 'not yet' if future else 'not played'}",
+                                  self)
                 return
         QToolTip.hideText()
+
+
+class PlayTimeHistory(QWidget):
+    """Play time per day for any month, 10 days at a time: a month picker, ‹ › to step
+    through the month (and on into the next/previous month), the month's total. Opens
+    on the 10 days around today. Keys: Left/Right step, PageUp/PageDown change month."""
+
+    STEP = 10
+
+    def __init__(self, log: PlayLog, game: str | None, today: date | None = None):
+        super().__init__()
+        self.log, self.game = log, game
+        self.today = today or date.today()
+        self.months = log.history_months(game, self.today)        # newest first
+        self.year, self.month = self.today.year, self.today.month
+        self.start = self._window_of(self.today.day)              # first day of the window
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName("Play time history")
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(8)
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        head.addWidget(section("Play time"))
+        head.addStretch(1)
+        self.lbl_total = label("", "muted")
+        head.addWidget(self.lbl_total)
+        head.addSpacing(6)
+        self.cb_month = QComboBox()
+        self.cb_month.setAccessibleName("Month")
+        self.cb_month.setToolTip("Pick a month (PageUp / PageDown)")
+        for y, m in self.months:
+            self.cb_month.addItem(date(y, m, 1).strftime("%B %Y"), f"{y:04d}-{m:02d}")
+        self.cb_month.currentIndexChanged.connect(self._month_picked)
+        head.addWidget(self.cb_month)
+        self.b_prev = icon_button("chevron-left", "Earlier 10 days (Left arrow)",
+                                  slot=lambda: self.step(-1))
+        self.lbl_range = label("", "muted")
+        self.lbl_range.setMinimumWidth(84)
+        self.lbl_range.setAlignment(Qt.AlignCenter)
+        self.b_next = icon_button("chevron-right", "Later 10 days (Right arrow)",
+                                  slot=lambda: self.step(1))
+        head.addWidget(self.b_prev)
+        head.addWidget(self.lbl_range)
+        head.addWidget(self.b_next)
+        v.addLayout(head)
+        self.bars = DayBars("Play time per day")
+        v.addWidget(self.bars)
+        self._show(animate=False)
+
+    # ---- windows: 1-10, 11-20, 21-end (the last one holds 8-11 days) ----
+    def _window_of(self, day: int) -> int:
+        return min(1 + (day - 1) // self.STEP * self.STEP, 1 + 2 * self.STEP)
+
+    def _windows(self) -> list[int]:
+        return [1, 1 + self.STEP, 1 + 2 * self.STEP]
+
+    def _at_oldest(self) -> bool:
+        return (self.year, self.month) == self.months[-1] and self.start == 1
+
+    def _at_newest(self) -> bool:
+        return ((self.year, self.month) == (self.today.year, self.today.month)
+                and self.start == self._window_of(self.today.day))
+
+    def step(self, d: int):
+        """Move one 10-day window back (-1) or forward (+1), across months."""
+        if (d < 0 and self._at_oldest()) or (d > 0 and self._at_newest()):
+            return
+        ws = self._windows()
+        i = ws.index(self.start) + d
+        if 0 <= i < len(ws):
+            self.start = ws[i]
+        else:
+            k = self.months.index((self.year, self.month)) - d   # list is newest first
+            if not 0 <= k < len(self.months):
+                return
+            self.year, self.month = self.months[k]
+            self.start = ws[-1] if d < 0 else 1
+        self._show()
+
+    def set_month(self, year: int, month: int):
+        if (year, month) not in self.months:
+            return
+        self.year, self.month = year, month
+        now = (year, month) == (self.today.year, self.today.month)
+        self.start = self._window_of(self.today.day) if now else 1
+        self._show()
+
+    def _month_picked(self, i: int):
+        key = self.cb_month.itemData(i)
+        if key:
+            y, m = (int(x) for x in key.split("-"))
+            if (y, m) != (self.year, self.month):
+                self.set_month(y, m)
+
+    def window(self) -> list[tuple[str, float]]:
+        days = self.log.month_days(self.game, self.year, self.month)
+        end = len(days) if self.start == 1 + 2 * self.STEP else self.start + self.STEP - 1
+        return days[self.start - 1:end]
+
+    def _show(self, animate: bool = True):
+        days = self.log.month_days(self.game, self.year, self.month)
+        shown = self.window()
+        self.bars.set_days(shown, today=self.today,
+                           top=max((s for _d, s in days), default=0.0), animate=animate)
+        i = self.cb_month.findData(f"{self.year:04d}-{self.month:02d}")
+        if i >= 0 and i != self.cb_month.currentIndex():
+            self.cb_month.blockSignals(True)
+            self.cb_month.setCurrentIndex(i)
+            self.cb_month.blockSignals(False)
+        first, last = date.fromisoformat(shown[0][0]), date.fromisoformat(shown[-1][0])
+        self.lbl_range.setText(f"{first.day}–{last.day} {first.strftime('%b')}")
+        total = sum(s for _d, s in days)
+        mname = date(self.year, self.month, 1).strftime("%B")
+        self.lbl_total.setText(f"{fmt_duration(total, short=True)} in {mname}" if total
+                               else f"Not played in {mname}")
+        self.b_prev.setEnabled(not self._at_oldest())
+        self.b_next.setEnabled(not self._at_newest())
+        played = sum(s for _d, s in shown)
+        self.bars.setAccessibleDescription(
+            f"{first.strftime('%d %b')} to {last.strftime('%d %b %Y')}: "
+            f"{fmt_duration(played, short=True) if played else 'not played'}")
+
+    def keyPressEvent(self, e):
+        k = e.key()
+        if k == Qt.Key_Left:
+            self.step(-1)
+        elif k == Qt.Key_Right:
+            self.step(1)
+        elif k in (Qt.Key_PageUp, Qt.Key_PageDown):
+            i = self.months.index((self.year, self.month)) + (1 if k == Qt.Key_PageUp else -1)
+            if 0 <= i < len(self.months):
+                self.set_month(*self.months[i])
+        else:
+            super().keyPressEvent(e)
 
 
 class Heatmap(QWidget):
@@ -698,7 +862,7 @@ class GamesView(QWidget):
         tiles.add(StatCard(
             "history", "Play time", fmt_duration(rec["total"], short=True),
             foot=f"{rec['sessions']} session{'s' if rec['sessions'] != 1 else ''} · "
-                 "last 14 days below",
+                 "full history below",
             spark=[sec for _d, sec in days14],
             tip="Time counted while reading with the game in front"))
         speed = lines_per_hour(rec["lines"], rec["total"])
@@ -718,11 +882,9 @@ class GamesView(QWidget):
             else "Needs the game's script (Ren'Py)"))
         v.addWidget(tiles)
 
-        # chart
-        v.addWidget(section("Play time, last 14 days"))
-        bars = DayBars()
-        bars.set_days(self.log.last_days(g, 14))
-        v.addWidget(bars)
+        # chart: any month, 10 days at a time
+        self.playtime = PlayTimeHistory(self.log, g)
+        v.addWidget(self.playtime)
         v.addWidget(section("Activity, last year"))
         self.heat = Heatmap()
         self.heat.set_days(self.log.per_day(g))

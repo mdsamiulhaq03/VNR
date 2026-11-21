@@ -6,6 +6,7 @@ playlog.json next to settings.json (saved every 30 s and when a session ends).
 """
 from __future__ import annotations
 
+import calendar
 import json
 import os
 import threading
@@ -196,6 +197,37 @@ class PlayLog:
         return [((today - timedelta(days=k)).isoformat(),
                  per.get((today - timedelta(days=k)).isoformat(), 0.0))
                 for k in range(n - 1, -1, -1)]
+
+    def history_months(self, name: str | None,
+                       today: date | None = None) -> list[tuple[int, int]]:
+        """(year, month) of every month from the first one with play time up to this
+        month, newest first, with no gaps (so ‹ › never jumps over a month). The current
+        month is always there, so the chart can open on it before anything was played."""
+        today = today or date.today()
+        first = (today.year, today.month)
+        for day, sec in self.per_day(name).items():
+            if sec > 0:
+                try:
+                    d = date.fromisoformat(day)
+                except ValueError:
+                    continue
+                first = min(first, (d.year, d.month))
+        out, (y, m) = [], (today.year, today.month)
+        while (y, m) >= first:
+            out.append((y, m))
+            y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+        return out
+
+    def month_days(self, name: str | None, year: int,
+                   month: int) -> list[tuple[str, float]]:
+        """[(YYYY-MM-DD, seconds)] for every day of one month, 0 for days not played."""
+        per = self.per_day(name)
+        days = calendar.monthrange(year, month)[1]
+        out = []
+        for k in range(1, days + 1):
+            iso = date(year, month, k).isoformat()
+            out.append((iso, per.get(iso, 0.0)))
+        return out
 
     def records(self, name: str) -> dict:
         ss = [s for s in self.sessions(name) if s.seconds > 0 or s.lines]
