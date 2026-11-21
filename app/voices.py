@@ -66,21 +66,64 @@ yuji kirito shiro kaoru haruhiko itsuki
 _F_SUFFIX = ("ko", "mi", "ka", "na", "yo", "ri", "ne", "e", "ha")
 _M_SUFFIX = ("ro", "ta", "suke", "shi", "to", "ya", "ki", "ji", "ru", "go", "o", "ma")
 
-_detector = None
+# Common given names the US records miss (European, Slavic, Arabic, South Asian, East
+# Asian). Written for VN Reader.
+_INTL_FEMALE = frozenset("""
+klara viktoria yulia julia zahra lyra rabiah aisha aysha fatima fatma leila layla laila
+mariam maryam noor nour yasmin yasmeen amira samira zainab khadija hana hanna inga ingrid
+astrid sigrid freya frida helga greta gretchen liesel annika anneliese birgit dagmar katja
+katya natasha natalya nadia nadya oksana olga svetlana tatiana tatyana irina ilona ludmila
+lyudmila galina darya daria anastasia anya alyona alena elena yelena ekaterina yekaterina
+marina polina sofia sofiya zoya vera valentina veronika larisa kseniya ksenia agnieszka
+magdalena malgorzata zofia jadwiga dorota beata elzbieta milena jana petra zuzana lucie
+eszter zsofia reka timea ioana ileana anca roxana bianca chiara giulia francesca alessia
+federica ginevra beatrice gaia elodie amelie chloe manon margaux oceane solene ines lucia
+carmen pilar rocio esperanza consuelo ximena paloma marisol dolores mercedes priya ananya
+aditi anjali deepika divya kavya lakshmi meera neha pooja radha riya sita shreya sunita
+sushma tanvi zara mei ling xiu xiaoli lian jia minji seoyeon soyeon yuna jisoo hyejin rim
+""".split())
+_INTL_MALE = frozenset("""
+igor ivan dmitri dmitry sergei sergey nikolai alexei aleksei andrei yuri boris vladimir
+vladislav viktor oleg pavel anatoly anatoli mikhail fyodor gennady konstantin stanislav
+vasily yaroslav kirill maxim grigori grigory ilya nikita sasha misha piotr pawel tomasz
+krzysztof wojciech jakub lukasz marek jiri vaclav ondrej miklos laszlo zoltan bogdan mihai
+florin klaus jurgen jorg dieter wolfgang helmut gunther lars sven bjorn anders nils olaf
+erik henrik jens rami omar ahmed ahmad mohammed muhammad mustafa hassan hussein ali karim
+khalid tariq yusuf youssef ibrahim ismail hamza bilal zayd zaid malik arjun rahul rohan
+vikram aditya amit anil sanjay suresh rajesh ravi vijay pradeep deepak kunal nikhil
+siddharth luca matteo lorenzo giovanni giuseppe alessandro francesco marco davide jean
+pierre jacques francois thierry pascal mathieu luc antoine guillaume jose juan carlos
+miguel alejandro javier diego pablo sergio rafael fernando joao tiago wei hao ming tao jin
+minho jisung seojun hyun taeyang
+""".split())
+# Names ending in -a / -ah are mostly female in Western and Slavic naming, except these.
+_A_MALE = frozenset("""
+luca nikita ilya sasha misha joshua ezra jonah noah micah elijah isaiah jeremiah obadiah
+zachariah josiah mustafa hamza andrea kuzma foma savva vova yasha pasha grisha kostya
+tolya sanya
+""".split())
+# Roles and ranks that say nothing about gender ("Bishop Mara", "Captain Kozlov"): the
+# name after them decides.
+_ROLE_WORDS = frozenset("""
+bishop captain capt doctor dr professor prof officer detective agent sergeant sgt general
+colonel major lieutenant lt commander admiral chief guard soldier knight teacher sensei
+nurse coach pilot driver slave servant student cleric shopkeeper merchant young little big
+the a an
+""".split())
 
 
 def _gg(name: str) -> str:
-    global _detector
-    try:
-        if _detector is None:
-            import gender_guesser.detector as gd
-            _detector = gd.Detector(case_sensitive=False)
-        g = _detector.get_gender(name)
-    except Exception:
-        return "unknown"
-    if g in ("female", "mostly_female"):
+    """A given name's usual sex: VN Reader's own international list, then the public-
+    domain US baby-name records (app/name_data.py)."""
+    from .name_data import FEMALE, MALE
+    n = name.strip().lower()
+    if n in _INTL_FEMALE:
         return "female"
-    if g in ("male", "mostly_male"):
+    if n in _INTL_MALE:
+        return "male"
+    if n in FEMALE:
+        return "female"
+    if n in MALE:
         return "male"
     return "unknown"
 
@@ -115,7 +158,15 @@ def guess_gender(name: str) -> str:
         return "male"
     if re.search(r"-(?:chan|tan)\b", low):
         return "female"
-    first = re.split(r"[\s\-_.]+", name.strip())[0]
+    if any(w in ("man", "guy", "gentleman", "dude") for w in words):
+        return "male"
+    if any(w in ("woman", "gal", "milf") for w in words):
+        return "female"
+    parts = [w for w in re.split(r"[\s\-_.&]+", name.strip()) if w]
+    named = [w for w in parts if re.sub(r"[^a-z]", "", w.lower()) not in _ROLE_WORDS]
+    if not named:                    # only roles ("Slave", "The Guard"): no name to go by
+        return "unknown"
+    first = named[0]
     key = re.sub(r"[^a-z]", "", first.lower())
     if not key:
         return "unknown"
@@ -126,6 +177,8 @@ def guess_gender(name: str) -> str:
     g = _gg(first)
     if g != "unknown":
         return g
+    if len(key) >= 4 and key.endswith(("a", "ah")) and key not in _A_MALE:
+        return "female"                          # Klara, Viktoria, Zahra (not Luca, Noah)
     if len(key) >= 3:
         if key.endswith(_F_SUFFIX):
             return "female"

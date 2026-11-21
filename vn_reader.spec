@@ -3,7 +3,7 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 datas, binaries, hiddenimports = [], [], []
 for pkg in ("winrt", "winocr", "_soundfile_data", "_sounddevice_data", "sounddevice",
-            "gender_guesser", "spellchecker",
+            "spellchecker",
             "soundfile"):
     try:
         d, b, h = collect_all(pkg)
@@ -39,7 +39,8 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    excludes=["tkinter", "pytest", "matplotlib", "IPython"],
+    excludes=["tkinter", "pytest", "matplotlib", "IPython",
+              "gender_guesser"],   # GPLv3: never bundled (app/name_data.py replaces it)
     noarchive=False,
 )
 pyz = PYZ(a.pure)
