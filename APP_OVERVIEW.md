@@ -44,7 +44,11 @@ The loop:
    always interrupts the older one. Next lines are prepared ahead of time.
 6. **Optionally advance the game** (auto-advance: press Enter/Space/Ctrl or click).
 
-Everything runs locally. Nothing is sent to the internet.
+Everything runs locally. Nothing is sent to the internet, except with the opt-in
+**AI casting** (Settings → AI casting, off by default) set to its online provider: then
+sample lines and profiles of a game's characters go to that service (Gemini by default;
+explicit lines are left out). Its local provider, Ollama, keeps everything on the PC.
+See section 8.6.
 
 The content is **adult-oriented**: the presets, mood scripts, moan detection and word
 lists include sexual vocabulary on purpose (these games are commonly adult VNs). Ages are
@@ -144,6 +148,11 @@ app/
   name_data.py              given names by sex (public-domain US baby-name records)
   voice_bank.py             one VoiceStudio clone per design (+ emotional variants)
   voice_prep.py             makes the main cast's voices ahead, in quiet time
+  llm.py                    AI casting's model: online (Gemini, OpenAI-compatible) or
+                            local Ollama, one JSON call, fallback, .env key
+  ai_cast.py                AI casting: collect lines, ask, validate, unique voices,
+                            new voices, safety rules, cache, recast one character
+  profiles.py               character profiles (per game; AI vs user fields)
   emotion.py                stage directions, moods, speaker-name tags, expression tags
   speech_queue.py           the speech worker: Line, chunking, prefetch, cache, fallback
   skip_gate.py              detects the player skipping (lines arriving too fast)
@@ -194,19 +203,21 @@ app/
       games.py              GamesMixin: library, folders/new versions, hook, script loading
       voices.py             VoicesMixin: Cast and Voices page handlers, previews, mood demo
       floating.py           FloatingMixin: bubble / mini-player, tray
+      ai.py                 AiMixin: AI casting runs, recast one character, profiles
       common.py             asset_path, iso_lang
     shell.py                Sidebar, Page, FadeStack, StatusSegment, TabsAdapter
     theme.py                design tokens, light/dark palettes, QSS, icons, fonts
     components.py           buttons, dialogs/sheets, avatars, banners, layouts, switches
     dashboard.py            Read-page widgets: transcript, preview, cast list, toast, meter
-    characters_view.py      Cast page
-    presets_view.py         Voices page
+    characters_view.py      Cast page (search, Filters popover, AI markers, profile)
+    presets_view.py         Voices page (per-game names, Used / Not used, Removed)
+    ai_dialogs.py           New voice form, profile editor, Recast with AI dialog
     voice_picker.py         grouped voice picker dialog
     fixups_view.py          Fix-ups page (rules + game word memory)
     history_view.py         History page (sessions, Quotes/bookmarks, export, play all)
     games_view.py           Games page (library, play time charts, records, notes)
     screenshot_view.py      Screenshot page (drop/paste an image, it's read aloud)
-    settings_view.py        Settings page (9 sections)
+    settings_view.py        Settings page (10 sections, incl. AI casting)
     logs_view.py            Settings -> Logs live viewer
     setup_wizard.py         first-launch 4-step guide
     region_picker.py        full-screen overlay to drag a rectangle
@@ -220,7 +231,8 @@ assets/                     icons (Lucide SVG), fonts, vnr.ico/png
 docs/screenshots/           README images
 tests/                      pytest suite (see section 15)
 tools/                      log_stats.py (voice delays/stalls from the logs), check_voices.py,
-                            emotion_demo.py, make_icon.py
+                            emotion_demo.py, make_icon.py, ai_cast_check.py (a live
+                            casting request to Gemini and Ollama)
 IMPROVEMENT_PLAN.md         audit, baseline numbers, every change with before/after
 THIRD_PARTY_NOTICES.md      licences of bundled assets and packages
 ```
@@ -707,11 +719,103 @@ Other API: `cached`, `enabled` (`save_vs_profiles`), `status` (ready/making/fail
 
 ### 8.5 `VoicePrep` (`app/voice_prep.py`)
 
+(`lines_by_speaker()` is the shared speaker → lines grouping, also used by AI casting.)
+
 With a game's script known and `prepare_ahead` on: `plan()` finds the "main cast"
 (characters with >= `MIN_LINES`=20 script lines) and the mood variants their lines use
 at least `MIN_MOOD`=3 times. `_on_prep_plan` adds them to the Cast (so the voice made is
 the one they'll use), skips names the player already heard under another name
 (`shown_as_someone_else`), and `VoicePrep.start(jobs)` makes them in quiet time.
+
+### 8.6 AI casting (`app/llm.py`, `app/ai_cast.py`, `app/profiles.py`, `ui/window/ai.py`)
+
+Off by default (`settings.ai_cast`). The language model is used for three things only:
+choosing a character's voice, creating a voice when none fits, and filling the casting
+fields of a character's profile.
+
+**Providers** (`llm.py`): `Provider(kind "online"|"ollama", url, model, key)`.
+- Online: OpenAI-compatible `POST {url}/chat/completions` with
+  `response_format=json_object`. Default `GEMINI_URL` (Gemini's OpenAI endpoint) and
+  `GEMINI_MODEL` `gemini-3.5-flash`. Measured 25 Nov 2026: `gemini-2.5-flash` was closed to
+  new users (404), and `gemini-3.8-flash` / `gemini-flash-latest` often answered 503 "high
+  demand".
+- Ollama: native `POST {url}/api/chat` with `format:"json"`, `think:false` (Qwen3
+  otherwise thinks first) and `keep_alive:"30s"` (unloads, so OmniVoice gets the 8 GB GPU
+  back). Default `qwen3:4b` (2.5 GB). Measured on the RTX 3060 Ti: 0.2 s per small reply
+  warm, ~5 s to load, 34 s for three characters (GPU nearly full). The first call after
+  installing a model took 65 s (warm-up).
+- The key: `ai_online_key`, else `GEMINI_API_KEY` from the environment or a `.env` next
+  to the exe / repo, in the working folder or in `%APPDATA%\VNReader`. `.env` is
+  git-ignored and never bundled; the key is masked in **Save a report…** and never logged.
+- `chat_json` retries a busy service (5xx, short 429) twice. `ask` / `chain`: the chosen
+  provider, then Ollama when the online one fails (`FALLBACK_KINDS`: auth, no_key,
+  rate_limit, blocked, network, timeout, bad_json, no_model, server) and
+  `ai_fallback_ollama` is on. `LlmError.kind` is one of those or `not_running`.
+- `test()` (Settings → Test connection) and `ollama_models()` (the model dropdown).
+
+**Casting** (`ai_cast.py`):
+1. `collect(script, speaker_tag, read_narrator)`: characters with 5+ script lines, most
+   first. Each gets ~25 sample lines spread over the story, plus up to 4 lines by others
+   that mention them (clues like "Mom").
+2. `sample_for(online=True)` leaves explicit lines out (`is_explicit`: word list +
+   aroused/seductive moods); Ollama gets them all.
+3. `build_request`: the voice catalogue (`cfg.game_presets(game)`, this game's names,
+   `taken` voices, `narrator_only`), the allowed roles, accents and each character's
+   lines, mentions and profile (`profiles.for_prompt`: values + `set_by_user`).
+   Batches: 15 characters online, 6 for Ollama. A batch with bad JSON or a blocked reply
+   is split in two and tried again.
+4. `validate`: known ids only (max 3), roles from `presets.ROLES`, adult ages only, profile
+   keys only. A `new_voice` (`validate_new_voice`) needs a gender and a script of 3 takes.
+5. `resolve(results, lines, presets, chars, targets)`: unique voices, most lines choose
+   first. Voices held by non-targets stay theirs. Narrator voices are for the narrator
+   only. If nothing ranked is free: the new voice, else `voices.pick_preset`.
+6. `assign`: preset, `preset_auto=True`, `ai_cast=True`, `ai_why`, gender (only while
+   `gender_auto`), role. Then the user's profile accent / pitch preferences
+   (`rec["accent"]`, `pitch_override`) and the AI's profile fields (never over user
+   fields). `make_voice` creates a `u-` preset named "<Character>'s voice" with
+   `ai_made`, `made_for` = game, the model's script (`p["script"]`, so the key gets
+   `|s:<hash>`) and a seed that makes its voice key unique.
+7. `apply` (automatic, after a script is read): only `eligible` records change, meaning
+   no `voice_override`, `preset_auto` not False and not heard yet (`unmet` or 0 lines).
+   New names become `unmet` records (hidden until they speak). Everyone else gets
+   `rec["ai_suggest"] = {"preset", "why"}`, shown on their card with Use / dismiss.
+- `run()` is the whole game, cached in `<settings folder>/ai_cast/<game>.json` by
+  `script_hash` (names + line counts). Re-cast (Settings) and every per-character
+  request bypass the cache.
+- `recast_one` / `apply_one`: one character, a proposal first (nothing changes until
+  Apply; a new voice is made on Apply). Regenerate passes `do_not_suggest`.
+- `ask_profile` / `apply_profile`: regenerate the AI fields of one profile.
+
+**In the window** (`ui/window/ai.py`, `AiMixin`): `_on_script_ready` calls
+`_start_ai_cast()` first. While it runs, `_start_voice_prep` waits (`_ai_busy`), and
+`_on_ai_cast_done` applies the result, then starts voice prep, also after a failure (a
+toast says the voices were picked the usual way).
+- Requests run on threads. Results come back through `bridge.ai_cast_done` /
+  `bridge.ai_profile` or the dialog's own `_done` signal, and are written on the UI
+  thread only.
+- `_ai_recast_char` opens `RecastDialog`: now vs AI suggests, Hear it, Regenerate, Apply.
+  It warns when the voice was picked by hand.
+- `_edit_profile` opens `ProfileDialog` (edits become `source: "user"`; Regenerate AI
+  fields).
+- `_ai_recast_quietly` re-asks for characters whose voice was removed from the game.
+- `_char_info` builds a character's sample from the script, else from the lines heard
+  this session (OCR games).
+
+**Profiles** (`profiles.py`): `rec["profile"] = {field: {"value", "source": "ai"|"user"}}`
+per game. Fields: personality, description, story_role (separate from the casting
+`role`), speaking_style, voice_direction, accent, pitch, notes. A new character gets
+only facts (`basic()`: the narrator's story role). `merge_ai` never touches user
+fields and, with fewer than 5 lines, fills only description / story role / speaking
+style. Profiles follow rename and merge (dst's own wins), and older records load with
+an empty profile.
+
+**Per-game voices** (`Config`): `game_presets(game)` (all voices minus
+`games[g]["removed_voices"]`) is what this game casts from (`character()`, the voice
+picker, `pick_preset` callers, AI casting). `voice_names(game)` / `voice_name(game, pid)`
+/ `set_voice_name` are a voice's name in one game only (`games[g]["voice_names"]`; the
+voice key ignores names, so nothing is remade). `remove_voice` / `restore_voice` act on
+one game only. `preset_auto` False marks a voice picked by hand (`_char_voice`,
+re-roll).
 
 ---
 
@@ -940,6 +1044,12 @@ Voices: `voices` (game -> name -> character record), `presets`, `accent_override
 
 Emotion: `emotion`, `expressive`, `emotion_voices`, `vocalize`, `emotion_strength`.
 
+AI casting (section 8.6): `ai_cast` (False), `ai_provider` (`online`/`ollama`),
+`ai_online_url`, `ai_online_model` (`gemini-3.5-flash`), `ai_online_key` (""=
+`GEMINI_API_KEY`), `ai_ollama_url` (`http://127.0.0.1:11434`), `ai_ollama_model`
+(`qwen3:4b`), `ai_fallback_ollama` (True). Voices page: `voices_used_filter`
+(`all`/`used`/`unused`).
+
 Hands-free and skipping: `auto_advance`, `advance_key` (`enter`/`space`/`click`/`ctrl`),
 `advance_delay` (0.8 s), `skip_threshold_ms` (700), `quiet_skip`, `skip_short`.
 
@@ -965,6 +1075,8 @@ Unknown keys in the JSON are ignored on load; a broken file gives default `Setti
   "words": [...], "learned": {"word": count}, "blocked": [...],   // word memory
   "text_color_auto": [r,g,b], "colour_samples": [[r,g,b], ...],
   "milestones_seen": [...], "tags": [...],
+  "removed_voices": ["f-kuudere"],            // voices taken out of this game only
+  "voice_names": {"f-sakura": "Aunt Mae"},    // this game's own names for voices
   "script_learned": {"names": {"mc": "Orion"}, "vars": {"[player]": "Orion"}, "unsure": []}
 }
 ```
@@ -1077,11 +1189,36 @@ window's HWND.
     merge, delete).
   - "Merge mood duplicates" folds `X (tag)` records. "Re-assign voices" re-picks every
     voice, with Undo.
+  - Search (`characters_view.search_text`) covers name, aliases, voice name (this
+    game's), its own name, gender, role, AI / picked-by-you and profile text. Every
+    word must match, in any order.
+  - **Filters** popover (`FILTER_GROUPS`: voice status, gender, voice type, heard, role,
+    story role). Groups combine with AND, options within a group with OR, and the
+    gender chips combine too. It shows "Filters · n", a "12 of 87" count, Clear all and
+    an empty state. `facets` / `char_matches` are pure. The state survives reloads;
+    filtering never writes records.
+  - Cast cards:
+    - an "AI cast" / "Picked by you" pill with the AI's reason;
+    - an "AI suggests …" bar (Use / ✕);
+    - **Recast with AI**;
+    - a **Profile** part in Identity (summary, AI fields marked, Edit profile…).
+  - Rows: an AI pill, and ✨ when there's a suggestion.
   - Previews say the character's own last line.
 - **Voices** (the casting studio):
   - Filter chips: All, the 6 groups, ★ Favourites. A gender toggle (any / female /
     male) combines with them.
   - Sort by group or by name (`preset_sort`).
+  - **All voices · Used here · Not used** (this game's characters; `voices_used_filter`).
+    With Not used: "Remove these N voices from this game".
+  - **Per game:**
+    - The name field renames a voice in this game only, with an "Original name: …" reset.
+    - The trash button removes it from this game only. Its characters get another voice
+      (from the AI when it's on), and Undo is offered.
+    - A "Removed (N)" chip restores voices.
+    - An AI-made voice removed from its own game, and used nowhere else, is deleted.
+  - "Made for this game" / AI pills on AI-made voices. A count under the list.
+  - **New voice** opens a form (`NewVoiceDialog`: name, gender, adult age, pitch, accent,
+    whisper, group, note, optional script); the new voice is selected.
   - Search by name / personality / texture / gender / group / roles.
   - ★ per voice, also shown first in the voice picker. A ● on rows used in this game.
   - A details panel:

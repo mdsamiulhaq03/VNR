@@ -70,7 +70,16 @@
 - **Light and dark.** An Apple-style interface with Light, Dark and Automatic (follows
   Windows) themes, a setup guide, a floating bubble or mini-player over the game, and global
   hotkeys.
-- **Local.** OCR and voices run on your PC. Nothing is sent to the internet.
+- **Local.** OCR and voices run on your PC. Nothing is sent to the internet, unless you
+  turn on **AI casting** with its online provider (Settings → AI casting): then sample
+  lines of a game's characters go to Gemini (explicit lines are left out). With its
+  local provider, Ollama, everything stays on your PC.
+- **AI casting (optional).** A language model reads each character's lines and profile
+  and picks the voice that fits them, or creates a new one. Gemini (free key, in Settings
+  or `GEMINI_API_KEY` in a `.env` file) or Ollama (`ollama pull qwen3:4b`); if Gemini
+  fails, Ollama answers instead. Characters you've already heard keep their voice and
+  get a suggestion; **Recast with AI** on a Cast card does one character, with a preview
+  first.
 
 ## Screenshots
 
