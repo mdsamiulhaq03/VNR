@@ -545,6 +545,150 @@ def apply_one(cfg, game: str, name: str, proposal: dict) -> dict:
     return rec
 
 
+# ---------------------------------------------------------------- a voice from the profile
+# Words in a profile -> the voice design (used when the model isn't asked or can't answer).
+_P_VLOW = re.compile(r"\b(very deep|booming|bass)\b", re.I)
+_P_LOW = re.compile(r"\b(deep|low|husky|sultry|gruff|smoky|throaty|rough|cold|stern|"
+                    r"commanding|authoritative|mature|dark|menacing|calm|sensual)\b", re.I)
+_P_HIGH = re.compile(r"\b(high|bright|cheerful|energetic|bubbly|sweet|playful|cute|"
+                     r"genki|excitable|lively|perky|chirpy|girlish|squeaky|bouncy)\b", re.I)
+_P_VHIGH = re.compile(r"\b(very high|squeaky|shrill)\b", re.I)
+_P_MIDDLE = re.compile(r"\b(older|mature|middle[- ]aged|mother|mom|father|dad|queen|king|"
+                       r"boss|teacher|professor|matron|veteran|in her forties|in his "
+                       r"forties|milf)\b", re.I)
+_P_OLD = re.compile(r"\b(elderly|old (?:woman|man|lady)|grand(?:mother|father|ma|pa)|aged|"
+                    r"ancient|crone)\b", re.I)
+_P_WHISPER = re.compile(r"\bwhisper", re.I)
+_P_CATEGORY = [
+    ("fantasy", r"\b(elf|elven|demon|succubus|vampire|witch|angel|goddess|mage|dragon|"
+                r"monster|fairy|spirit|magic)\w*"),
+    ("seductive", r"\b(seductive|sultry|flirt\w*|temptress|lover|love interest|girlfriend|"
+                  r"sensual|romantic|alluring|femme fatale)"),
+    ("mature", r"\b(mature|elegant|refined|queen|noble\w*|boss|mistress|teacher|mother|"
+               r"older|onee)"),
+    ("npc", r"\b(shopkeeper|receptionist|merchant|innkeeper|barmaid|maid|nurse|villager|"
+            r"clerk|waitress)"),
+]
+
+
+def _profile_text(rec: dict) -> str:
+    return " ".join(profiles.values(rec).values())
+
+
+def _own_script(info: CharInfo | None) -> list[str] | None:
+    """Three 25-45 word takes made of the character's own lines (the voice copies how
+    they really talk), or None when they have too few words."""
+    if not info or not info.samples:
+        return None
+    lines = [t for t in (re.sub(r"\[[^\]]*\]", "", x).strip() for x in info.samples)
+             if len(t.split()) >= 3]
+    takes, cur = [], []
+    for t in lines:
+        cur.append(t)
+        n = len(" ".join(cur).split())
+        if n >= 25:
+            words = " ".join(cur).split()[:45]
+            takes.append(" ".join(words))
+            cur = []
+            if len(takes) == 3:
+                break
+    if not takes and len(" ".join(lines).split()) >= 8:
+        takes = [" ".join(" ".join(lines).split()[:45])]
+    if not takes:
+        return None
+    while len(takes) < 3:
+        takes.append(takes[len(takes) % len(takes)])
+    return takes[:3]
+
+
+def design_from_profile(rec: dict, name: str, info: CharInfo | None = None) -> dict:
+    """A new voice design read off the profile (no model needed): accent and pitch as
+    written, age / pitch / style / group from its words, the script from the
+    character's own lines."""
+    text = _profile_text(rec)
+    gender = rec.get("gender") if rec.get("gender") in ("female", "male") else \
+        voices.guess_gender(name)
+    if gender not in ("female", "male"):
+        gender = "female"
+    vals = profiles.values(rec)
+    pitch = _pitch(vals.get("pitch"))
+    if not pitch:
+        if _P_VHIGH.search(text):
+            pitch = "very high pitch"
+        elif _P_VLOW.search(text):
+            pitch = "very low pitch"
+        else:
+            hi, lo = len(_P_HIGH.findall(text)), len(_P_LOW.findall(text))
+            pitch = ("high pitch" if hi > lo else "low pitch" if lo > hi else "moderate pitch")
+    age = ("elderly" if _P_OLD.search(text) else
+           "middle-aged" if _P_MIDDLE.search(text) else "young adult")
+    cat = "male" if gender == "male" else next(
+        (k for k, rx in _P_CATEGORY if re.search(rx, text, re.I)), "personality")
+    note = ", ".join(v for v in (vals.get("personality"), vals.get("speaking_style")) if v)
+    return {"gender": gender, "age": age, "pitch": pitch, "accent": _accent(vals.get("accent")),
+            "style": "whisper" if _P_WHISPER.search(vals.get("voice_direction", "") + " " +
+                                                    vals.get("speaking_style", "")) else "",
+            "note": note[:120], "category": cat, "script": _own_script(info)}
+
+
+DESIGN_SYSTEM = (
+    "You design one voice for a character of an adult visual novel. The character is an "
+    "adult. Read the profile and the lines and describe the voice that fits them. Profile "
+    "fields listed in 'set_by_user' are the user's own instructions: follow them exactly. "
+    "Answer with JSON only.")
+
+
+def ask_design(cfg, game: str, info: CharInfo) -> dict:
+    """The model designs a new voice from the profile and lines (background thread;
+    nothing is written). Raises LlmError."""
+    rec = dict(cfg.characters(game).get(info.name) or {})
+    online = cfg.settings.ai_provider != "ollama"
+    samples, _m = sample_for(info, online, 15)
+    gender = rec.get("gender") if rec.get("gender") in ("female", "male") else ""
+    user = json.dumps({"character": info.name, "profile": profiles.for_prompt(rec),
+                       "gender": gender or "decide from the profile", "lines": samples,
+                       "accents": voices.ACCENTS,
+                       "reply_format": {"new_voice": FORMAT["new_voice_format"],
+                                        "why": "at most 12 words"}}, ensure_ascii=False)
+    reply, _p = llm.ask(cfg.settings, DESIGN_SYSTEM, user, f"a voice for {info.name}")
+    spec = validate_new_voice(reply.get("new_voice") if isinstance(reply, dict) else None,
+                              gender)
+    if not spec:
+        raise llm.LlmError("bad_json", "the model didn't describe a voice")
+    return {"spec": spec, "why": re.sub(r"\s+", " ", str(reply.get("why") or ""))[:120]}
+
+
+def voice_from_profile(cfg, game: str, info: CharInfo, use_ai: bool) -> dict:
+    """A proposal for apply_one(): a brand-new voice for this character, designed from
+    their profile (by the model when use_ai, else from the profile's words). The user's
+    own accent / pitch always win; the script is their own lines when there are enough."""
+    rec = cfg.characters(game).get(info.name) or {}
+    base = design_from_profile(rec, info.name, info)
+    why = "made from the profile"
+    spec = base
+    if use_ai:
+        got = ask_design(cfg, game, info)
+        spec, why = got["spec"], got["why"] or why
+    prefs = profiles.user_preferences(rec)
+    if _accent(prefs.get("accent")):
+        spec["accent"] = _accent(prefs["accent"])
+    if _pitch(prefs.get("pitch")):
+        spec["pitch"] = _pitch(prefs["pitch"])
+    if rec.get("gender_auto") is False and rec.get("gender") in ("female", "male"):
+        spec["gender"] = rec["gender"]
+        if spec["gender"] == "male":
+            spec["category"] = "male"
+        elif spec.get("category") == "male":
+            spec["category"] = base["category"] if base["category"] != "male" \
+                else "personality"
+    if base.get("script"):
+        spec["script"] = base["script"]          # their own words beat invented ones
+    if spec["age"] not in voices.ADULT_AGES:
+        spec["age"] = "young adult"
+    return {"preset": "", "new_voice": spec, "gender": spec["gender"], "role": "",
+            "why": why, "profile": {}}
+
+
 def ask_profile(cfg, game: str, info: CharInfo) -> dict:
     """The model's profile for one character (background thread; nothing is written).
     Raises LlmError."""

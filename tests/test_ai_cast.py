@@ -428,3 +428,80 @@ def test_daily_free_tier_limit_is_not_retried_and_falls_back(monkeypatch):
     assert e.value.kind == "rate_limit" and "daily" in str(e.value)
     assert len(calls) == 1                                  # no retry: it would only waste
     assert "rate_limit" in llm.FALLBACK_KINDS               # Ollama answers instead
+
+
+# ---------------------------------------------------------------- a voice from the profile
+MAY = ["Oh, you're back! I missed you so much today, you know that?",
+       "Let's go to the festival together, it'll be so much fun, I promise!",
+       "Hehe, you look cute when you blush like that. Don't hide it!",
+       "I baked cookies this morning. They're a little burnt, but still tasty."]
+
+
+def _may(cfg, g="G"):
+    rec = cfg.character(g, "May")
+    rec.update(gender="female")
+    profiles.merge_ai(rec, {"personality": "Cheerful and affectionate",
+                            "description": "A young adult, friendly and playful",
+                            "story_role": "Love interest",
+                            "speaking_style": "Energetic and warm",
+                            "voice_direction": "Sweet and playful"}, lines=40)
+    profiles.set_user(rec, "accent", "british accent")
+    return rec
+
+
+def test_design_from_profile_reads_the_profile_words(cfg):
+    rec = _may(cfg)
+    info = ai_cast.CharInfo("May", 40, MAY)
+    d = ai_cast.design_from_profile(rec, "May", info)
+    assert d["gender"] == "female" and d["accent"] == "british accent"
+    assert d["pitch"] == "high pitch"                       # energetic, sweet, playful
+    assert d["age"] == "young adult" and d["style"] == ""
+    assert d["category"] == "seductive"                     # love interest
+    assert "Cheerful" in d["note"]
+    takes = d["script"]
+    assert len(takes) == 3 and takes[0].startswith("Oh, you're back!")    # her own lines
+    assert all(len(t.split()) <= 45 for t in takes)
+    older = {"profile": {"description": {"value": "A stern older queen with a deep voice",
+                                         "source": "user"}}, "gender": "female"}
+    d2 = ai_cast.design_from_profile(older, "Queen")
+    assert d2["age"] == "middle-aged" and d2["pitch"] == "low pitch"
+    assert d2["category"] == "mature" and d2["script"] is None
+
+
+def test_voice_from_profile_without_ai_makes_a_new_voice_on_apply(cfg, monkeypatch):
+    def no_network(*a, **k):
+        raise AssertionError("no request without AI")
+    monkeypatch.setattr(llm, "chat_json", no_network)
+    _may(cfg)
+    n = len(cfg.settings.presets)
+    prop = ai_cast.voice_from_profile(cfg, "G", ai_cast.CharInfo("May", 40, MAY), False)
+    assert prop["preset"] == "" and prop["new_voice"]["accent"] == "british accent"
+    assert len(cfg.settings.presets) == n                   # nothing made yet
+    ai_cast.apply_one(cfg, "G", "May", prop)
+    p = presets.by_id(cfg.settings.presets)[cfg.characters("G")["May"]["preset"]]
+    assert p["name"] == "May's voice" and p["ai_made"] and p["accent"] == "british accent"
+    assert p["pitch"] == "high pitch"
+    assert presets.script_takes(p)[0].startswith("Oh, you're back!")
+
+
+def test_voice_from_profile_with_ai_keeps_user_choices_and_own_lines(cfg, monkeypatch):
+    rec = _may(cfg)
+    profiles.set_user(rec, "pitch", "very high pitch")
+    seen = {}
+
+    def fake(p, system, user, timeout=None):
+        seen["user"] = json.loads(user)
+        return {"new_voice": {"gender": "female", "age": "teenager", "pitch": "low pitch",
+                              "accent": "american", "category": "personality",
+                              "note": "bubbly",
+                              "script": ["Invented words that are long enough to count "
+                                         "as a take for the voice here."]},
+                "why": "bright and bubbly"}
+    monkeypatch.setattr(llm, "chat_json", fake)
+    prop = ai_cast.voice_from_profile(cfg, "G", ai_cast.CharInfo("May", 40, MAY), True)
+    nv = prop["new_voice"]
+    assert seen["user"]["profile"]["fields"]["voice_direction"] == "Sweet and playful"
+    assert nv["accent"] == "british accent" and nv["pitch"] == "very high pitch"  # user's
+    assert nv["age"] == "young adult"                       # never a teenager
+    assert nv["script"][0].startswith("Oh, you're back!")   # her own words win
+    assert prop["why"] == "bright and bubbly"

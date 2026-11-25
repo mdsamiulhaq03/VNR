@@ -370,3 +370,41 @@ def test_undo_of_a_removal_gives_the_characters_their_voice_back(win, monkeypatc
     undo()
     assert win.cfg.characters(g)["Mira"]["preset"] == pid
     assert pid in {p["id"] for p in win.cfg.game_presets(g)}
+
+
+def test_make_a_voice_from_the_profile(cast, app, monkeypatch):
+    win = cast
+    g = win.game
+    win.cfg.settings.ai_cast = False                          # from the profile's words
+    profiles.merge_ai(win.cfg.character(g, "Mira"),
+                      {"speaking_style": "Energetic and sweet"}, lines=40)
+    profiles.set_user(win.cfg.character(g, "Mira"), "accent", "british accent")
+    other = dict(win.cfg.characters(g)["Orion"])
+    from app.ui.ai_dialogs import RecastDialog
+    seen = {}
+
+    def fake_exec(self):
+        _run_dialog(app, self)
+        seen["title"] = self.lbl_new.text()
+        seen["details"] = self.lbl_details.text()
+        return 1
+    monkeypatch.setattr(RecastDialog, "exec", fake_exec)
+    n = len(win.cfg.settings.presets)
+    win._voice_from_profile("Mira")
+    assert seen["title"].startswith("A new voice") and "british" in seen["details"]
+    rec = win.cfg.characters(g)["Mira"]
+    p = next(x for x in win.cfg.settings.presets if x["id"] == rec["preset"])
+    assert p["name"] == "Mira's voice" and p["accent"] == "british accent"
+    assert p["pitch"] == "high pitch" and len(win.cfg.settings.presets) == n + 1
+    assert dict(win.cfg.characters(g)["Orion"]) == other     # only Mira
+    win._voice_from_profile("Mira")                         # again: the old one goes
+    assert len(win.cfg.settings.presets) == n + 1
+
+
+def test_make_a_voice_needs_a_profile(cast, monkeypatch):
+    win = cast
+    asked = []
+    monkeypatch.setattr("app.ui.components.confirm", lambda *a, **k: asked.append(1) or False)
+    before = dict(win.cfg.characters(win.game)["Orion"])
+    win._voice_from_profile("Orion")
+    assert asked and dict(win.cfg.characters(win.game)["Orion"]) == before

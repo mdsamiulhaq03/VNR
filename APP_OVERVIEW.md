@@ -785,6 +785,17 @@ fields of a character's profile.
 - `recast_one` / `apply_one`: one character, a proposal first (nothing changes until
   Apply; a new voice is made on Apply). Regenerate passes `do_not_suggest`.
 - `ask_profile` / `apply_profile`: regenerate the AI fields of one profile.
+- **A voice from the profile** (`voice_from_profile`; Cast card → Identity → "Make a voice
+  from this profile", `AiMixin._voice_from_profile`): a brand-new voice instead of the
+  nearest preset. The AI designs it (`ask_design`) when AI casting is on, else
+  `design_from_profile` reads the profile's words (energetic / sweet → higher pitch;
+  deep / stern / mature → lower; older / queen → middle-aged; whisper → whisper;
+  role words → the voice group). If the AI fails, the profile's words are used.
+  - The user's accent / pitch fields and gender are used exactly, and ages stay adult.
+  - The reference script is the character's **own lines** (`_own_script`: three 25-45
+    word takes), so the clone copies how they talk.
+  - Shown first (`RecastDialog`), made on Apply. An AI-made voice they had before is
+    deleted when nothing else uses it.
 
 **In the window** (`ui/window/ai.py`, `AiMixin`): `_on_script_ready` calls
 `_start_ai_cast()` first. While it runs, `_start_voice_prep` waits (`_ai_busy`), and

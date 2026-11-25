@@ -209,6 +209,7 @@ class CharacterCard(QWidget):
     edit_profile = Signal(str)           # name: open the profile editor
     use_suggestion = Signal(str)         # name: take the AI's suggested voice
     dismiss_suggestion = Signal(str)
+    voice_from_profile = Signal(str)     # name: design a new voice from the profile
 
     def __init__(self, name: str, rec: dict, presets: dict[str, dict] | None = None):
         super().__init__()
@@ -478,10 +479,21 @@ class CharacterCard(QWidget):
         self.lbl_profile = label("", "muted", wrap=True)
         self.lbl_profile.setTextFormat(Qt.RichText)
         id_v.addWidget(self.lbl_profile)
-        id_v.addWidget(button("Edit profile…", "user", "ghost",
+        prow = QHBoxLayout()
+        prow.setSpacing(6)
+        prow.addWidget(button("Edit profile…", "user", "ghost",
                               tip="Personality, description, role, speaking style, voice "
                                   "direction and notes for AI casting",
-                              slot=lambda: self.edit_profile.emit(self.name)), 0, Qt.AlignLeft)
+                              slot=lambda: self.edit_profile.emit(self.name)))
+        self.b_from_profile = button(
+            "Make a voice from this profile", "wand-sparkles", "ghost",
+            tip="Design a new voice for this character from the profile (accent and pitch "
+                "as written; age, pitch and style from the personality and speaking style), "
+                "reading their own lines. You see it before it's used.",
+            slot=lambda: self.voice_from_profile.emit(self.name))
+        prow.addWidget(self.b_from_profile)
+        prow.addStretch(1)
+        id_v.addLayout(prow)
         self.sections = {}
         for key, title, body in (("voice", "Voice", voice_body), ("sound", "Sound", sound_body),
                                  ("identity", "Identity", id_body)):
@@ -812,6 +824,7 @@ class CharactersView(QWidget):
     edit_profile = Signal(str)
     use_suggestion = Signal(str)
     dismiss_suggestion = Signal(str)
+    voice_from_profile = Signal(str)
 
     def __init__(self, group: str = "voice"):
         super().__init__()
@@ -1217,6 +1230,7 @@ class CharactersView(QWidget):
         card.edit_profile.connect(self.edit_profile.emit)
         card.use_suggestion.connect(self.use_suggestion.emit)
         card.dismiss_suggestion.connect(self.dismiss_suggestion.emit)
+        card.voice_from_profile.connect(self.voice_from_profile.emit)
         card.set_emotion_master(self.emotion_master)
         self.cards._store(name, card)
         self.card_built.emit(name)

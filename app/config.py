@@ -756,10 +756,12 @@ class Config:
         ps = by_id(self.settings.presets)
         acc = self.settings.accent_override
         keys = {voice_key(effective({"preset": pid}, ps, acc)) for pid in ps}
-        for game, chars in self.settings.voices.items():
-            for name, rec in chars.items():
-                if "preset" in rec and not rec.get("voice_override"):
-                    keys.add(voice_key(effective(rec, ps, acc, name)))
+        with self._lock:                     # (runs on a thread while the cast changes)
+            cast = [(n, r) for chars in list(self.settings.voices.values())
+                    for n, r in list(chars.items())]
+        for name, rec in cast:
+            if isinstance(rec, dict) and "preset" in rec and not rec.get("voice_override"):
+                keys.add(voice_key(effective(rec, ps, acc, name)))
         return keys
 
     def recent_games(self) -> list[tuple[str, dict]]:

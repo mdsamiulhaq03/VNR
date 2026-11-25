@@ -220,11 +220,11 @@ class RecastDialog(Dialog):
     _done = Signal(object, str)          # (proposal or None, error) from the main window
 
     def __init__(self, parent, name: str, current: str, manual: bool,
-                 describe):
+                 describe, title: str = "", body: str = "", heading: str = "AI suggests"):
         shown = "the narrator" if name == "(narrator)" else name
-        super().__init__(parent, f"Recast {shown} with AI",
-                         "The AI reads their lines and profile and picks the voice that "
-                         "fits. Nothing changes until you apply it.", "wand-sparkles",
+        super().__init__(parent, title or f"Recast {shown} with AI",
+                         body or "The AI reads their lines and profile and picks the voice "
+                         "that fits. Nothing changes until you apply it.", "wand-sparkles",
                          width=600)
         self.describe = describe            # proposal -> (title, details)
         self.proposal = None
@@ -240,7 +240,7 @@ class RecastDialog(Dialog):
         new.setObjectName("card")
         nl = QVBoxLayout(new)
         nl.setContentsMargins(14, 10, 14, 10)
-        nl.addWidget(label("AI suggests", "footnote"))
+        nl.addWidget(label(heading, "footnote"))
         self.lbl_new = label("Asking the AI…", "headline", wrap=True)
         nl.addWidget(self.lbl_new)
         self.lbl_details = label("", "muted", wrap=True)

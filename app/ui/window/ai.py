@@ -179,8 +179,11 @@ class AiMixin:
         design = ", ".join(x for x in (nv.get("gender"), nv.get("age"), nv.get("pitch"),
                                        (nv.get("accent") or "").replace(" accent", ""),
                                        nv.get("style")) if x)
+        take = (nv.get("script") or [""])[0]
+        reads = " ".join(take.split()[:16]) + ("…" if len(take.split()) > 16 else "")
         return ("A new voice, made for this character",
-                design + (f"\n{nv['note']}" if nv.get("note") else ""))
+                design + (f"\n{nv['note']}" if nv.get("note") else "")
+                + (f"\nIts reference reads: “{reads}”" if reads else ""))
 
     def _ai_recast_char(self, name: str):
         """Cast page → Recast with AI: a proposal for this character only; nothing
@@ -241,6 +244,76 @@ class AiMixin:
         self._set_status(f"{shown} is now voiced by "
                          f"{self.cfg.voice_name(game, self.cfg.character(game, name)['preset'])}")
         self._preview(name)
+
+    def _voice_from_profile(self, name: str):
+        """Profile → "Make a voice from this profile": a new voice designed from the
+        profile (by the AI when AI casting is on, else from the profile's words), reading
+        the character's own lines. Shown first; Apply makes it theirs."""
+        from ..ai_dialogs import RecastDialog
+        from ..components import confirm
+        game = self.game
+        rec = self.cfg.character(game, name)
+        if not profiles.get(rec):
+            if confirm(self, "No profile yet", "Fill in who this character is first "
+                       "(personality, speaking style, accent…), then the voice is made "
+                       "from it.", "Edit profile", icon="user"):
+                self._edit_profile(name)
+            return
+        manual = bool(rec.get("voice_override")) or rec.get("preset_auto") is False
+        current = self._voice_label(name) if hasattr(self, "_voice_label") else ""
+        use_ai = bool(self.cfg.settings.ai_cast)
+        shown = "the narrator" if name == NARRATOR else name
+        dlg = RecastDialog(
+            self, name, current or "—", manual, self._describe_proposal,
+            title=f"A voice from {shown}'s profile",
+            body=("The AI designs a voice from the profile" if use_ai else
+                  "A voice designed from the profile's words")
+            + ": your accent and pitch exactly, the rest from the personality and speaking "
+              "style. Its reference reads this character's own lines. Nothing changes "
+              "until you apply it.",
+            heading="New voice")
+        info = self._char_info(name)
+
+        def ask(_exclude: list):
+            def work():
+                err = ""
+                try:
+                    prop = ai_cast.voice_from_profile(self.cfg, game, info, use_ai)
+                except llm.LlmError as e:            # the AI is out: the profile's words
+                    prop = ai_cast.voice_from_profile(self.cfg, game, info, False)
+                    prop["why"] = f"made from the profile's words (the AI didn't answer: {e})"
+                except Exception as e:
+                    prop, err = None, f"something went wrong ({e})"
+                try:
+                    dlg._done.emit(prop, err)
+                except RuntimeError:
+                    pass
+            threading.Thread(target=work, name="ai-voice-design", daemon=True).start()
+
+        dlg.ask.connect(ask)
+        dlg.start()
+        if not dlg.exec() or not dlg.proposal or game != self.game:
+            return
+        old = rec.get("preset") or ""
+        ai_cast.apply_one(self.cfg, game, name, dlg.proposal)
+        rec = self.cfg.character(game, name)
+        rec["profile_voice"] = True
+        self._drop_unused_ai_voice(old, game)
+        self.cfg.save()
+        self.bank.prune(self.cfg.used_voice_keys())
+        self._reload_presets()
+        self._char_refresh(name)
+        self._refresh_char_search(name)
+        self._set_status(f"New voice for {shown}: {self.cfg.voice_name(game, rec['preset'])}")
+        self._preview(name)
+
+    def _drop_unused_ai_voice(self, pid: str, game: str):
+        """A voice the AI made for this game that nobody uses any more goes."""
+        s = self.cfg.settings
+        p = next((x for x in s.presets if x["id"] == pid), None)
+        if p and p.get("ai_made") and p.get("made_for") == game and \
+                not self.cfg.voice_used_anywhere(pid):
+            s.presets = [x for x in s.presets if x["id"] != pid]
 
     def _ai_use_suggestion(self, name: str):
         rec = self.cfg.character(self.game, name)

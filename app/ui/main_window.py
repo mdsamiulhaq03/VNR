@@ -386,6 +386,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.chars.edit_profile.connect(self._edit_profile)
         self.chars.use_suggestion.connect(self._ai_use_suggestion)
         self.chars.dismiss_suggestion.connect(self._ai_dismiss_suggestion)
+        self.chars.voice_from_profile.connect(self._voice_from_profile)
         from . import characters_view as _cv
         _cv.PORTRAIT_BASE = self.cfg.path.parent
         chars_page = Page("Cast")
