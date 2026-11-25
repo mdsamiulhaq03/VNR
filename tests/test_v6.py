@@ -235,10 +235,10 @@ def test_v2_voice_set_replaces_old_presets_once():
     c = Config(d / "settings.json")
     ids = [p["id"] for p in c.settings.presets]
     assert ids == [p["id"] for p in presets.defaults()]          # everything replaced
-    c.settings.presets = [p for p in c.settings.presets if p["id"] != "f-ruby"]
+    c.settings.presets = [p for p in c.settings.presets if p["id"] != "f-flirt"]
     c.save()
     ids = [p["id"] for p in Config(d / "settings.json").settings.presets]
-    assert "f-ruby" not in ids                  # a deleted new preset stays deleted
+    assert "f-flirt" not in ids                  # a deleted new preset stays deleted
 
 
 def test_paddle_reads_outlined_game_text():

@@ -66,13 +66,25 @@ class Script:
 
 
 # ---------------------------------------------------------------- parsing
-_CHAR_DEF = re.compile(r"^\s*(?:define\s+|default\s+|\$\s*)?(\w+)\s*=\s*Character\((.*)$")
+_CHAR_DEF = re.compile(r"^\s*(?:define\s+|default\s+|\$\s*)?(\w+)\s*=\s*"
+                       r"(?:renpy\.)?(?:Dynamic)?Character\s*\((.*)$")   # `Character ("X")` too
+# Statements (and screen-language words) that look like `word "string"` but aren't
+# dialogue: a say line with one of these "tags" is not a line anyone says.
+_NOT_SPEAKERS = frozenset("""
+    play queue stop voice sound music audio show hide scene add image call jump window
+    pause nvl text label define default at with return menu renpy python init style
+    screen use key textbutton imagebutton input bar vbar null frame hbox vbox grid
+    viewport timer transform layer zorder onlayer behind as camera translate
+    old new tooltip title hotspot mousearea showif has fixed side
+    variant background foreground thumb layout font color outline_scaling idle hover
+    selected insensitive properties prefix suffix
+""".split())
 _FIRST_ARG = re.compile(r"""^\s*(?:_{1,2}\(\s*)?(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|None)""")
 _COLOUR = re.compile(r"""\bcolor\s*=\s*["'](#[0-9a-fA-F]{3,8})["']""")
 _SAY = re.compile(r'''^(?:(\w+)(?:\s+[\w-]+)*\s+)?"((?:[^"\\]|\\.)*)"(.*)$''')
 _SAY_TAIL = re.compile(r"^\s*((with|id)\s+[\w.()]+\s*)*(\(.*\))?\s*$")
 _TEXT_TAG = re.compile(r"\{[^{}]*\}")
-_VAR = re.compile(r"\[[^\[\]]+\]")
+_VAR = re.compile(r"\[[^\[\]]+\]|%\(\w+\)[sdif]")   # [name] or old-style %(name)s
 
 
 def strip_tags(s: str) -> str:
@@ -107,11 +119,18 @@ def parse(sources: dict[str, str]) -> Script:
             out.chars[tag] = CharDef(tag, name.strip(), c.group(1) if c else "")
     for fname, t in texts.items():
         in_python = 0                                # indentation of a python block
+        in_screen = 0                                # ... of a screen block (+1)
         for no, raw in enumerate(t.splitlines(), 1):
             s = raw.strip()
             ind = len(raw) - len(raw.lstrip())
             if in_python and s and ind <= in_python - 1:
                 in_python = 0
+            if in_screen and s and not s.startswith("#") and ind <= in_screen - 1:
+                in_screen = 0
+            if not in_screen and re.match(
+                    r"(screen|style|transform|image|layeredimage)\s+\w+.*:$", s):
+                in_screen = ind + 1
+                continue
             if s.endswith(":") and re.match(r"(init\s+[-\d\s]*)?python\b|.*\bpython\s*:$", s):
                 in_python = ind + 1
                 continue
@@ -121,8 +140,12 @@ def parse(sources: dict[str, str]) -> Script:
             if not m:
                 continue
             tag, body, tail = m.group(1) or "", m.group(2), m.group(3)
-            if tag and tag not in out.chars and tag != "extend":
+            if tag == "narrator" and tag not in out.chars:
+                tag = ""                             # Ren'Py's built-in narrator
+            if tag and tag not in out.chars and (tag in _NOT_SPEAKERS or in_screen):
                 continue                             # `add "x"`, `play music "y"`, …
+            # A tag with no Character found (defined some other way, or only in a
+            # .rpyc) is still a line: its name is learned from the game hook.
             if not _SAY_TAIL.match(tail):
                 continue
             text = " ".join(strip_tags(_unescape(body)).split())

@@ -1,67 +1,71 @@
-"""Built-in voice presets: 60 adult voices in 12 categories of 5.
+"""Built-in voices: 50 adult character voices for adult visual novels (40 female, 10 male)
+in six groups.
 
-A category says what *kind* of voice it is (husky and slow, bright and quick…) and who
-it suits best (femme fatale, childhood friend, boss…), so the Cast page can suggest
-voices for a character's role. Within a category no two voices share the same age,
-pitch, accent and style, and every seed is different, so all 60 sound different.
+A group says what *kind* of voice it is and who it suits (femme fatale, elf, tsundere,
+shopkeeper...), so the Cast page can suggest voices for a character's role.
 
-The *vibe* picks the script the voice's reference clip is recorded with (see
-app/voice_bank.py), which sets its everyday delivery. Users can edit, add and delete
-presets.
+What makes the voices really differ (VoiceStudio only knows these):
+  * the design: gender, age, pitch, accent and style (normal or whisper). No two female
+    voices share age + pitch + accent + style;
+  * the seed (another person with the same kind of voice);
+  * the voice's own reference script (app/ref_scripts.py), written in that character's
+    delivery: the clone copies its rhythm and energy into every line;
+  * its speed;
+  * for some voices, a real recording (assets/voices, see tools/import_samples.py): the
+    clone then copies that woman's voice instead of a designed one.
+Words like "husky" or "ethereal" describe the delivery the script aims for; they are not
+engine parameters. Users can edit, add and delete voices.
 """
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
+import os
+import sys
 import uuid
 
-# Version of the built-in set. Settings from an older version get the whole set replaced
-# (see Config._load).
-PRESETS_VERSION = 3   # (seeds tuned with tools/check_voices.py)
+from .ref_scripts import REF_SCRIPTS, SAMPLES, STANDARD_LINE  # noqa: F401 (re-exported)
 
-# key, title, gender, kind of voice, best for, default vibe
+# Version of the built-in set. Settings from an older version get the whole set replaced
+# and every character re-cast (see Config._load).
+PRESETS_VERSION = 4
+
+# key, title, gender, kind of voice, best for (roles)
 CATEGORIES: list[dict] = [
-    {"key": "romantic", "title": "Romantic", "gender": "female",
-     "kind": "Warm, soft and affectionate",
-     "best_for": ["girlfriend", "heroine", "childhood friend", "shy girl", "bookworm",
-                  "gentle type", "caring partner"], "vibe": "sweet"},
-    {"key": "seductive", "title": "Seductive", "gender": "female",
-     "kind": "Husky, playful or commanding",
-     "best_for": ["femme fatale", "temptress", "lover", "flirt", "party girl", "gyaru",
-                  "dominatrix"], "vibe": "sultry"},
-    {"key": "mature", "title": "Mature", "gender": "female",
-     "kind": "Older, warm and confident",
-     "best_for": ["boss", "mistress", "teacher", "older woman", "onee-san",
-                  "mother figure", "noblewoman"], "vibe": "dominant"},
-    {"key": "mysterious", "title": "Strong & mysterious", "gender": "female",
-     "kind": "Cool, guarded or dangerous",
-     "best_for": ["AI", "doctor", "receptionist", "cool beauty", "kuudere", "tsundere",
-                  "villainess", "mysterious woman"], "vibe": "cool"},
-    {"key": "playful", "title": "Playful & expressive", "gender": "female",
-     "kind": "Bright, quick and lively",
-     "best_for": ["tomboy", "sporty girl", "cheerful friend", "jealous girlfriend",
-                  "actress"], "vibe": "energetic"},
-    {"key": "lead", "title": "Male lead", "gender": "male",
-     "kind": "Friendly and natural", "best_for": ["protagonist", "best friend"],
-     "vibe": ""},
-    {"key": "charming", "title": "Charming", "gender": "male",
-     "kind": "Smooth and low", "best_for": ["seducer", "gentleman", "love interest"],
-     "vibe": "charming"},
-    {"key": "commanding", "title": "Deep & commanding", "gender": "male",
-     "kind": "Older and very deep", "best_for": ["male boss", "villain", "father figure"],
-     "vibe": "dominant"},
-    {"key": "rough", "title": "Rough & energetic", "gender": "male",
-     "kind": "Loud and casual", "best_for": ["bro", "rival", "jock"], "vibe": "rough"},
-    {"key": "narrator", "title": "Narrator", "gender": "any",
-     "kind": "Calm storyteller", "best_for": ["narration", "inner thoughts"],
-     "vibe": "narrator"},
+    {"key": "seductive", "title": "Seductive & Romantic", "gender": "female",
+     "kind": "Sensual, warm or playful",
+     "best_for": ["lover", "girlfriend", "heroine", "femme fatale", "temptress", "flirt",
+                  "party girl"]},
+    {"key": "mature", "title": "Mature & Elegant", "gender": "female",
+     "kind": "Older, refined and confident",
+     "best_for": ["onee-san", "older woman", "boss", "mistress", "teacher", "mother figure",
+                  "noblewoman", "queen"]},
+    {"key": "fantasy", "title": "Fantasy & Supernatural", "gender": "female",
+     "kind": "Elves, demons and magic",
+     "best_for": ["elf", "dark elf", "succubus", "vampire", "witch", "demon", "angel",
+                  "goddess", "mage", "dragon", "monster girl"]},
+    {"key": "personality", "title": "Character Personalities", "gender": "female",
+     "kind": "Archetypes with a clear attitude",
+     "best_for": ["tsundere", "kuudere", "yandere", "dandere", "genki", "tomboy", "rival",
+                  "childhood friend", "shy girl", "mysterious woman"]},
+    {"key": "npc", "title": "NPC & Professional", "gender": "female",
+     "kind": "Everyday working women",
+     "best_for": ["shopkeeper", "receptionist", "merchant", "innkeeper", "barmaid", "maid",
+                  "nurse", "villager", "narration"]},
+    {"key": "male", "title": "Male Voices", "gender": "male",
+     "kind": "Heroes, rogues and villains",
+     "best_for": ["protagonist", "best friend", "love interest", "gentleman", "villain",
+                  "father figure", "rogue", "prince", "warrior"]},
 ]
 CATEGORY = {c["key"]: c for c in CATEGORIES}
-# The seven female groups before the casting-studio regroup -> the five now. Kept so
-# saved settings and user presets with an old key still land in the right group.
-LEGACY_CATEGORY = {"sweet": "romantic", "shy": "romantic", "seductive": "seductive",
-                   "flirty": "seductive", "mature": "mature", "cool": "mysterious",
-                   "energetic": "playful"}
-# Every role, in category order (the Cast page's Role list).
+# Group keys from older versions -> now. Kept so saved settings and user voices with an
+# old key still land in a group.
+LEGACY_CATEGORY = {"sweet": "seductive", "shy": "personality", "flirty": "seductive",
+                   "romantic": "seductive", "cool": "personality", "mysterious": "personality",
+                   "energetic": "personality", "playful": "personality", "narrator": "npc",
+                   "lead": "male", "charming": "male", "commanding": "male", "rough": "male"}
+# Every role, in group order (the Cast page's Role list).
 ROLES: list[str] = [r for c in CATEGORIES for r in c["best_for"]]
 ROLE_CATEGORY = {r: c["key"] for c in CATEGORIES for r in c["best_for"]}
 
@@ -70,231 +74,240 @@ VL, LO, MO, HI, VH = "very low pitch", "low pitch", "moderate pitch", "high pitc
     "very high pitch"
 
 
-def _p(pid, name, cat, gender, age, pitch, accent, seed, note, style="", vibe=None,
-       speed: float | None = None, texture: str = "", best: list[str] | None = None):
-    """cat may be an old group key (sweet, shy, flirty, cool, energetic…): it still sets
-    the voice's default vibe as before, so the 60 original voices sound the same."""
-    old_vibe = {"sweet": "sweet", "shy": "shy", "seductive": "sultry", "flirty": "flirty",
-                "mature": "dominant", "cool": "cool", "energetic": "energetic"}.get(cat)
-    cat = LEGACY_CATEGORY.get(cat, cat)
+def _p(pid, name, cat, gender, age, pitch, accent, seed, note, texture, speed,
+       best=None, style=""):
+    """One built-in voice. Its vibe is its own id: the reference script it is recorded
+    with (app/ref_scripts.py)."""
     c = CATEGORY[cat]
-    default_vibe = old_vibe or c["vibe"]
-    d = {"id": pid, "name": name, "gender": gender, "age": age, "pitch": pitch,
-         "accent": f"{accent} accent", "style": style,
-         "vibe": default_vibe if vibe is None else vibe, "seed": seed, "note": note,
-         "category": cat, "best_for": list(best or c["best_for"])}
-    if speed is not None:
-        d["speed"] = speed                 # how fast she talks (1.0 = normal)
-    if texture:
-        d["texture"] = texture             # how she sounds, in a few words
-    return d
+    return {"id": pid, "name": name, "gender": gender, "age": age, "pitch": pitch,
+            "accent": f"{accent} accent", "style": style, "vibe": pid, "seed": seed,
+            "note": note, "texture": texture, "speed": speed, "category": cat,
+            "best_for": list(best or c["best_for"])}
 
 
 F, M = "female", "male"
 DEFAULT_PRESETS: list[dict] = [
-    # ---- seductive ----
-    _p("f-scarlett", "Scarlett", "seductive", F, YA, LO, "american", 3011, "Husky seductress"),
-    _p("f-natasha", "Natasha", "seductive", F, YA, LO, "russian", 3127, "Cool femme fatale"),
-    _p("f-jasmine", "Jasmine", "seductive", F, YA, LO, "indian", 12884, "Smooth and sensual"),
-    _p("f-raven", "Raven", "seductive", F, YA, VL, "american", 4357, "Dark husky whisper",
-       style="whisper", vibe="breathy"),
-    _p("f-elena", "Elena", "seductive", F, YA, MO, "portuguese", 5003, "Velvet late-night voice"),
-    # ---- flirty ----
-    _p("f-valentina", "Valentina", "flirty", F, YA, MO, "portuguese", 3241, "Warm Latina tease"),
-    _p("f-chloe", "Chloe", "flirty", F, YA, MO, "british", 7395, "Teasing British flirt"),
-    _p("f-ruby", "Ruby", "flirty", F, YA, HI, "american", 5485, "Bubbly and flirty"),
-    _p("f-kiara", "Kiara", "flirty", F, YA, MO, "australian", 4133, "Sun-kissed flirt"),
-    _p("f-gina", "Gina", "flirty", F, YA, HI, "canadian", 7131, "Giggly party girl"),
-    # ---- sweet ----
-    _p("f-sakura", "Sakura", "sweet", F, YA, HI, "japanese", 3581, "Sweet anime girlfriend"),
-    _p("f-mei", "Mei", "sweet", F, YA, LO, "chinese", 5937, "Soft and alluring"),
-    _p("f-seoyeon", "Seo-yeon", "sweet", F, YA, HI, "korean", 4021, "Cute idol type"),
-    _p("f-bella", "Bella", "sweet", F, YA, MO, "american", 4241, "Girl next door"),
-    _p("f-emily", "Emily", "sweet", F, YA, MO, "british", 5227, "Kind childhood friend"),
-    # ---- shy & soft ----
-    _p("f-yumi", "Yumi", "shy", F, YA, MO, "japanese", 3697, "Breathy whisper",
-       style="whisper", vibe="breathy"),
-    _p("f-lily", "Lily", "shy", F, YA, HI, "american", 8360, "Timid and quiet"),
-    _p("f-aiko", "Aiko", "shy", F, YA, MO, "japanese", 6450, "Soft-spoken bookworm"),
-    _p("f-nora", "Nora", "shy", F, YA, MO, "canadian", 5557, "Gentle and hesitant"),
-    _p("f-priya", "Priya", "shy", F, YA, HI, "indian", 10714, "Sweet and bashful"),
-    # ---- mature & dominant ----
-    _p("f-vivian", "Vivian", "mature", F, MA, LO, "british", 4463, "Elegant mature temptress"),
-    _p("f-lena", "Lena", "mature", F, MA, LO, "american", 9612, "Confident and commanding"),
-    _p("f-katya", "Katya", "mature", F, MA, VL, "russian", 5779, "Strict mistress"),
-    _p("f-diane", "Diane", "mature", F, MA, MO, "australian", 6890, "Warm older woman",
-       vibe="sultry"),
-    _p("f-helena", "Helena", "mature", F, OLD, LO, "british", 6996, "Stern headmistress"),
-    # ---- energetic ----
-    _p("f-zoe", "Zoe", "energetic", F, YA, HI, "american", 6091, "Peppy cheerleader"),
-    _p("f-sky", "Sky", "energetic", F, YA, VH, "australian", 7212, "Hyper and excitable"),
-    _p("f-rin", "Rin", "energetic", F, YA, HI, "japanese", 6311, "Tomboy with attitude"),
-    _p("f-maya", "Maya", "energetic", F, YA, MO, "canadian", 6421, "Sporty and upbeat"),
-    _p("f-jun", "Ji-woo", "energetic", F, YA, HI, "korean", 12583, "Lively best friend"),
-    # ---- cool & calm ----
-    _p("f-eve", "Eve", "cool", F, YA, MO, "american", 6637, "Calm AI assistant"),
-    _p("f-iris", "Iris", "cool", F, YA, LO, "british", 8761, "Composed doctor"),
-    _p("f-yuki", "Yuki", "cool", F, YA, LO, "japanese", 6857, "Quiet cool beauty"),
-    _p("f-alina", "Alina", "cool", F, MA, MO, "russian", 12006, "Professional and precise"),
-    _p("f-lin", "Lin", "cool", F, YA, MO, "chinese", 8078, "Polite receptionist"),
-    # ---- the casting studio: 20 adult female personalities (added once to old settings,
-    # never re-cast anyone). Personality = the vibe's reference script; pitch, age and
-    # accent keep every one apart (presets.distinct_problems is the check).
-    # romantic
-    _p("f-aria", "Aria", "romantic", F, YA, HI, "canadian", 13003, "Sweet romantic: soft, "
-       "warm, affectionate", vibe="sweet", speed=1.0, texture="warm, smiling, gentle",
-       best=["girlfriend", "heroine", "lover"]),
-    _p("f-momo", "Momo", "romantic", F, YA, HI, "japanese", 13021, "Shy and embarrassed: "
-       "quiet, hesitant, delicate", vibe="shy", speed=0.94,
-       texture="quiet, hesitant, a little breathy", best=["shy girl", "bookworm"]),
-    _p("f-clara", "Clara", "romantic", F, YA, MO, "american", 13049, "Gentle and caring: "
-       "calm, reassuring, soothing", vibe="caring", speed=0.95,
-       texture="soft, even, reassuring", best=["caring partner", "nurse", "gentle type"]),
-    _p("f-isabella", "Isabella", "romantic", F, YA, MO, "portuguese", 13160, "Passionate "
-       "lover: heartfelt and intimate", vibe="romantic", speed=0.96,
-       texture="close, emotional, rich", best=["lover", "girlfriend", "wife"]),
-    # seductive
-    _p("f-lilith", "Lilith", "seductive", F, YA, LO, "british", 13087, "Sultry seductress: "
-       "smooth, relaxed, breathy", vibe="sultry", speed=0.9,
-       texture="low, slow, breathy", best=["femme fatale", "temptress", "succubus"]),
-    _p("f-mia", "Mia", "seductive", F, YA, MO, "american", 13109, "Flirty tease: playful, "
-       "mischievous, confident", vibe="teasing", speed=1.03,
-       texture="bright, teasing, lively turns", best=["flirt", "tease", "gyaru"]),
-    _p("f-morgana", "Morgana", "seductive", F, YA, LO, "american", 13224, "Dominant woman: "
-       "assertive, commanding, controlled", vibe="dominant", speed=0.95,
-       texture="firm, low, measured", best=["dominatrix", "mistress", "boss"]),
-    _p("f-roxy", "Roxy", "seductive", F, YA, HI, "british", 13248, "Playfully provocative: "
-       "cheeky, energetic, teasing", vibe="flirty", speed=1.06,
-       texture="quick, cheeky, bouncy", best=["party girl", "flirt", "gyaru"]),
-    # mature
-    _p("f-kaede", "Kaede", "mature", F, YA, LO, "japanese", 13171, "Onee-san: mature, "
-       "warm, confident", vibe="onee", speed=0.96, texture="warm, knowing, unhurried",
-       best=["onee-san", "senpai", "older woman"]),
-    _p("f-eleanor", "Eleanor", "mature", F, MA, MO, "british", 13193, "Elegant lady: "
-       "refined, graceful, polished", vibe="elegant", speed=0.94,
-       texture="polished, clear, graceful", best=["noblewoman", "hostess", "teacher"]),
-    _p("f-miriam", "Miriam", "mature", F, MA, MO, "canadian", 13217, "Motherly woman: "
-       "nurturing, mature, gentle", vibe="caring", speed=0.93,
-       texture="soft, warm, patient", best=["mother figure", "landlady", "older woman"]),
-    _p("f-victoria", "Victoria", "mature", F, YA, LO, "british", 13338, "Aristocratic "
-       "woman: formal, dignified, a little dramatic", vibe="noble", speed=0.93,
-       texture="formal, crisp, proud", best=["noblewoman", "princess", "heiress"]),
-    # strong & mysterious
-    _p("f-shiori", "Shiori", "mysterious", F, YA, MO, "japanese", 13259, "Kuudere: "
-       "restrained, calm, cool", vibe="kuudere", speed=0.94,
-       texture="flat, quiet, precise", best=["kuudere", "cool beauty", "student council"]),
-    _p("f-akane", "Akane", "mysterious", F, YA, HI, "japanese", 13281, "Tsundere: sharp "
-       "and defensive, soft underneath", vibe="tsundere", speed=1.05,
-       texture="sharp, quick, flustered", best=["tsundere", "rival", "childhood friend"]),
-    _p("f-nyx", "Nyx", "mysterious", F, YA, LO, "american", 13309, "Mysterious woman: "
-       "quiet, enigmatic, controlled", vibe="mysterious", speed=0.89,
-       texture="low, slow, secretive", best=["mysterious woman", "witch", "spy"]),
-    _p("f-lucrezia", "Lucrezia", "mysterious", F, MA, LO, "american", 13327, "Villainess: "
-       "sophisticated, intimidating, dramatic", vibe="villainess", speed=0.94,
-       texture="cold, smooth, theatrical", best=["villainess", "evil queen", "rival"]),
-    # playful & expressive
-    _p("f-hikari", "Hikari", "playful", F, YA, VH, "japanese", 13436, "Energetic woman: "
-       "bright, lively, enthusiastic", vibe="energetic", speed=1.1,
-       texture="bright, fast, bubbly", best=["cheerful friend", "idol", "sporty girl"]),
-    _p("f-jess", "Jess", "playful", F, YA, LO, "american", 13367, "Tomboy: casual, "
-       "confident, a little rough", vibe="tomboy", speed=1.05,
-       texture="casual, punchy, relaxed", best=["tomboy", "sporty girl", "best friend"]),
-    _p("f-karin", "Karin", "playful", F, YA, MO, "korean", 13381, "Jealous and "
-       "possessive: affectionate, intense swings", vibe="jealous", speed=0.98,
-       texture="sweet, then sharp", best=["jealous girlfriend", "yandere", "lover"]),
-    _p("f-celeste", "Celeste", "playful", F, YA, MO, "british", 13399, "Dramatic actress: "
-       "theatrical, big emotions", vibe="dramatic", speed=1.0,
-       texture="theatrical, sweeping, bold", best=["actress", "diva", "drama queen"]),
-    # ---- male lead ----
-    _p("m-ryan", "Ryan", "lead", M, YA, MO, "american", 4673, "Protagonist / friend"),
-    _p("m-kenji", "Kenji", "lead", M, YA, MO, "japanese", 12961, "Gentle male lead"),
-    _p("m-liam", "Liam", "lead", M, YA, MO, "british", 7177, "Easy-going hero"),
-    _p("m-noah", "Noah", "lead", M, YA, LO, "canadian", 7283, "Calm best friend"),
-    _p("m-arjun", "Arjun", "lead", M, YA, MO, "indian", 7393, "Warm and earnest"),
-    # ---- charming ----
-    _p("m-damien", "Damien", "charming", M, YA, LO, "british", 4787, "Smooth and seductive"),
-    _p("m-lucas", "Lucas", "charming", M, YA, LO, "portuguese", 13553, "Latin charmer"),
-    _p("m-alex", "Alex", "charming", M, YA, LO, "american", 9621, "Confident love interest"),
-    _p("m-hiro", "Hiro", "charming", M, YA, LO, "japanese", 7717, "Cool gentleman"),
-    _p("m-minjun", "Min-jun", "charming", M, YA, MO, "korean", 7823, "Soft-spoken heartthrob"),
-    # ---- deep & commanding ----
-    _p("m-marcus", "Marcus", "commanding", M, MA, VL, "american", 4993, "Deep and commanding"),
-    _p("m-viktor", "Viktor", "commanding", M, MA, VL, "russian", 7933, "Cold villain"),
-    _p("m-edward", "Edward", "commanding", M, OLD, LO, "british", 11066, "Aristocratic patriarch"),
-    _p("m-raj", "Raj", "commanding", M, MA, LO, "indian", 8147, "Strict father figure"),
-    _p("m-frank", "Frank", "commanding", M, OLD, VL, "american", 13308, "Gravelly old boss"),
-    # ---- rough & energetic ----
-    _p("m-jake", "Jake", "rough", M, YA, MO, "american", 8369, "Loud gym bro"),
-    _p("m-brody", "Brody", "rough", M, YA, MO, "australian", 8471, "Cheeky surfer"),
-    _p("m-dmitri", "Dmitri", "rough", M, YA, LO, "russian", 8581, "Hot-headed rival"),
-    _p("m-takeshi", "Takeshi", "rough", M, YA, MO, "japanese", 17774, "Brash delinquent"),
-    _p("m-connor", "Connor", "rough", M, YA, LO, "canadian", 8807, "Jock team captain"),
-    # ---- narrator ----
-    _p("n-claire", "Claire", "narrator", F, MA, MO, "british", 8923, "Warm storyteller"),
-    _p("n-grace", "Grace", "narrator", F, YA, LO, "american", 9029, "Soft audiobook voice"),
-    _p("n-james", "James", "narrator", M, MA, LO, "british", 9137, "Classic narrator"),
-    _p("n-henry", "Henry", "narrator", M, OLD, LO, "american", 9241, "Wise old voice"),
-    _p("n-sam", "Sam", "narrator", M, YA, MO, "american", 9349, "Relaxed modern narrator"),
+    # ---- seductive & romantic ----
+    _p("f-velvet", "Velvet", "seductive", F, MA, LO, "american", 21011,
+       "Deep, smooth and mature; slow and intimate", "deep, smooth, alluring", 0.88,
+       ["lover", "older woman", "femme fatale"]),
+    _p("f-siren", "Siren", "seductive", F, YA, MO, "british", 21023,
+       "Hypnotic and silky, elegant flowing speech", "silky, flowing, hypnotic", 0.9,
+       ["temptress", "mermaid", "femme fatale"]),
+    _p("f-temptress", "Temptress", "seductive", F, YA, LO, "russian", 23044,
+       "Confident and playful, deliberate emphasis", "confident, teasing, deliberate", 0.95,
+       ["temptress", "femme fatale", "spy"]),
+    _p("f-sweetheart", "Sweetheart", "seductive", F, YA, HI, "american", 22066,
+       "Soft, affectionate and warm", "soft, warm, smiling", 1.0,
+       ["girlfriend", "heroine", "wife"]),
+    _p("f-whisper", "Whisper", "seductive", F, YA, MO, "japanese", 21067,
+       "Delicate close-mic whisper, gentle rhythm", "airy, close, hushed", 0.9,
+       ["lover", "secret", "ASMR"], style="whisper"),
+    _p("f-enchantress", "Enchantress", "seductive", F, YA, LO, "british", 27096,
+       "Mysterious, graceful and smooth, a little magical", "smooth, knowing, graceful", 0.92,
+       ["sorceress", "femme fatale", "lover"]),
+    _p("f-passion", "Passion", "seductive", F, YA, MO, "portuguese", 22108,
+       "Expressive and emotionally intense", "warm, intense, expressive", 1.02,
+       ["lover", "dancer", "heroine"]),
+    _p("f-flirt", "Flirt", "seductive", F, YA, HI, "australian", 22120,
+       "Playful, cheeky and teasing", "lively, cheeky, bright", 1.05,
+       ["flirt", "party girl", "gyaru"]),
+    # ---- mature & elegant ----
+    _p("f-onee-san", "Onee-san", "mature", F, MA, MO, "japanese", 27138,
+       "Mature, reassuring and confident", "warm, low, relaxed", 0.95,
+       ["onee-san", "senpai", "older woman"]),
+    _p("f-lady-evelyn", "Lady Evelyn", "mature", F, MA, MO, "british", 21149,
+       "Refined aristocrat with polished pronunciation", "polished, crisp, gracious", 0.92,
+       ["noblewoman", "hostess", "lady"]),
+    _p("f-madame", "Madame", "mature", F, MA, LO, "british", 21157,
+       "Sophisticated and mature, slightly husky", "husky, worldly, smooth", 0.9,
+       ["madame", "mistress", "hostess"]),
+    _p("f-noblewoman", "Noblewoman", "mature", F, MA, HI, "british", 21169,
+       "Graceful, formal and composed", "formal, measured, poised", 0.92,
+       ["noblewoman", "duchess", "council leader"]),
+    _p("f-matriarch", "Matriarch", "mature", F, OLD, LO, "american", 22186,
+       "Deep, authoritative and nurturing", "deep, firm, caring", 0.9,
+       ["mother figure", "grandmother", "clan head"]),
+    _p("f-empress", "Empress", "mature", F, MA, VL, "american", 21187,
+       "Regal, commanding and powerful", "regal, cold, commanding", 0.88,
+       ["queen", "empress", "boss"]),
+    _p("f-countess", "Countess", "mature", F, MA, LO, "russian", 28200,
+       "Elegant, controlled, a little mysterious", "cool, elegant, controlled", 0.9,
+       ["countess", "widow", "schemer"]),
+    _p("f-socialite", "Socialite", "mature", F, YA, MO, "american", 21211,
+       "Charming, confident and chatty", "bright, breezy, confident", 1.03,
+       ["socialite", "heiress", "friend"]),
+    # ---- fantasy & supernatural ----
+    _p("f-elven-princess", "Elven Princess", "fantasy", F, YA, VH, "british", 21221,
+       "Ethereal, graceful and melodic", "light, melodic, delicate", 0.92,
+       ["elf", "princess", "fairy"]),
+    _p("f-high-elf-mage", "High Elf Mage", "fantasy", F, OLD, MO, "canadian", 21227,
+       "Calm, ancient and intelligent", "calm, wise, precise", 0.9,
+       ["mage", "elf", "mentor"]),
+    _p("f-dark-elf", "Dark Elf", "fantasy", F, YA, VL, "british", 21247,
+       "Low, smooth and confident with a mysterious edge", "low, smooth, guarded", 0.9,
+       ["dark elf", "assassin", "mercenary"]),
+    _p("f-elf-ranger", "Elf Ranger", "fantasy", F, YA, MO, "canadian", 21269,
+       "Clear, agile and confident", "clear, brisk, outdoorsy", 1.02,
+       ["elf", "ranger", "scout"]),
+    _p("f-succubus", "Succubus", "fantasy", F, YA, LO, "american", 21277,
+       "Sultry, playful and mischievous", "sultry, playful, amused", 1.0,
+       ["succubus", "demon", "temptress"]),
+    _p("f-vampire-queen", "Vampire Queen", "fantasy", F, MA, VL, "russian", 22290,
+       "Deep, elegant, seductive and commanding", "deep, slow, imperious", 0.88,
+       ["vampire", "queen", "villainess"]),
+    _p("f-witch", "Witch", "fantasy", F, OLD, MO, "british", 21313,
+       "Mysterious, husky and dramatic", "husky, wry, theatrical", 0.95,
+       ["witch", "hermit", "healer"]),
+    _p("f-demoness", "Demoness", "fantasy", F, OLD, VL, "american", 21317,
+       "Powerful, dark and intimidating", "dark, heavy, menacing", 0.9,
+       ["demon", "demon lord", "villainess"]),
+    _p("f-angel", "Angel", "fantasy", F, YA, HI, "korean", 21323,
+       "Soft, serene and ethereal", "soft, serene, airy", 0.92,
+       ["angel", "goddess", "healer"]),
+    _p("f-dragon-queen", "Dragon Queen", "fantasy", F, MA, VL, "british", 23348,
+       "Powerful, mature and resonant", "resonant, proud, ancient", 0.88,
+       ["dragon", "queen", "monster girl"]),
+    # ---- character personalities ----
+    _p("f-tsundere", "Tsundere", "personality", F, YA, HI, "japanese", 21347,
+       "Sharp and defensive, soft underneath", "sharp, quick, flustered", 1.08,
+       ["tsundere", "rival", "childhood friend"]),
+    _p("f-kuudere", "Kuudere", "personality", F, YA, MO, "korean", 21377,
+       "Cool and restrained, very little emotion", "flat, quiet, precise", 0.92,
+       ["kuudere", "cool beauty", "student council"]),
+    _p("f-yandere", "Yandere", "personality", F, YA, VH, "american", 21379,
+       "Sweet and affectionate, then suddenly intense", "sweet, then sharp", 1.0,
+       ["yandere", "jealous girlfriend", "stalker"]),
+    _p("f-dandere", "Dandere", "personality", F, YA, HI, "chinese", 21383,
+       "Quiet and hesitant, gentle pauses", "quiet, hesitant, gentle", 0.92,
+       ["dandere", "shy girl", "bookworm"]),
+    _p("f-genki-girl", "Genki Girl", "personality", F, YA, VH, "australian", 21391,
+       "Bright, energetic and cheerful", "bright, fast, bubbly", 1.12,
+       ["genki", "cheerful friend", "idol"]),
+    _p("f-tomboy", "Tomboy", "personality", F, YA, LO, "australian", 22404,
+       "Lower register, casual and confident", "casual, punchy, relaxed", 1.06,
+       ["tomboy", "sporty girl", "best friend"]),
+    _p("f-teasing-rival", "Teasing Rival", "personality", F, YA, MO, "australian", 21401,
+       "Competitive, sarcastic and confident", "smug, quick, sarcastic", 1.05,
+       ["rival", "classmate", "competitor"]),
+    _p("f-mysterious-beauty", "Mysterious Beauty", "personality", F, YA, LO, "indian", 22414,
+       "Soft, enigmatic and controlled", "soft, husky, secretive", 0.9,
+       ["mysterious woman", "spy", "fortune teller"]),
+    # ---- npc & professional ----
+    _p("f-shopkeeper", "Shopkeeper", "npc", F, YA, MO, "indian", 21419,
+       "Friendly, welcoming and conversational", "friendly, easy, helpful", 1.02,
+       ["shopkeeper", "baker", "villager"]),
+    _p("f-tavern-keeper", "Tavern Keeper", "npc", F, MA, LO, "australian", 21433,
+       "Mature, warm and lively, slightly husky", "husky, hearty, relaxed", 1.0,
+       ["barmaid", "tavern keeper", "landlady"]),
+    _p("f-guild-receptionist", "Guild Receptionist", "npc", F, YA, HI, "canadian", 21467,
+       "Polite, professional and cheerful", "clear, polite, upbeat", 1.04,
+       ["receptionist", "clerk", "secretary"]),
+    _p("f-female-merchant", "Female Merchant", "npc", F, MA, MO, "indian", 21481,
+       "Confident, persuasive bargaining voice", "brisk, persuasive, energetic", 1.08,
+       ["merchant", "trader", "smuggler"]),
+    _p("f-female-innkeeper", "Female Innkeeper", "npc", F, MA, MO, "american", 21487,
+       "Warm, motherly and relaxed", "warm, homely, unhurried", 0.95,
+       ["innkeeper", "landlady", "mother figure"]),
+    _p("f-female-narrator", "Female Narrator", "npc", F, MA, MO, "canadian", 21491,
+       "Clear audiobook storytelling", "clear, even, well paced", 0.97,
+       ["narration", "inner thoughts", "storyteller"]),
+    # ---- male voices ----
+    _p("m-gentleman", "Gentleman", "male", M, MA, LO, "british", 21499,
+       "Warm, mature, calm and romantic", "warm, calm, courteous", 0.92,
+       ["gentleman", "love interest", "butler"]),
+    _p("m-young-hero", "Young Hero", "male", M, YA, MO, "american", 21503,
+       "Natural, youthful and friendly", "friendly, earnest, natural", 1.03,
+       ["protagonist", "hero", "best friend"]),
+    _p("m-deep-voice", "Deep Voice", "male", M, MA, VL, "american", 28524,
+       "Rich, low and resonant", "rich, low, steady", 0.9,
+       ["boss", "father figure", "bodyguard"]),
+    _p("m-charming-rogue", "Charming Rogue", "male", M, YA, LO, "australian", 21521,
+       "Playful, confident and slightly raspy", "raspy, cocky, playful", 1.02,
+       ["rogue", "thief", "love interest"]),
+    _p("m-dark-lord", "Dark Lord", "male", M, OLD, VL, "british", 21523,
+       "Deep, intimidating and authoritative", "deep, cold, menacing", 0.88,
+       ["villain", "demon lord", "emperor"]),
+    _p("m-elven-prince", "Elven Prince", "male", M, YA, MO, "british", 21529,
+       "Refined, elegant, slightly ethereal", "refined, light, noble", 0.95,
+       ["prince", "elf", "noble"]),
+    _p("m-dark-elf-warrior", "Dark Elf Warrior", "male", M, YA, VL, "russian", 21557,
+       "Low, rough, confident and mysterious", "low, rough, terse", 0.95,
+       ["warrior", "dark elf", "mercenary"]),
+    _p("m-tavern-keeper", "Tavern Keeper (M)", "male", M, OLD, LO, "american", 24566,
+       "Mature, gravelly and friendly", "gravelly, hearty, easy", 1.0,
+       ["tavern keeper", "innkeeper", "old soldier"]),
+    _p("m-shopkeeper", "Shopkeeper (M)", "male", M, YA, MO, "canadian", 21563,
+       "Polite, approachable and clear", "polite, clear, helpful", 1.0,
+       ["shopkeeper", "blacksmith", "merchant"]),
+    _p("m-male-narrator", "Male Narrator", "male", M, MA, LO, "american", 24576,
+       "Deep, natural, cinematic storytelling", "deep, even, cinematic", 0.95,
+       ["narration", "inner thoughts", "storyteller"]),
 ]
 
 DESIGN_KEYS = ("gender", "age", "pitch", "accent", "style", "vibe", "seed")
 
-# Sample line per vibe, used when previewing a preset.
-VIBE_SAMPLES = {
-    "sultry": "Mmm… I was hoping you'd come and find me tonight.",
-    "flirty": "Hey there~ were you looking for me? Hehe.",
-    "sweet": "You came! I'm so happy to see you.",
-    "breathy": "Shh… come closer. I want to tell you a secret.",
-    "dominant": "Look at me. You'll do exactly as I say.",
-    "charming": "You look beautiful tonight. Stay a while.",
-    "shy": "Um… h-hi. I hope I'm not bothering you…",
-    "energetic": "Come on, let's go! We're gonna be late, hurry up!",
-    "cool": "Good evening. Everything is ready, as you asked.",
-    "narrator": "The rain had stopped by the time she reached the old station.",
-    "rough": "Yo, what's up? You ready to get your butt kicked or what?",
-    "romantic": "Stay with me tonight… I don't want this moment to end.",
-    "caring": "There, there. Rest a little, and let me take care of you.",
-    "teasing": "Oh? You're blushing again. Should I keep going? Hehe.",
-    "onee": "My, my. Come here, let your big sister show you how it's done.",
-    "elegant": "Good evening. Please, make yourself comfortable.",
-    "noble": "Kneel, and perhaps I shall forgive your insolence.",
-    "kuudere": "I see. You came back. …You can stay, if you want.",
-    "tsundere": "I-it's not like I waited for you or anything! Idiot.",
-    "mysterious": "You've been looking for me. The question is… what will you give?",
-    "villainess": "Did you truly believe you could stop me? How adorable.",
-    "tomboy": "Hey, slowpoke! Race you to the gate. Loser buys dinner!",
-    "jealous": "Who was that girl? You're mine… promise you'll only look at me.",
-    "dramatic": "Oh, cruel fate! I shall love you until the stars burn out!",
-}
+# Sample line per vibe (each built-in voice's vibe is its own id).
+VIBE_SAMPLES = dict(SAMPLES)
+
+
+# ------------------------------------------------------------- real recordings
+def assets_dir() -> str:
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    return os.path.join(base, "assets")
+
+
+def sample_refs() -> dict[str, dict]:
+    """Bundled real-voice references (assets/voices/refs.json, from
+    tools/import_samples.py): {preset id: {"file", "text", "source", "hash"}}."""
+    try:
+        with open(os.path.join(assets_dir(), "voices", "refs.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for pid, r in data.items():
+        if isinstance(r, dict) and r.get("file") and r.get("text"):
+            out[pid] = {**r, "file": "asset:" + r["file"]}
+    return out
+
+
+def text_hash(*parts: str) -> str:
+    return hashlib.sha1("\x00".join(parts).encode("utf-8")).hexdigest()[:10]
 
 
 def defaults() -> list[dict]:
-    return copy.deepcopy(DEFAULT_PRESETS)
+    out = copy.deepcopy(DEFAULT_PRESETS)
+    refs = sample_refs()
+    for p in out:
+        if p["id"] in refs:
+            p["sample"] = copy.deepcopy(refs[p["id"]])   # the bundled real voice
+    return out
 
 
 def category_of(p: dict) -> str:
-    """A preset's category (user presets without one go by gender and vibe)."""
+    """A voice's group (user voices without one go by gender and vibe)."""
     cat = p.get("category")
     if cat in CATEGORY:
         return cat
-    if cat in LEGACY_CATEGORY:                 # saved before the regroup
+    if cat in LEGACY_CATEGORY:                 # saved before a regroup
         return LEGACY_CATEGORY[cat]
     if p.get("gender") == "male":
-        return {"charming": "charming", "dominant": "commanding",
-                "rough": "rough"}.get(p.get("vibe") or "", "lead")
-    return {"sultry": "seductive", "breathy": "seductive", "flirty": "seductive",
-            "teasing": "seductive", "dominant": "mature", "onee": "mature",
-            "elegant": "mature", "noble": "mature", "energetic": "playful",
-            "tomboy": "playful", "jealous": "playful", "dramatic": "playful",
-            "cool": "mysterious", "kuudere": "mysterious", "tsundere": "mysterious",
-            "mysterious": "mysterious", "villainess": "mysterious",
-            "narrator": "narrator"}.get(p.get("vibe") or "", "romantic")
+        return "male"
+    vibe = p.get("vibe") or ""
+    if vibe in CATEGORY_OF_VIBE:
+        return CATEGORY_OF_VIBE[vibe]
+    return "seductive"
+
+
+CATEGORY_OF_VIBE = {p["vibe"]: p["category"] for p in DEFAULT_PRESETS}
 
 
 def distinct_problems(presets: list[dict]) -> list[str]:
     """Voices that can't sound different: VoiceStudio only knows gender, age, pitch,
-    accent, style and the vibe's reference script (+ the seed: a different person, but
-    the same kind of voice). Same design = same sound; returned as plain sentences."""
+    accent, style and the reference (+ the seed: a different person, but the same kind
+    of voice). Same design = same sound; returned as plain sentences."""
     seen: dict[tuple, str] = {}
     seeds: dict[int, str] = {}
     out = []
@@ -314,22 +327,24 @@ def distinct_problems(presets: list[dict]) -> list[str]:
     return out
 
 
-# Measured with tools/check_voices.py (VoiceStudio OmniVoice): these original voices
-# come out alike (pitch within 6 Hz, same timbre and pace). Their seeds stay as they are
-# (a new seed would change voices characters already use); the details panel says so.
-MEASURED_ALIKE = {frozenset(x) for x in (("f-mei", "f-emily"), ("f-scarlett", "f-ruby"),
-                                         ("f-elena", "f-kiara"))}
+# Measured with tools/check_voices.py (VoiceStudio OmniVoice, every same-gender pair):
+# 22 pairs first came out alike (OmniVoice follows the pitch tags only loosely); 15 seeds
+# were changed until none did. Any pair that measures alike later goes here, and the
+# details panel says so.
+MEASURED_ALIKE: set[frozenset] = set()
 
 
 def close_to(p: dict, presets: list[dict]) -> list[str]:
-    """Other voices one step away (same vibe and accent, age and pitch differ by at most
+    """Other voices one step away (same accent and gender, age and pitch differ by at most
     one setting), or measured alike: worth hearing side by side before choosing."""
     out = [q.get("name", "") for q in presets
            if frozenset((p.get("id"), q.get("id"))) in MEASURED_ALIKE]
+    if p.get("sample"):                       # a real voice: nothing designed is close
+        return out
     for q in presets:
-        if q.get("id") == p.get("id") or q.get("gender") != p.get("gender"):
+        if q.get("id") == p.get("id") or q.get("gender") != p.get("gender") or q.get("sample"):
             continue
-        if q.get("vibe") != p.get("vibe") or q.get("accent") != p.get("accent"):
+        if q.get("accent") != p.get("accent"):
             continue
         diff = sum(q.get(k) != p.get(k) for k in ("age", "pitch", "style"))
         if diff <= 1 and q.get("name") not in out:
@@ -342,15 +357,72 @@ def best_for(p: dict) -> list[str]:
 
 
 def sample_line(p: dict) -> str:
-    return f"Hi, I'm {p.get('name', '')}. " + VIBE_SAMPLES.get(
-        p.get("vibe") or "", (p.get("note") or "This is my voice") + ".")
+    """The voice's character sample (its own line, else its vibe's, else its note)."""
+    return (VIBE_SAMPLES.get(p.get("id") or "") or VIBE_SAMPLES.get(p.get("vibe") or "")
+            or (p.get("note") or "This is my voice") + ".")
+
+
+def script_takes(p: dict) -> tuple[str, ...]:
+    """The voice's reference script: the user's edited takes, else the built-in ones
+    (its own, else its vibe's). () when it has none."""
+    s = p.get("script")
+    if isinstance(s, (list, tuple)) and len(s) == 3 and all(isinstance(t, str) and t.strip()
+                                                             for t in s):
+        return tuple(s)
+    return REF_SCRIPTS.get(p.get("id") or "") or REF_SCRIPTS.get(p.get("vibe") or "", ())
+
+
+DESIGN_REF_WORDS = 24      # ~8 s read aloud: OmniVoice clones best from 3-10 s
+
+
+def design_reference(take: str, max_words: int = DESIGN_REF_WORDS) -> str:
+    """What a designed voice reads for its reference clip: the first whole sentences of
+    take 1, up to ~8 s (at least one sentence)."""
+    import re
+    out: list[str] = []
+    for s in re.split(r"(?<=[.?!])\s+", take.strip()):
+        if out and len(" ".join(out + [s]).split()) > max_words:
+            break
+        out.append(s)
+    return " ".join(out)
+
+
+def script_edited(p: dict) -> bool:
+    return tuple(script_takes(p)) != tuple(REF_SCRIPTS.get(p.get("id") or "")
+                                           or REF_SCRIPTS.get(p.get("vibe") or "", ()))
+
+
+def active_ref(p: dict) -> dict | None:
+    """The real recording this voice is cloned from, or None (a designed voice):
+    the user's chosen take if it passed the checks, else the bundled sample.
+    {"file": "rec:<path under voice_refs>" | "asset:<path under assets>", "text": exact
+    transcript, "source": shown to the user, "hash": identifies it in the voice key}."""
+    takes = p.get("takes") or {}
+    n = str(p.get("use_take") or "")
+    t = takes.get(n) if n else None
+    script = script_takes(p)
+    if t and t.get("ok") and t.get("file") and n.isdigit() and 1 <= int(n) <= len(script):
+        # The transcript is left to VoiceStudio (it transcribes the clip itself when
+        # none is sent): a take may stop after a few sentences (references are <= 10 s).
+        return {"file": "rec:" + t["file"], "text": "",
+                "source": f"Your {t.get('how') or 'recording'} (take {n})",
+                "hash": text_hash(t.get("audio_hash", ""), "auto")}
+    s = p.get("sample")
+    if isinstance(s, dict) and s.get("file") and s.get("text"):
+        return {"file": s["file"], "text": s["text"], "source": s.get("source", "Real voice"),
+                "hash": s.get("hash") or text_hash(s["file"], s["text"])}
+    return None
 
 
 def new_preset(gender: str = "female", base: dict | None = None) -> dict:
     p = copy.deepcopy(base) if base else {
         "gender": gender, "age": "young adult", "pitch": "moderate pitch",
         "accent": "american accent", "style": "", "vibe": "", "seed": 1, "note": "",
-        "category": "sweet" if gender == "female" else "lead"}
+        "category": "seductive" if gender == "female" else "male"}
+    if base:
+        # A copy is its own voice: the original's recordings stay with the original.
+        for k in ("takes", "use_take", "sample"):
+            p.pop(k, None)
     p["id"] = "u-" + uuid.uuid4().hex[:8]
     p["name"] = (base["name"] + " copy") if base else "New voice"
     if "best_for" not in p:

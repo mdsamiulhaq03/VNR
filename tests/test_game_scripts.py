@@ -85,6 +85,44 @@ def test_parse_lines_and_characters():
     assert sc.chars["Aida"].name == "Aida"
 
 
+SPACED = '''\
+define mc = Character("[mcname]", color="FF8C00")
+define n = Character ("Noel", color = "F0E68C")
+define g = DynamicCharacter ("g_name")
+screen hud():
+    text "Not a line"
+    zz "Not a line either"
+label start:
+    show text "Title card" at truecenter
+    play music "audio/x.ogg"
+    voice "audio/v1.ogg"
+    mc "Then why do I feel pain?"
+    n "Because you fight me."
+    zz "Someone the script never defines."
+    mc "So you're a part of me?"
+'''
+
+
+def test_parse_spaced_character_and_unknown_tags():
+    # CompanionofDarkness writes `Character ("Noel")`: those lines were dropped, so
+    # nothing of theirs was made ahead and "the next line" skipped over them.
+    from app.game_scripts.renpy_script import Learned
+    sc = parse({"script.rpy": SPACED})
+    assert sc.speaker("n") == "Noel"
+    assert "g" in sc.chars
+    texts = [(ln.tag, ln.text) for ln in sc.lines]
+    assert texts == [("mc", "Then why do I feel pain?"), ("n", "Because you fight me."),
+                     ("zz", "Someone the script never defines."),
+                     ("mc", "So you're a part of me?")]   # no screen/show/play/voice
+    first = sc.lines[0]
+    assert sc.next_line(first.id).tag == "n"
+    zz = sc.lines[2]
+    assert sc.speaker("zz") == ""                         # unknown until heard
+    lr = Learned()
+    assert lr.learn(sc, zz.id, "Zed", zz.text)
+    assert lr.speaker(sc, "zz") == "Zed"
+
+
 def test_load_folder_from_archive(tmp_path):
     (tmp_path / "game").mkdir()
     _write_rpa(tmp_path / "game" / "scripts.rpa", {"script.rpy": SCRIPT.encode()})
@@ -294,3 +332,22 @@ def test_hook_source_udp_roundtrip():
         time.sleep(0.02)
     src.stop()
     assert [g[:3] for g in got] == [("Aida", "Hi.", "x:1")]
+
+
+def test_old_style_player_name_is_filled():
+    """Games with config.old_substitutions write names as %(player_name)s: the hook
+    fills them from the game's store, and the look-ahead learns them like [player]."""
+    import textwrap
+
+    from app.game_scripts import renpy_hook
+    from app.game_scripts.renpy_script import fill_vars
+    t = renpy_hook.hook_text()
+    src = t[t.index("    import re as _vnr_re"):t.index("    def _vnr_clean")]
+    ns = {"player_name": "Sam"}
+    exec(textwrap.dedent(src), ns)
+    assert ns["_vnr_fill"]("The %(player_name)s I knew. 100% sure.") == \
+        "The Sam I knew. 100% sure."
+    assert ns["_vnr_fill"]("%(nobody)s!") == "%(nobody)s!"      # unknown: left alone
+    assert renpy_hook.VERSION >= 3                                 # old hooks get rewritten
+    assert fill_vars("The %(player_name)s I used to know.",
+                     "The Sam I used to know.") == "The Sam I used to know."

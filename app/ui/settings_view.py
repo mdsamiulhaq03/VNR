@@ -694,6 +694,13 @@ class SettingsView(QWidget):
                                       "still interrupts the last one.")
         self.cb_quiet_skip.toggled.connect(self._quiet_skip)
         af.addRow(self.cb_quiet_skip)
+        self.cb_new_char = QCheckBox("Pop up when a new character speaks")
+        self.cb_new_char.setChecked(bool(getattr(s, "new_character_popup", True)))
+        self.cb_new_char.setToolTip("A small card over the game for a character heard the "
+                                    "first time: fix their gender or voice, or add them to "
+                                    "Main, without leaving the game")
+        self.cb_new_char.toggled.connect(self._new_char_popup)
+        af.addRow(self.cb_new_char)
         self.sp_short = QSpinBox(minimum=0, maximum=40, value=int(s.skip_short or 0),
                                  suffix=" characters")
         self.sp_short.setSpecialValueText("Off: read every line")
@@ -1108,6 +1115,10 @@ class SettingsView(QWidget):
 
     def _quiet_skip(self, on: bool):
         self.cfg.settings.quiet_skip = on
+        self.cfg.save()
+
+    def _new_char_popup(self, on: bool):
+        self.cfg.settings.new_character_popup = on
         self.cfg.save()
 
     def _names(self, on: bool):

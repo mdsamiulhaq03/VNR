@@ -4,7 +4,7 @@ Living document for the performance, reliability, architecture and UI work on
 `ui-redesign`. Every change here is measured with `tools/log_stats.py` (spoken-line
 timings and UI stalls from the app's own logs) and covered by tests.
 
-Decisions: no CosyVoice/`model` routing (only a model-name setting), no LICENSE yet
+Decisions: no per-line `model` routing (only a model-name setting), no LICENSE yet
 (only third-party notices), Phase 5 features are limited to seen-line skip/speed-up and
 cast export/import.
 
@@ -749,7 +749,7 @@ which the GC may free on any thread, and Qt objects freed off the UI thread cras
 
 ## Outstanding / out of scope for now
 
-CosyVoice routing, LICENSE, audiobook export, choice-menu reading, preparing every
+LICENSE, audiobook export, choice-menu reading, preparing every
 character's voice, translation mode, other engines, multilingual PaddleOCR, Mica.
 
 ### 3.2 MainWindow split by responsibility

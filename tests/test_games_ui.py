@@ -76,7 +76,7 @@ def test_timer_counts_only_with_game_in_front(win, monkeypatch):
     try:
         win._start_session()
         t = time.time()
-        win.clock.tick(t, True)
+        win.clock.tick(t, True, speaking=True)        # a voice just played
         win.clock._last = t - 3                       # 3 s of play
         win._check_away()
         played = win.clock.session.seconds
@@ -99,7 +99,7 @@ def test_timer_stops_while_the_voice_is_paused(win, monkeypatch):
     try:
         win._start_session()
         t = time.time()
-        win.clock.tick(t, True)
+        win.clock.tick(t, True, speaking=True)        # a voice just played
         win.clock._last = t - 3                       # 3 s of play
         win._check_away()
         played = win.clock.session.seconds

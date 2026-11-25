@@ -20,12 +20,53 @@ from .settings_view import pil_to_pixmap
 
 
 # ------------------------------------------------------------------ menus
+GROUP_TITLES = {"male": "Male", "female": "Female", "unassigned": "Unassigned",
+                "main": "Main characters"}
+
+
 def character_menu(parent: QWidget, name: str, others: list[str], on_edit=None,
-                   on_merge=None, on_delete=None, on_rename=None) -> QMenu:
+                   on_merge=None, on_delete=None, on_rename=None, on_main_cast=None,
+                   in_main_cast: bool = False, group: str = "", on_move=None,
+                   current_filter: str = "", on_portrait=None,
+                   has_portrait: bool = False) -> QMenu:
+    """group: the character's gender group (male / female / unassigned); on_move(name,
+    group) moves it. on_main_cast(name) adds to / takes out of Main characters.
+    current_filter: the Cast chip shown, for "Remove from <group>" (never a delete).
+    on_portrait(name, action): action "grab" or "clear"."""
     m = QMenu(parent)
     if on_edit:
         m.addAction(theme.icon("mic", "TEXT_2", active="ON_ACCENT"), "Edit voice…",
                     lambda: on_edit(name))
+    if on_move and group:
+        sub = m.addMenu(theme.icon("users", "TEXT_2", active="ON_ACCENT"), "Move to")
+        for key in ("male", "female", "unassigned"):
+            a = QAction(GROUP_TITLES[key], sub)
+            a.setCheckable(True)
+            a.setChecked(key == group)
+            a.setEnabled(key != group)
+            a.triggered.connect(lambda _=False, k=key: on_move(name, k))
+            sub.addAction(a)
+    if on_main_cast:
+        a = m.addAction(theme.icon("star", "TEXT_2", active="ON_ACCENT"),
+                        "Remove from Main" if in_main_cast else "Add to Main",
+                        lambda: on_main_cast(name))
+        a.setToolTip("Main characters' voices (and the moods their lines use) are made "
+                     "ahead in quiet time, so their lines never wait")
+    # "Remove from <the group on screen>": Male/Female go to Unassigned ("Remove from
+    # Main" is above). The character itself stays.
+    if on_move and current_filter in ("male", "female") and group == current_filter:
+        m.addAction(theme.icon("x", "TEXT_2", active="ON_ACCENT"),
+                    f"Remove from {GROUP_TITLES[current_filter]}",
+                    lambda: on_move(name, "unassigned"))
+    if on_portrait:
+        m.addSeparator()
+        m.addAction(theme.icon("image-plus", "TEXT_2", active="ON_ACCENT"),
+                    "Change portrait…" if has_portrait else "Grab portrait from game…",
+                    lambda: on_portrait(name, "grab"))
+        if has_portrait:
+            m.addAction(theme.icon("eraser", "TEXT_2", active="ON_ACCENT"),
+                        "Remove portrait", lambda: on_portrait(name, "clear"))
+        m.addSeparator()
     if name != NARRATOR and on_rename:
         m.addAction(theme.icon("pencil", "TEXT_2", active="ON_ACCENT"), "Rename…",
                     lambda: on_rename(name))
@@ -583,12 +624,22 @@ LINE_ACTIONS = [("replay", "rotate-ccw", "Hear it again"), ("copy", "copy", "Cop
                 ("mood", "smile", "Wrong mood…")]
 
 
-def line_menu(parent: QWidget, global_pos, speaker: str, text: str, emit) -> None:
-    """The quick actions of one line (transcript and History): emit(action, sp, text)."""
+def line_menu(parent: QWidget, global_pos, speaker: str, text: str, emit,
+              gender: str | None = None) -> None:
+    """The quick actions of one line (transcript and History): emit(action, sp, text).
+    gender (the speaker's, when known): also "Male" / "Female" items, which emit
+    "gender:male" / "gender:female"."""
     m = QMenu(parent)
     for key, ic, title in LINE_ACTIONS:
         m.addAction(theme.icon(ic, "TEXT_2", active="ON_ACCENT"), title,
                     lambda k=key: emit(k, speaker, text))
+    if gender is not None and speaker != NARRATOR:
+        m.addSeparator()
+        m.addSection(f"{speaker} is")
+        for g, title in (("male", "Male"), ("female", "Female")):
+            a = m.addAction(title, lambda g=g: emit(f"gender:{g}", speaker, text))
+            a.setCheckable(True)
+            a.setChecked(gender == g)
     m.exec(global_pos)
 
 
@@ -629,8 +680,16 @@ class Transcript(QListWidget):
         self.jump.setCursor(Qt.PointingHandCursor)
         self.jump.clicked.connect(self.to_latest)
         self.jump.hide()
-        self.verticalScrollBar().valueChanged.connect(lambda _v: self._at_end()
-                                                      and self.jump.hide())
+        # "Now speaking": back to the line being read, when it's scrolled out of view
+        self.now = QPushButton("Now speaking", self.viewport())
+        self.now.setObjectName("statusPill")
+        self.now.setIcon(theme.icon("volume-2", "ACCENT", 14))
+        self.now.setCursor(Qt.PointingHandCursor)
+        self.now.setToolTip("Go to the line being read now")
+        self.now.clicked.connect(self.to_playing)
+        self.now.hide()
+        self.gender_of = None                # name -> "male"/"female"/"unknown" (menu)
+        self.verticalScrollBar().valueChanged.connect(self._scrolled)
 
     def _clicked(self, it):
         d = it.data(_SPEAKER)
@@ -727,7 +786,8 @@ class Transcript(QListWidget):
         if not d:
             return
         pos = e.globalPos() if e.reason() == e.Reason.Mouse else             self.viewport().mapToGlobal(self.visualItemRect(it).center())
-        line_menu(self, pos, d[0], d[1], self.line_action.emit)
+        gender = self.gender_of(d[0]) if self.gender_of else None
+        line_menu(self, pos, d[0], d[1], self.line_action.emit, gender)
 
     def keyPressEvent(self, e):
         it = self.currentItem()
@@ -774,8 +834,8 @@ class Transcript(QListWidget):
                 self._follow_due = True
                 QTimer.singleShot(0, self, self._follow)
         else:
-            self._place_jump()
             self.jump.show()
+            self._place_jump()
 
     def set_mood(self, speaker: str, text: str, mood: str):
         """The player corrected a line's mood: show it on that line's rows."""
@@ -790,6 +850,43 @@ class Transcript(QListWidget):
         if self.delegate.playing != key:
             self.delegate.playing = key
             self.viewport().update()
+        self._update_now()
+
+    def playing_item(self):
+        """The row of the line being read now (the newest match), or None."""
+        key = self.delegate.playing
+        if not key or not key[1]:
+            return None
+        for i in range(self.count() - 1, -1, -1):
+            it = self.item(i)
+            if tuple(it.data(_SPEAKER) or ()) == tuple(key) and not it.isHidden():
+                return it
+        return None
+
+    def to_playing(self):
+        """Scroll to the line being read now and select it."""
+        it = self.playing_item()
+        if it is None:
+            self.now.hide()
+            return
+        self.scrollToItem(it, QListWidget.PositionAtCenter)
+        self.setCurrentItem(it)
+        self.now.hide()
+
+    def _scrolled(self, _v=None):
+        if self._at_end():
+            self.jump.hide()
+        self._update_now()
+
+    def _update_now(self):
+        it = self.playing_item()
+        show = False
+        if it is not None:
+            r = self.visualItemRect(it)
+            show = not self.viewport().rect().intersects(r)
+        if show != self.now.isVisible():
+            self.now.setVisible(show)
+        self._place_jump()
 
     _follow_due = False
 
@@ -823,9 +920,16 @@ class Transcript(QListWidget):
         it.setHidden(hide)
 
     def _place_jump(self):
-        self.jump.adjustSize()
+        """The pills sit bottom-centre; with both shown, side by side."""
         vp = self.viewport()
-        self.jump.move((vp.width() - self.jump.width()) // 2, vp.height() - self.jump.height() - 12)
+        pills = [b for b in (self.now, self.jump) if b.isVisible()] or [self.jump]
+        for b in pills:
+            b.adjustSize()
+        gap = 8
+        x = (vp.width() - sum(b.width() for b in pills) - gap * (len(pills) - 1)) // 2
+        for b in pills:
+            b.move(x, vp.height() - b.height() - 12)
+            x += b.width() + gap
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -850,6 +954,8 @@ class CastRow(QFrame):
         av = Avatar(name, 30)
         ring = "" if name == NARRATOR else theme.char_colour(rec)
         av.set_name(name, 30, ring=ring)
+        from .characters_view import portrait_file
+        av.set_image(portrait_file(rec))
         lay.addWidget(av)
         self.av = av
         col = QVBoxLayout()

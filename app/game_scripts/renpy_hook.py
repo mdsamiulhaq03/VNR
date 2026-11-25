@@ -12,7 +12,7 @@ from pathlib import Path
 from .detect import game_root
 
 PORT = 47811
-VERSION = 2
+VERSION = 3
 FILE = "zz_vnreader_hook.rpy"
 MARKER = "# VN Reader hook"
 
@@ -37,6 +37,23 @@ init 999 python:
                 _vnr_sock.sendto(_vnr_json.dumps(d).encode("utf-8"), ("127.0.0.1", {port}))
         except Exception:
             pass
+
+    import re as _vnr_re
+    _vnr_pct = _vnr_re.compile(r"%\\((\\w+)\\)[sdif]")
+
+    def _vnr_fill(s):
+        """Old-style "%(player_name)s" names, filled the way the game shows them
+        (games with config.old_substitutions); anything unknown is left as it is."""
+        def one(m):
+            try:
+                v = globals().get(m.group(1))     # the game's store
+                return m.group(0) if v is None else u"%s" % (v,)
+            except Exception:
+                return m.group(0)
+        try:
+            return _vnr_pct.sub(one, s) if "%(" in s else s
+        except Exception:
+            return s
 
     def _vnr_clean(s):
         try:
@@ -91,7 +108,7 @@ init 999 python:
                     who = renpy.substitute(who)
             except Exception:
                 pass
-            who = _vnr_clean(who).strip()
+            who = _vnr_clean(_vnr_fill(who)).strip()
         try:
             dyn = bool(getattr(c, "dynamic", False))
         except Exception:
@@ -112,7 +129,7 @@ init 999 python:
                     loc = "%s:%s" % renpy.get_filename_line()
                 except Exception:
                     loc = ""
-                _vnr_line["id"], _vnr_line["what"] = loc, _vnr_clean(what)
+                _vnr_line["id"], _vnr_line["what"] = loc, _vnr_clean(_vnr_fill(what))
                 _vnr_line["sent"] = False
             elif event in ("show_done", "end"):
                 _vnr_flush()               # the name box is up now

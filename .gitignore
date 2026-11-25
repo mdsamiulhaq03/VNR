@@ -19,3 +19,8 @@ result.txt
 dist_release/
 build_release/
 build_final/
+build-new/
+dist-new/
+
+# Secrets (Gemini API key for AI casting)
+.env

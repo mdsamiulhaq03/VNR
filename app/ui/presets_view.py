@@ -8,8 +8,9 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFormLayout, QHBoxLayout
                                QVBoxLayout, QWidget)
 
 from .. import voices
-from ..presets import CATEGORIES, VIBE_SAMPLES, best_for, category_of, close_to
-from ..voice_bank import VIBES
+from ..presets import (CATEGORIES, DEFAULT_PRESETS, STANDARD_LINE, VIBE_SAMPLES, active_ref,
+                       best_for, category_of, close_to)
+from .reference_panel import ReferencePanel
 from . import theme
 from PySide6.QtGui import QColor, QFont, QIcon
 
@@ -337,7 +338,12 @@ class PresetCard(QWidget):
     favorite = Signal(str, bool)
     use_for = Signal(str, object)        # preset id, global position: pick a character
     prepare = Signal(str)                # make this voice now (quiet time)
+    preview_kind = Signal(str, str, str)  # preset id, "standard"/"sample", mood ("" = neutral)
+    ref_script = Signal(str, object)     # preset id, 3 takes or None (= default script)
+    ref_action = Signal(str, str, int)   # preset id, record/upload/play/use/remove, take
 
+    MOODS = [("Neutral", ""), ("Happy", "happy"), ("Sad", "sad"), ("Angry", "angry"),
+             ("Whisper", "whisper"), ("Seductive", "seductive"), ("Aroused", "aroused")]
     SPEEDS = [0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15]
 
     def __init__(self, p: dict):
@@ -406,6 +412,24 @@ class PresetCard(QWidget):
         self.meter = LevelMeter(14)
         pv.addWidget(self.meter)
         lay.addLayout(pv)
+        cmp = QHBoxLayout()
+        cmp.setSpacing(8)
+        cmp.addWidget(button("Standard line", "audio-lines", tip="The same sentence in every "
+                             "voice: compare voices side by side",
+                             slot=lambda: self._preview_kind("standard")))
+        cmp.addWidget(button("Character sample", "smile", tip="A line in this "
+                             "character's own manner", slot=lambda: self._preview_kind("sample")))
+        self.cb_mood = shrinkable(QComboBox())
+        for text, m in self.MOODS:
+            self.cb_mood.addItem(text, m)
+        self.cb_mood.setToolTip("Hear the sample in a mood. Moods are real emotional versions of "
+                                "this voice; the first time, one is made in the background (the "
+                                "neutral voice plays until it's ready)")
+        self.cb_mood.setAccessibleName("Emotion")
+        self.cb_mood.setMaximumWidth(150)
+        cmp.addWidget(self.cb_mood)
+        cmp.addStretch(1)
+        lay.addLayout(cmp)
         act = QHBoxLayout()
         act.setSpacing(8)
         self.b_use = button("Use for…", "users", tip="Give this voice to a character of the "
@@ -434,6 +458,16 @@ class PresetCard(QWidget):
         self.lbl_close = label("", "footnote", wrap=True)
         lay.addWidget(self.lbl_close)
 
+        lay.addWidget(section("Reference"))
+        self.ref = ReferencePanel()
+        self.ref.save_script.connect(lambda t: self.ref_script.emit(self.pid, t))
+        self.ref.preview.connect(lambda: self.preview_kind.emit(self.pid, "sample", ""))
+        for sig, name in ((self.ref.record, "record"), (self.ref.upload, "upload"),
+                          (self.ref.play, "play"), (self.ref.use, "use"),
+                          (self.ref.remove, "remove")):
+            sig.connect(lambda n, a=name: self.ref_action.emit(self.pid, a, n))
+        lay.addWidget(self.ref)
+
         lay.addWidget(Callout("Every character using this voice changes with it. The dice "
                               "keeps these settings but picks a different person."))
 
@@ -443,9 +477,15 @@ class PresetCard(QWidget):
         self.cb_pitch = combo(voices.PITCHES, p.get("pitch", ""))
         self.cb_accent = combo(voices.ACCENTS, p.get("accent", ""), ("Any accent", ""))
         self.cb_style = combo(["whisper"], p.get("style", ""), ("Normal", ""))
-        self.cb_vibe = combo(VIBES, p.get("vibe", ""), ("Neutral", ""))
-        self.cb_vibe.setToolTip("How the voice talks: its reference clip is recorded in this "
-                                "mood")
+        self.cb_vibe = shrinkable(QComboBox())
+        self.cb_vibe.addItem("Neutral", "")
+        for q in DEFAULT_PRESETS:
+            self.cb_vibe.addItem(f"Like {q['name']}", q["vibe"])
+        if self.cb_vibe.findData(p.get("vibe", "")) < 0 and p.get("vibe"):
+            self.cb_vibe.addItem(nice(p["vibe"]), p["vibe"])
+        self.cb_vibe.setCurrentIndex(max(0, self.cb_vibe.findData(p.get("vibe", ""))))
+        self.cb_vibe.setToolTip("Delivery: whose reference script the designed voice reads "
+                                "(when it has no script or recording of its own)")
         self.cb_cat = shrinkable(QComboBox())
         for c in CATEGORIES:
             self.cb_cat.addItem(c["title"], c["key"])
@@ -491,6 +531,12 @@ class PresetCard(QWidget):
         lay.addWidget(self.lbl_unused)
         self._loading = False
         self.update_preset(p, "")
+
+    def _preview_kind(self, which: str):
+        self.preview_kind.emit(self.pid, which, self.cb_mood.currentData() or "")
+
+    def set_recording(self, n, seconds: float = 0.0):
+        self.ref.set_recording(n, seconds)
 
     def _preview(self):
         text = self.ed_sample.text().strip()
@@ -555,13 +601,11 @@ class PresetCard(QWidget):
                 f"{'slower' if speed < 1 else 'faster'} pace ({speed:g}×)")
         self.lbl_sound.setText(", ".join(x for x in (p.get("texture"), nice_pitch(p), pace)
                                          if x).capitalize())
-        sample = VIBE_SAMPLES.get(p.get("vibe") or "")
+        sample = VIBE_SAMPLES.get(p.get("id") or "") or VIBE_SAMPLES.get(p.get("vibe") or "")
         self.lbl_sample.setText(f"Sample: “{sample}”" if sample else "")
         self.lbl_sample.setVisible(bool(sample))
-        backend = getattr(self, "backend", "") or "VoiceStudio"
-        self.lbl_backend.setText(f"Made by {backend}: one saved voice, reused for every "
-                                 "line. Without VoiceStudio a Windows voice of the same "
-                                 "gender reads instead.")
+        self.lbl_backend.setText(identity(p, status, getattr(self, "backend", "")))
+        self.ref.set_preset(p)
         near = close_to(p, getattr(self, "all_presets", []) or [])
         self.lbl_close.setText(f"Sounds close to {', '.join(near)}: same delivery and "
                                "accent, one setting apart. Listen to both before choosing."
@@ -571,6 +615,21 @@ class PresetCard(QWidget):
         if used is not None:
             self.set_used(used)
         self._loading = False
+
+
+def identity(p: dict, status: str = "", backend: str = "") -> str:
+    """What this voice really is in the TTS backend, in one line."""
+    engine = backend or "VoiceStudio"
+    ref = active_ref(p)
+    if ref:
+        how = f"{engine} clone of a real recording: {ref['source']}"
+    else:
+        how = (f"{engine} clone of a designed voice: {voices.instruct(p) or 'any voice'}, "
+               f"seed {p.get('seed')}")
+    made = {"ready": "saved in VoiceStudio", "making": "being made now",
+            "failed": "couldn't be made"}.get(status, "not made yet")
+    return (f"{how} ({made}). Without VoiceStudio a Windows voice of the same "
+            "gender reads instead.")
 
 
 def nice_pitch(p: dict) -> str:
@@ -614,10 +673,15 @@ class PresetsView(QWidget):
     use_for = Signal(str, object)
     prepare = Signal(str)
 
-    # The library's filter chips: All, the five female groups, male, narrator, ★
-    FILTERS = [("all", "All")] + [(c["key"], c["title"]) for c in CATEGORIES
-                                  if c["gender"] == "female"] + \
-        [("male", "Male"), ("narrator", "Narrator"), ("fav", "★ Favourites")]
+    preview_kind = Signal(str, str, str)
+    ref_script = Signal(str, object)
+    ref_action = Signal(str, str, int)
+    sort_changed = Signal(str)
+
+    # The library's filter chips: All, the six groups, ★ (gender is a separate toggle)
+    FILTERS = [("all", "All")] + [(c["key"], c["title"]) for c in CATEGORIES] + \
+        [("fav", "★ Favourites")]
+    GENDERS = [("any", "Any gender"), ("female", "Female"), ("male", "Male")]
 
     def __init__(self):
         super().__init__()
@@ -645,11 +709,40 @@ class PresetsView(QWidget):
             flow.addWidget(c)
         self.filter_chips["all"].setChecked(True)
         self.md.left_layout.insertWidget(1, chips)
+        # Gender (combines with a group) and sort order.
+        self.gender = "any"
+        self.sort = "category"
+        opts = QHBoxLayout()
+        opts.setContentsMargins(0, 0, 0, 0)
+        opts.setSpacing(4)
+        self.gender_chips = {}
+        for key, title in self.GENDERS:
+            c = chip(title, checkable=True, tip=f"Show {title.lower()} voices" if key != "any"
+                     else "Female and male voices",
+                     slot=lambda _=False, k=key: self.set_gender(k))
+            c.setAccessibleName(title)
+            self.gender_chips[key] = c
+            opts.addWidget(c)
+        self.gender_chips["any"].setChecked(True)
+        opts.addStretch(1)
+        self.cb_sort = QComboBox()
+        self.cb_sort.addItem("By group", "category")
+        self.cb_sort.addItem("By name", "name")
+        self.cb_sort.setToolTip("Sort the voices")
+        self.cb_sort.setAccessibleName("Sort")
+        self.cb_sort.currentIndexChanged.connect(
+            lambda _=0: self.set_sort(self.cb_sort.currentData(), emit=True))
+        opts.addWidget(self.cb_sort)
+        box = QWidget()
+        box.setObjectName("transparent")
+        box.setLayout(opts)
+        self.md.left_layout.insertWidget(2, box)
         self.md.key_filter = self._keep
         self.cards: dict[str, PresetCard] = {}
         self._presets: dict[str, dict] = {}
         self._status: dict[str, str] = {}
         self.used: dict[str, list[str]] = {}          # preset id -> characters (this game)
+        self.current_for: tuple[str, str] = ("", "")  # (preset id, character being cast)
 
     def install_toolbar(self, header):
         self.b_new = SplitButton("New voice", "plus", slot=self._new_like_current)
@@ -669,16 +762,35 @@ class PresetsView(QWidget):
             c.setChecked(k == key)
         self.md.refilter()
 
+    def set_gender(self, key: str):
+        self.gender = key
+        for k, c in self.gender_chips.items():
+            c.setChecked(k == key)
+        self.md.refilter()
+
+    def set_sort(self, key: str, emit: bool = False):
+        key = key if key in ("category", "name") else "category"
+        changed = key != self.sort
+        self.sort = key
+        self.cb_sort.blockSignals(True)
+        self.cb_sort.setCurrentIndex(max(0, self.cb_sort.findData(key)))
+        self.cb_sort.blockSignals(False)
+        if changed and getattr(self, "_all", None) is not None:
+            self.load(self._all, self._status)
+        if changed and emit:
+            self.sort_changed.emit(key)
+
     def _keep(self, pid) -> bool:
         p = self._presets.get(pid)
-        if p is None or self.filter == "all":
+        if p is None:
+            return True
+        if self.gender != "any" and p.get("gender") != self.gender:
+            return False
+        if self.filter == "all":
             return True
         if self.filter == "fav":
             return pid in self.favorites
-        cat = category_of(p)
-        if self.filter == "male":
-            return p.get("gender") == "male" and cat != "narrator"
-        return cat == self.filter
+        return category_of(p) == self.filter
 
     def set_favorites(self, favs):
         self.favorites = set(favs or [])
@@ -715,7 +827,17 @@ class PresetsView(QWidget):
         ic.setToolTip("Male voice" if g == "male" else "Female voice")
         sub = (f"{nice(p.get('age', ''))}, {nice(p.get('pitch', '')).lower()}, "
                f"{nice(p.get('accent', '').replace(' accent', '')) or 'any accent'}")
-        row = ListRow(p.get("name", ""), p.get("note") or sub, "", ic)
+        users = self.used.get(p["id"], [])
+        row = ListRow(p.get("name", ""), p.get("note") or sub, "●" if users else "", ic)
+        cur_pid, who = self.current_for
+        if who and cur_pid == p["id"]:
+            pill = label("Current", "pill")
+            set_tone(pill, "accent")
+            pill.setToolTip(f"{who}'s voice (the character selected on the Cast page)")
+            row.trail.insertWidget(0, pill)
+        if users:
+            row.r.setToolTip("Used by " + ", ".join(users))
+            set_tone(row.r, "accent")
         if p.get("note"):
             row.s.setToolTip(sub)
         star = icon_button("star", "Add to favourites", checkable=True, size=14)
@@ -751,18 +873,25 @@ class PresetsView(QWidget):
         self._presets.clear()
         self._stars = {}
         self._all = list(presets)
-        for c in CATEGORIES:
-            items = [p for p in presets if category_of(p) == c["key"]]
+        titles = {x["key"]: x["title"] for x in CATEGORIES}
+        if self.sort == "name":
+            groups = [(None, sorted(presets, key=lambda p: (p.get("name") or "").lower()))]
+        else:
+            groups = [(c, [p for p in presets if category_of(p) == c["key"]])
+                      for c in CATEGORIES]
+        for c, items in groups:
             if not items:
                 continue
-            self.md.add_header(f"{c['title']} · {', '.join(c['best_for'])}", len(items))
+            if c is not None:
+                self.md.add_header(f"{c['title']} · {', '.join(c['best_for'])}", len(items))
             for p in items:
+                cat_title = titles.get(category_of(p), "")
                 self._presets[p["id"]] = p
                 st = self._status_of(p["id"])
                 self.md.add(p["id"], self._row(p, st),
                             lambda pid=p["id"]: self._card(pid),
                             f"{p.get('name', '')} {p.get('note', '')} {p.get('accent', '')} "
-                            f"{p.get('texture', '')} {p.get('vibe', '')} {c['title']} "
+                            f"{p.get('texture', '')} {p.get('gender', '')} {cat_title} "
                             f"{' '.join(best_for(p))}".lower())
         self.md.refilter()
         self.md.select(keep if keep in self._presets else (presets[0]["id"] if presets else None))
@@ -784,6 +913,9 @@ class PresetsView(QWidget):
         card.delete.connect(self.delete.emit)
         card.retry.connect(self.retry.emit)
         card.open_character.connect(self.open_character.emit)
+        card.preview_kind.connect(self.preview_kind.emit)
+        card.ref_script.connect(self.ref_script.emit)
+        card.ref_action.connect(self.ref_action.emit)
         card.update_preset(p, self._status_of(pid), self.used.get(pid, []))
         self.cards[pid] = card
         return card
@@ -792,6 +924,20 @@ class PresetsView(QWidget):
         self.used = used
         for pid, card in self.cards.items():
             card.set_used(used.get(pid, []))
+        for pid, p in self._presets.items():
+            self.md.set_row(pid, self._row(p, self._status_of(pid)))
+
+    def set_current(self, pid: str, who: str):
+        """Mark the voice of the character being cast (selected on the Cast page)."""
+        old = self.current_for[0]
+        self.current_for = (pid or "", who or "")
+        for k in {old, pid}:
+            if k and k in self._presets:
+                self.md.set_row(k, self._row(self._presets[k], self._status_of(k)))
+
+    def set_recording(self, pid: str | None, take: int | None, seconds: float = 0.0):
+        for k, card in self.cards.items():
+            card.set_recording(take if k == pid else None, seconds)
 
     def update(self, p: dict, status):
         if status is True:

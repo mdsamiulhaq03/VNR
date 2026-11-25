@@ -114,3 +114,17 @@ def test_click_opens_the_pill_and_a_drag_does_not(win, app):
     QTest.mouseMove(ch, QPoint(36, 136))
     QTest.mouseRelease(ch, Qt.LeftButton, pos=QPoint(36, 136))
     assert not ch.pill.isVisible() and ch.pos() != start
+
+
+def test_a_note_never_pops_the_pill_open(win, app):
+    """Skipping or leaving the game sets a note; it must not open the bar over the game."""
+    ch = win.chat_head
+    ch.set_shown(True)
+    ch.pill.hide()
+    app.processEvents()
+    ch.set_note("Skipping…")
+    app.processEvents()
+    assert not ch.pill.isVisible()
+    assert ch.pill.note.text().strip() == "Skipping…"
+    assert "Skipping…" in ch.toolTip()
+    ch.set_note("")

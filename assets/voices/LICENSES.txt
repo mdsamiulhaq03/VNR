@@ -1,0 +1,15 @@
+Bundled voice reference clips (assets/voices), one real speaker per VN Reader voice.
+
+LibriSpeech ASR corpus - Creative Commons Attribution 4.0 (CC BY 4.0)
+  V. Panayotov, G. Chen, D. Povey, S. Khudanpur, "LibriSpeech: an ASR corpus based on
+  public domain audio books", ICASSP 2015. https://www.openslr.org/12
+  f-female-innkeeper.wav   speaker 8463
+  f-lady-evelyn.wav        speaker 1995
+  f-kuudere.wav            speaker 2961
+  f-shopkeeper.wav         speaker 3575
+  f-guild-receptionist.wav speaker 2094
+  Changes: trimmed of silence, scaled down where they peaked above 0.95, 16-bit WAV.
+
+The LJ Speech Dataset - public domain
+  K. Ito, L. Johnson, https://keithito.com/LJ-Speech-Dataset/
+  f-female-narrator.wav    LJ001-0007

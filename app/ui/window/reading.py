@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import threading
 import time
-from ... import applog, emotion, latency, name_colour, perf, text_fixes
+from ... import applog, emotion, latency, name_colour, perf, text_fixes, winapi
 from ...game_scripts.renpy_script import Learned
 from ...config import NARRATOR
 from ...name_split import split_name
@@ -164,7 +164,8 @@ class ReadingMixin:
         shown in the game's name box. A name that can't be right (the game gave none
         usable, or it looks like program code) is read from the screen instead (OCR,
         the last fallback)."""
-        if not self.ocr.running or self._auto_paused or self._text_source() != "auto":
+        if not self.ocr.running or self._auto_paused or \
+                self._text_source() not in ("auto", "hook"):
             applog.log("hook", f"ignored (not reading right now): {(who or '-').strip()} | "
                                f"{applog.short(text, 60)!r}")
             return
@@ -172,7 +173,10 @@ class ReadingMixin:
         name = (who or "").strip()
         applog.log("hook", f"{line_id}: {name or '-'} | {applog.short(text, 70)!r}")
         if extra.get("odd") or looks_wrong(name):
-            self._hook_name_by_ocr(text, line_id, extra)
+            if self._text_source() == "hook":          # never OCR: the narrator reads it
+                self._on_hook_named("", text, line_id, extra)
+            else:
+                self._hook_name_by_ocr(text, line_id, extra)
             return
         self._learn_script_line(name, text, line_id)
         self._speak_hook_line(name, text, line_id, extra)
@@ -300,6 +304,20 @@ class ReadingMixin:
             seen = set(self.playlog.game(game).get("seen") or [])
         except Exception:
             seen = set()
+        # The user's choice beats the automatic main cast (20+ script lines): a character
+        # can be added ("main_cast": True) or taken out (False) on the Cast page.
+        chars = self.cfg.characters(game)
+        self._auto_main = (game, {p.name for p in found})
+        auto = {p.name for p in found}
+        for n in set(auto) | {n for n, r in chars.items() if r.get("main_auto")}:
+            rec = self.cfg.character(game, n)
+            if bool(rec.get("main_auto")) != (n in auto):
+                rec["main_auto"] = n in auto
+        chars = self.cfg.characters(game)
+        found = [p for p in found if chars.get(p.name, {}).get("main_cast") is not False]
+        have = {p.name for p in found}
+        found += [voice_prep.Plan(n, 0) for n, r in chars.items()
+                  if r.get("main_cast") is True and n not in have]
         skipped = [p.name for p in found if voice_prep.shown_as_someone_else(p, known, seen)]
         found = [p for p in found if p.name not in skipped]
         if skipped:
@@ -310,6 +328,8 @@ class ReadingMixin:
         moods: list = []
         for p in found:
             rec = self.cfg.character(game, p.name)        # creates the main cast's records
+            if p.name in added:
+                rec["unmet"] = True       # hidden on the Cast until their first line
             if rec.get("voice_override"):
                 continue                                   # their own / a Windows voice
             design = self.cfg.design(game, p.name)
@@ -322,6 +342,109 @@ class ReadingMixin:
             applog.log("app", f"voice prep: added the main cast to {game}'s Cast: "
                               f"{', '.join(added)}")
         self.prep.start(jobs + moods, game)
+
+    def _in_main_cast(self, name: str) -> bool:
+        """In the main cast: added by the user, or (unless taken out) 20+ script lines."""
+        from ... import voices as voices_mod
+        rec = self.cfg.characters(self.game).get(name) or {}
+        if voices_mod.in_main_cast(rec):
+            return True
+        if rec.get("main_cast") is False:
+            return False
+        game, auto = getattr(self, "_auto_main", ("", set()))
+        return game == self.game and name in auto
+
+    # ---- new character popup ----
+    def _new_popup_wanted(self, name: str) -> bool:
+        if name == NARRATOR or not getattr(self.cfg.settings, "new_character_popup", True):
+            return False
+        # Already looking at the Cast page: no need for a card over the game.
+        return not (self.isActiveWindow() and self.tabs.currentWidget() is self.chars)
+
+    def _announce_new(self, name: str, skipping: bool = False):
+        if not self._new_popup_wanted(name):
+            return
+        if skipping:
+            held = getattr(self, "_new_held", None)
+            if held is None:
+                held = self._new_held = []
+            if name not in held:
+                held.append(name)
+            return
+        self._new_popup().add(name)
+
+    def _announce_new_many(self, names: list[str]):
+        names = [n for n in names if n in self.cfg.characters(self.game)
+                 and self._new_popup_wanted(n)]
+        if names:
+            self._new_popup().add_many(names)
+
+    def _new_popup(self):
+        pop = getattr(self, "_new_char_popup", None)
+        if pop is None:
+            from ..new_character_popup import NewCharacterPopup
+            pop = self._new_char_popup = NewCharacterPopup(
+                {"move": lambda n, g: self._move_character(n, g, preview=False),
+                 "voice": self._popup_voice,
+                 "main": self._toggle_main_cast, "review": self._review_new},
+                self._popup_info, self._game_rect_logical)
+        return pop
+
+    def _popup_info(self, name: str) -> dict:
+        from ..characters_view import portrait_file
+        rec = self.cfg.character(self.game, name)
+        return {"rec": rec, "voice": self._voice_label(name), "portrait": portrait_file(rec)}
+
+    def _popup_voice(self, name: str):
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self._pick_voice(name)
+
+    def _review_new(self, names: list[str]):
+        """Open Cast on the new characters (Unassigned when one has no gender)."""
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.tabs.setCurrentWidget(self.chars)
+        chars = self.cfg.characters(self.game)
+        unknown = any(chars.get(n, {}).get("gender", "unknown") not in ("male", "female")
+                      for n in names)
+        self.chars.set_filter("unassigned" if unknown else "all")
+        for n in names:
+            if n in self.chars.cards and (not unknown or chars.get(n, {}).get(
+                    "gender", "unknown") not in ("male", "female")):
+                self.chars.select(n)
+                break
+
+    def _game_rect_logical(self):
+        """The game window's client area in Qt (logical) coordinates, or None."""
+        from PySide6.QtCore import QRect
+        from PySide6.QtGui import QGuiApplication
+        try:
+            hwnd = self._resolve_hwnd()
+            r = winapi.client_rect_screen(hwnd) if hwnd else None
+        except Exception:
+            r = None
+        if not r or r[2] <= 0:
+            return None
+        scr = QGuiApplication.primaryScreen()
+        for s in QGuiApplication.screens():         # the screen the game is on
+            g, dpr = s.geometry(), s.devicePixelRatio()
+            px = QRect(g.left(), g.top(), int(g.width() * dpr), int(g.height() * dpr))
+            if px.contains(r[0] + r[2] // 2, r[1] + r[3] // 2):
+                scr = s
+                break
+        dpr = scr.devicePixelRatio() or 1.0
+        g = scr.geometry()
+        return QRect(int(g.left() + (r[0] - g.left()) / dpr),
+                     int(g.top() + (r[1] - g.top()) / dpr),
+                     int(r[2] / dpr), int(r[3] / dpr))
+
+    def _toggle_main_cast(self, name: str):
+        """Into / out of the Main characters group (by hand only; see _set_main)."""
+        rec = self.cfg.characters(self.game).get(name) or {}
+        self._set_main(name, rec.get("main_cast") is not True)
 
     def _prepare_ahead_changed(self, on: bool):
         self._ahead_token += 1                             # drop queued guesses
@@ -401,11 +524,16 @@ class ReadingMixin:
         if self.ocr.running and self._text_source() == "auto":
             self._status_msg("Reading straight from the game (game hook)" if live else
                              "The game hook stopped: reading the screen (OCR) again", 5000)
+        elif self.ocr.running and self._text_source() == "hook" and not live:
+            self._status_msg("Waiting for the game hook (Game hook only: the screen is "
+                             "never read)", 5000)
 
     def _sync_ocr_pause(self):
-        """OCR rests while the game isn't in front, or while the game hook delivers."""
-        self.ocr.paused = self._auto_paused or (self._hook_live and
-                                                self._text_source() == "auto")
+        """OCR rests while the game isn't in front, while the game hook delivers, and
+        always with "Game hook only" (the screen is never read then)."""
+        src = self._text_source()
+        self.ocr.paused = self._auto_paused or src == "hook" or (
+            getattr(self, "_hook_live", False) and src == "auto")
         self._update_source_chip()
 
     def _update_source_chip(self):
@@ -416,7 +544,11 @@ class ReadingMixin:
         if not hasattr(self, "st_src"):
             return
         src = self._text_source()
-        if self._hook_live and src == "auto":
+        live = getattr(self, "_hook_live", False)
+        if src == "hook":
+            self.st_src.set("Text: game hook" + (" (live)" if live else " (waiting)"),
+                            theme.OK if live else theme.WARN)
+        elif live and src == "auto":
             self.st_src.set("Text: game (live)", theme.OK)
         elif self._matcher is not None and self._matcher_game == self.game and src != "ocr":
             self.st_src.set("Text: script + OCR", theme.TEXT_2)
@@ -445,7 +577,8 @@ class ReadingMixin:
         self._line_source_was = self._line_source
         self._mood_demo.clear()                       # a game line ends a mood demo
         self.history.stop_playing()                   # ...and History's Play all
-        new = name not in self.cfg.characters(self.game)
+        prev = self.cfg.characters(self.game).get(name)
+        new = prev is None or bool(prev.get("unmet"))   # (made ahead: first line now)
         rec = self.cfg.character(self.game, name)
         design = self.cfg.design(self.game, name)
         self._advance_ok = auto_advance      # screenshots never move the game on
@@ -472,6 +605,7 @@ class ReadingMixin:
             self._seed_script_colours(name)
             self.bank.prewarm(design)
             self._refresh_recent()
+            self._announce_new(name, skipping)
         if skipping:
             self._ui_soon()                  # cast and stats: once a second while skipping
         else:
@@ -547,6 +681,9 @@ class ReadingMixin:
         perf.note(f"skipping ended: {self.skip.skipped + 1} line(s) not spoken")
         self._ui_refresh()
         self._flush_rows()
+        held_new, self._new_held = getattr(self, "_new_held", []), []
+        if held_new:                             # met while skipping: one card for all
+            self._announce_new_many(held_new)
         if not self.cfg.settings.quiet_skip or not self.ocr.running:
             return                               # it was spoken already / stopped
         name, text, hint = held

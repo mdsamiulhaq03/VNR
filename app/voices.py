@@ -38,7 +38,7 @@ _PITCH_CYCLE = {
              "moderate pitch"],
     "unknown": ["moderate pitch", "high pitch", "low pitch"],
 }
-_FEMALE_VIBES = ["sultry", "flirty", "sweet"]
+_FEMALE_VIBES = ["f-sweetheart", "f-flirt", "f-socialite"]
 _ACCENT_CYCLE = ["american accent", "british accent", "american accent", "australian accent",
                  "canadian accent", "british accent"]
 
@@ -203,6 +203,18 @@ def effective(rec: dict, presets: dict[str, dict], accent_override: str = "",
         "seed": int(base.get("seed") or 42),
         "label": p["name"] if p else (name or "custom"),
     }
+    if p:
+        from .presets import active_ref, script_edited, script_takes, text_hash
+        ref = active_ref(p)
+        if ref:                            # cloned from a real recording
+            d["ref"] = ref
+        else:
+            takes = script_takes(p)
+            if takes:                      # the designed voice reads its take 1's
+                from .presets import design_reference          # first ~8 s
+                d["script"] = design_reference(takes[0])
+                if script_edited(p):       # (an edited script makes a new clone)
+                    d["script_hash"] = text_hash(takes[0])
     if p and p.get("speed"):               # the voice's own pace (not part of its key:
         try:                               #  the same clone, played faster or slower)
             d["speed"] = max(0.7, min(1.3, float(p["speed"])))
@@ -221,6 +233,47 @@ def effective(rec: dict, presets: dict[str, dict], accent_override: str = "",
     return d
 
 
+def in_main_cast(rec: dict) -> bool:
+    """The user's choice (Add to / Remove from main cast), else the automatic one
+    (20+ script lines, written by voice prep as "main_auto")."""
+    if rec.get("main_cast") is not None:
+        return bool(rec["main_cast"])
+    return bool(rec.get("main_auto"))
+
+
+CLASH_LINES = 20       # a character heard this often counts for voice clashes
+
+
+def sound_key(rec: dict) -> str:
+    """What a character sounds like, for spotting two who sound the same: their own /
+    Windows voice, else their preset ("" for a custom design: those never repeat)."""
+    if rec.get("voice_override"):
+        return rec["voice_override"]
+    return ("preset:" + rec["preset"]) if rec.get("preset") else ""
+
+
+def clashes(chars: dict[str, dict]) -> dict[str, list[str]]:
+    """Important characters (in Main, or CLASH_LINES+ lines; not the narrator) that share
+    a voice with another important one: {name: [the others, most lines first]}."""
+    def important(n: str, r: dict) -> bool:
+        return n != NARRATOR and isinstance(r, dict) and (
+            r.get("main_cast") is True or int(r.get("lines", 0) or 0) >= CLASH_LINES)
+    by_voice: dict[str, list[str]] = {}
+    for n, r in chars.items():
+        if important(n, r):
+            k = sound_key(r)
+            if k:
+                by_voice.setdefault(k, []).append(n)
+    out: dict[str, list[str]] = {}
+    for names in by_voice.values():
+        if len(names) < 2:
+            continue
+        names = sorted(names, key=lambda n: -int(chars[n].get("lines", 0) or 0))
+        for n in names:
+            out[n] = [o for o in names if o != n]
+    return out
+
+
 def instruct(design: dict) -> str:
     """VoiceStudio voice-design tag string."""
     parts = []
@@ -237,7 +290,14 @@ def voice_key(design: dict) -> str:
     """Identifies one voice: same key -> same VoiceStudio clone. The vibe is part of it
     (it changes the reference clip), but only when set, so older keys stay valid."""
     key = f"{instruct(design)}|{design.get('seed')}"
-    return f"{key}|{design['vibe']}" if design.get("vibe") else key
+    if design.get("vibe"):
+        key += f"|{design['vibe']}"
+    ref = design.get("ref")
+    if isinstance(ref, dict) and ref.get("hash"):
+        key += f"|ref:{ref['hash']}"           # cloned from a real recording
+    elif design.get("script_hash"):
+        key += f"|s:{design['script_hash']}"   # the user's own script
+    return key
 
 
 def fresh_seed(used: set) -> int:
@@ -269,21 +329,26 @@ def custom_design(name: str, gender: str, others: dict[str, dict]) -> dict:
 
 # Order in which new characters get voices: one from each category in turn, so a new
 # cast is varied (narrator voices only for the narrator).
-AUTO_ORDER = {"female": ["romantic", "seductive", "playful", "mysterious", "mature"],
-              "male": ["lead", "charming", "rough", "commanding"]}
+AUTO_ORDER = {"female": ["seductive", "personality", "mature", "fantasy", "npc"],
+              "male": ["male"]}
+
+
+def is_narrator_voice(p: dict) -> bool:
+    return "narration" in (p.get("best_for") or [])
 
 
 def pick_preset(gender: str, others: dict[str, dict], presets: list[dict], role: str = "",
                 narrator: bool = False) -> str:
     """An unused preset for a new character ('' if they're all taken): from the role's
-    category first, else one category after another (round robin)."""
+    category first, else one category after another (round robin). Narrator voices are
+    kept for the narrator."""
     from .presets import ROLE_CATEGORY, category_of
     used = {o.get("preset") for o in others.values() if o.get("preset")}
     free = [p for p in presets if p["id"] not in used]
     if narrator:
-        pool = [p for p in free if category_of(p) == "narrator"]
+        pool = [p for p in free if is_narrator_voice(p)]
         return pool[0]["id"] if pool else ""
-    free = [p for p in free if category_of(p) != "narrator" and
+    free = [p for p in free if not is_narrator_voice(p) and
             (gender == "unknown" or p.get("gender") == gender)]
     if not free:
         return ""

@@ -150,7 +150,7 @@ def _say(bank, text, **hooks):
     q = SpeechQueue(vs, None, pl, bank=bank)
     for k, v in hooks.items():
         setattr(q, k, v)
-    design = voices.effective({"preset": "f-natasha"}, presets.by_id(presets.defaults()))
+    design = voices.effective({"preset": "f-siren"}, presets.by_id(presets.defaults()))
     q.say(Line("g", "Natasha", text, {}, "en", design))
     assert pl.ev.wait(3)
     q.shutdown()
@@ -214,19 +214,19 @@ def _bank():
 
 def test_variant_is_made_in_the_background_from_the_same_voice():
     c, vs, bank, ready = _bank()
-    design = voices.effective({"preset": "f-natasha"}, presets.by_id(c.settings.presets))
+    design = voices.effective({"preset": "f-siren"}, presets.by_id(c.settings.presets))
     assert bank.variant(design, "seductive") == ""          # not yet: never blocks
     assert ready.wait(5)
     vid = bank.variant(design, "seductive")
     assert vid and vid != bank.cached(design)
-    assert vs.made[0][1].startswith("Mmm, hello there")     # base clone: the sultry vibe
+    assert vs.made[0][1].startswith("Listen closely")   # base clone: its own script
     assert vs.made[1][1] == MOOD_SCRIPTS["seductive"][0]
     assert bank.variant(design, "nope") == ""
 
 
 def test_variants_go_with_their_voice():
     c, vs, bank, ready = _bank()
-    design = voices.effective({"preset": "f-natasha"}, presets.by_id(c.settings.presets))
+    design = voices.effective({"preset": "f-siren"}, presets.by_id(c.settings.presets))
     bank.variant(design, "sad")
     assert ready.wait(5)
     key = voices.voice_key(design)
@@ -329,7 +329,7 @@ def test_aroused_variant_is_remade_and_old_one_pruned():
     from app.voice_bank import MOOD_KEYS
     assert MOOD_KEYS["aroused"] == "aroused2"
     c, vs, bank, ready = _bank()
-    design = voices.effective({"preset": "f-natasha"}, presets.by_id(c.settings.presets))
+    design = voices.effective({"preset": "f-siren"}, presets.by_id(c.settings.presets))
     key = voices.voice_key(design)
     assert bank.ensure_variant(design, "aroused")             # made right away
     assert f"{key}#aroused2" in c.settings.vs_voice_bank
@@ -342,7 +342,7 @@ def test_whisper_presets_are_picked_last():
     ps = presets.defaults()
     chars: dict = {}
     whisper = {x["id"] for x in ps if x.get("style") == "whisper"}
-    n = sum(x["gender"] == "female" and x["category"] != "narrator" and x["id"] not in whisper
+    n = sum(x["gender"] == "female" and not voices.is_narrator_voice(x) and x["id"] not in whisper
             for x in ps)
     for i in range(n):
         chars[f"g{i}"] = voices.complete_character(f"g{i}", {"gender": "female"}, chars, ps)
@@ -354,7 +354,7 @@ def test_whisper_presets_are_picked_last():
 def test_characters_on_whisper_presets_get_moved_once():
     d = Path(tempfile.mkdtemp())
     c = Config(d / "settings.json")
-    c.settings.voices = {"G": {"Lewd": {"gender": "female", "preset": "f-yumi",
+    c.settings.voices = {"G": {"Lewd": {"gender": "female", "preset": "f-whisper",
                                         "voice_override": ""}}}
     c.settings.whisper_fix = 0
     c.save()
@@ -362,9 +362,9 @@ def test_characters_on_whisper_presets_get_moved_once():
     raw.pop("whisper_fix")                                     # like an older settings file
     (d / "settings.json").write_text(json.dumps(raw), encoding="utf-8")
     c = Config(d / "settings.json")
-    assert c.characters("G")["Lewd"]["preset"] not in ("f-yumi", "f-raven")
-    c.update_character("G", "Lewd", preset="f-yumi")           # the user picks Yumi again
-    assert Config(d / "settings.json").characters("G")["Lewd"]["preset"] == "f-yumi"
+    assert c.characters("G")["Lewd"]["preset"] not in ("f-whisper",)
+    c.update_character("G", "Lewd", preset="f-whisper")           # the user picks Yumi again
+    assert Config(d / "settings.json").characters("G")["Lewd"]["preset"] == "f-whisper"
 
 
 # ---------------------------------------------------------------- UI extras
@@ -395,8 +395,8 @@ def test_cast_card_moods_button():
     app = _qt()
     from app.ui.characters_view import CharacterCard
     ps = presets.by_id(presets.defaults())
-    rec = {"gender": "female", "preset": "f-natasha", "voice_override": "", "lines": 1}
-    card = CharacterCard("Natasha", rec, [("♀  Natasha", "preset:f-natasha")])
+    rec = {"gender": "female", "preset": "f-siren", "voice_override": "", "lines": 1}
+    card = CharacterCard("Natasha", rec, [("♀  Natasha", "preset:f-siren")])
     card.update_rec(rec, voices.effective(rec, ps))
     got = []
     card.preview_moods.connect(got.append)

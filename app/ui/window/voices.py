@@ -84,30 +84,45 @@ class VoicesMixin:
                     return tuple(d)[1]
         return ""
 
-    def _sample_for(self, name: str, pid: str = "") -> str:
-        """Preview text: their last line, else the voice's sample line."""
-        last = self._last_line_of(name)
+    def _sample_for(self, name: str, pid: str = "", game: str | None = None) -> str:
+        """Preview text: their last line (in the game being read), else the voice's
+        sample line."""
+        g = game or self.game
+        last = self._last_line_of(name) if g == self.game else ""
         if last:
             return last
-        p = self._find_preset(pid or self.cfg.character(self.game, name).get("preset") or "")
+        p = self._find_preset(pid or self.cfg.character(g, name).get("preset") or "")
         if p:
             who = "the narrator" if name == NARRATOR else name
-            return presets_mod.sample_line({**p, "name": who})
+            return f"Hi, I'm {who}. " + presets_mod.sample_line(p)
         who = "the narrator" if name == NARRATOR else name
         return f"Hi, I'm {who}. This is what my voice sounds like."
 
-    def _preview(self, name: str):
+    def _preview(self, name: str, game: str | None = None):
+        """Say a sample line in the character's voice (game: another game's character,
+        e.g. from the Games page; default the game being read)."""
+        g = game or self.game
         self._mood_demo.clear()
-        line = self._sample_for(name)
-        self._show_line(name, line, self.cfg.character(self.game, name),
-                        self.cfg.design(self.game, name))
-        self.queue.say(Line(self.game, name, line, dict(self.cfg.character(self.game, name)),
+        line = self._sample_for(name, game=g)
+        rec = self.cfg.character(g, name)
+        self._show_line(name, line, rec, self.cfg.design(g, name))
+        self.queue.say(Line(g, name, line, dict(rec),
                             iso_lang(self.cfg.settings.ocr_language),
-                            self.cfg.design(self.game, name)))
+                            self.cfg.design(g, name)))
 
     def _char_menu(self, name: str, pos):
+        from ..characters_view import gender_group, in_main
         others = list(self.cfg.characters(self.game))
-        character_menu(self, name, others, on_edit=self._edit_character,
+        rec = self.cfg.character(self.game, name)
+        on_cast = self.tabs.currentWidget() is self.chars
+        character_menu(self, name, others,
+                       on_edit=None if on_cast else self._edit_character,
+                       on_main_cast=self._toggle_main_cast,
+                       in_main_cast=in_main(rec),
+                       group=gender_group(rec), on_move=self._move_character,
+                       current_filter=self.chars.filter_key if on_cast else "",
+                       on_portrait=self._char_portrait,
+                       has_portrait=bool(rec.get("portrait")),
                        on_merge=self._merge_character,
                        on_delete=self._delete_character,
                        on_rename=self._rename_character).exec(pos)
@@ -195,6 +210,8 @@ class VoicesMixin:
         design = self.cfg.design(self.game, name)
         self.chars.ensure(name, rec, design)
         self._reload_cast()
+        if self.chars.md.current() == name:          # the Voices page's "Current" pill
+            self._cast_selection_changed(name)
         if prewarm and not rec.get("voice_override"):
             self.bank.prewarm(design)
 
@@ -213,14 +230,133 @@ class VoicesMixin:
         self._preview(name)
 
     def _char_gender(self, name: str, gender: str):
-        others = self._others(name)
-        pid = voices.pick_preset(gender, others, self.cfg.settings.presets)
-        changes = {"gender": gender, "gender_auto": False, "preset": pid, "voice_override": ""}
-        if not pid:
-            changes.update(voices.custom_design(name, gender, others))
+        """The card's gender toggle: the same as moving to that group."""
+        self._move_character(name, "unassigned" if gender not in ("male", "female")
+                             else gender)
+
+    def _move_character(self, name: str, group: str, preview: bool = True) -> bool:
+        """Move a character to Male / Female / Unassigned. Male <-> Female: a voice of
+        the wrong gender becomes a fitting one (your own VoiceStudio / Windows voice is
+        kept). Unassigned keeps the voice. Returns True when the voice changed."""
+        rec = self.cfg.character(self.game, name)
+        gender = group if group in ("male", "female") else "unknown"
+        changes: dict = {"gender": gender, "gender_auto": False}
+        new_voice = False
+        if gender != "unknown" and not rec.get("voice_override"):
+            cur = presets_mod.by_id(self.cfg.settings.presets).get(rec.get("preset") or "")
+            cur_g = cur.get("gender") if cur else rec.get("gender")
+            if cur_g != gender:
+                others = self._others(name)
+                pid = voices.pick_preset(gender, others, self.cfg.settings.presets,
+                                         rec.get("role", ""), narrator=name == NARRATOR)
+                changes["preset"] = pid
+                if not pid:
+                    changes.update(voices.custom_design(name, gender, others))
+                new_voice = True
         self.cfg.update_character(self.game, name, **changes)
-        self._char_refresh(name)
-        self._preview(name)
+        rec = self.cfg.character(self.game, name)
+        self._char_refresh(name, prewarm=new_voice)
+        self.chars.md.refilter()                     # it leaves / joins the shown group
+        shown = "The narrator" if name == NARRATOR else name
+        title = {"male": "Male", "female": "Female"}.get(gender, "Unassigned")
+        if new_voice:
+            p = presets_mod.by_id(self.cfg.settings.presets).get(rec.get("preset") or "")
+            self._set_status(f"{shown} moved to {title}: new voice "
+                             f"{p['name'] if p else '(custom)'}")
+            if preview:
+                self._preview(name)
+        else:
+            self._set_status(f"{shown} moved to {title}")
+        return new_voice
+
+    # ---- portraits (optional) ----
+    def _char_portrait(self, name: str, action: str, payload=None):
+        """action: grab (from the game screen), file, bytes, clear, none (nothing to
+        paste)."""
+        from ... import portraits
+        base = self.cfg.path.parent
+        shown = "the narrator" if name == NARRATOR else name
+        if action == "grab":
+            self._grab_portrait(name)
+            return
+        if action == "none":
+            self._set_status("No picture on the clipboard: copy an image (or an image "
+                             "file) first")
+            return
+        if action == "clear":
+            old = self.cfg.character(self.game, name).get("portrait")
+            self.cfg.update_character(self.game, name, portrait="")
+            if old:
+                portraits.delete(base, old)
+            self._char_refresh(name, prewarm=False)
+            self._set_status(f"Removed {shown}'s portrait")
+            return
+        try:
+            pid = (portraits.save_file(base, payload) if action == "file"
+                   else portraits.save_bytes(base, payload))
+        except (ValueError, OSError) as e:
+            self._toast(f"Couldn't use that picture: {e}", color=theme.WARN)
+            return
+        self._set_portrait(name, pid)
+
+    def _set_portrait(self, name: str, pid: str):
+        from ... import portraits
+        old = self.cfg.character(self.game, name).get("portrait")
+        self.cfg.update_character(self.game, name, portrait=pid)
+        if old and old != pid:
+            portraits.delete(self.cfg.path.parent, old)
+        self._char_refresh(name, prewarm=False)
+        self._set_status(f"New portrait for {'the narrator' if name == NARRATOR else name}")
+
+    def _grab_portrait(self, name: str):
+        """Drag a box on the screen (the game): that area becomes the portrait."""
+        from ..region_picker import RegionPicker
+        was_visible = self.isVisible() and not self.isMinimized()
+        self.hide()
+        self._picker = RegionPicker(f"Drag a box around {name}'s face. Esc cancels.",
+                                    title="Portrait", color=theme.ACCENT)
+
+        def grab(rect):
+            from ... import portraits
+            from ...sources.capture import Capturer
+            try:
+                cap = Capturer()
+                try:
+                    img = cap._grab_screen(rect)
+                finally:
+                    cap.close()
+                pid = portraits.save(self.cfg.path.parent, img)
+            except Exception as e:                # mss / PIL / disk
+                self._toast(f"Couldn't grab the portrait: {e}", color=theme.WARN)
+                pid = ""
+            if was_visible:
+                self.show()
+            if pid:
+                self._set_portrait(name, pid)
+
+        def done(rect):
+            if not rect or rect[2] < 8 or rect[3] < 8:
+                if was_visible:
+                    self.show()
+                return
+            QTimer.singleShot(150, lambda: grab(rect))   # the picker's veil is gone
+
+        self._picker.picked.connect(done)
+        self._picker.cancelled.connect(lambda: was_visible and self.show())
+        QTimer.singleShot(200, self._picker.show)
+
+    def _set_main(self, name: str, on: bool):
+        """Main characters: only ever by hand. Out of Main is "automatic" again (None),
+        so the background voice prep of big characters keeps working."""
+        self.cfg.update_character(self.game, name, main_cast=True if on else None)
+        rec = self.cfg.character(self.game, name)
+        if on and not rec.get("voice_override"):
+            self.bank.prewarm(self.cfg.design(self.game, name))   # made now, quietly
+        self._char_refresh(name, prewarm=False)
+        self.chars.md.refilter()
+        shown = "The narrator" if name == NARRATOR else name
+        self._set_status(f"{shown} added to Main: their voice is made ahead" if on else
+                         f"{shown} removed from Main")
 
     def _pick_voice(self, name: str):
         """The grouped voice picker for one character."""
@@ -233,7 +369,9 @@ class VoicesMixin:
         dlg = VoicePicker(self, "the narrator" if name == NARRATOR else name, rec,
                           self.cfg.settings.presets, used, self.chars.sources,
                           lambda pid, n=name: self._preset_preview(pid,
-                                                                   self._sample_for(n, pid)))
+                                                                   self._sample_for(n, pid)),
+                          favorites=self.cfg.settings.favorite_presets,
+                          is_playing=self.player.is_playing)
         if dlg.exec() and dlg.choice:
             self._char_voice(name, dlg.choice)
 
@@ -250,7 +388,7 @@ class VoicesMixin:
             if presets_mod.CATEGORY[want]["gender"] in ("female", "male"):
                 g = presets_mod.CATEGORY[want]["gender"]
             pid = voices.pick_preset(g, self._others(name), self.cfg.settings.presets, role,
-                                     narrator=want == "narrator")
+                                     narrator=role in ("narration", "inner thoughts"))
             pick = presets_mod.by_id(self.cfg.settings.presets).get(pid)
             if pick and presets_mod.category_of(pick) == want:
                 self.cfg.update_character(self.game, name, preset=pid, voice_override="")
@@ -272,7 +410,7 @@ class VoicesMixin:
         want = presets_mod.ROLE_CATEGORY.get(rec.get("role", ""))
         pool = [p for p in self.cfg.settings.presets
                 if (g == "unknown" or p.get("gender") == g)
-                and presets_mod.category_of(p) != "narrator"]
+                and not voices.is_narrator_voice(p)]
         if want:                            # a role: stay in its group
             pool = [p for p in self.cfg.settings.presets
                     if presets_mod.category_of(p) == want] or pool
@@ -323,7 +461,10 @@ class VoicesMixin:
         self._reload_characters()
         for n in chars:
             self.bank.prewarm(self.cfg.design(self.game, n))
-        self._toast("Every character got a fresh voice", action=(
+        left = len(voices.clashes(self.cfg.characters(self.game)))
+        self._toast("Every character got a fresh voice" + (
+            f" · {left} still share a voice (not enough voices to go round)" if left else ""),
+            action=(
             "Undo", lambda g=self.game, b=before: self._restore_voices(g, b)))
 
     # The fields that make a character's voice (preset or custom design, own choice).
@@ -494,8 +635,8 @@ class VoicesMixin:
         from PySide6.QtWidgets import QMenu
         m = QMenu(self)
         users = set(self._preset_users().get(pid, []))
-        chars = sorted(self.cfg.characters(self.game),
-                       key=lambda n: -int(self.cfg.characters(self.game)[n].get("lines", 0)))
+        met = self.cfg.met_characters(self.game)
+        chars = sorted(met, key=lambda n: -int(met[n].get("lines", 0)))
         for n in chars:
             shown = "Narrator" if n == NARRATOR else n
             a = m.addAction(shown, lambda n=n: self._char_voice(n, f"preset:{pid}"))
@@ -507,7 +648,8 @@ class VoicesMixin:
         self.presets_view.set_used(self._preset_users())
 
     def _preset_prepare(self, pid: str):
-        self.bank.prewarm(self._preset_design(pid))
+        design = self._preset_design(pid)
+        self.bank.prewarm(design)
         self._refresh_ready(force=pid)
         self._toast("Making this voice in quiet time: it's ready in about 20 s")
 
@@ -557,6 +699,145 @@ class VoicesMixin:
         self.lbl_voice.setText(voices.instruct(design))
         self.lbl_text.setText(line)
         self.queue.say(Line(self.game, p["name"], line, {}, "en", design))
+
+    def _preset_preview_kind(self, pid: str, which: str, mood: str = ""):
+        """The voice says the standard comparison line or its character sample, in a mood
+        ('' = neutral). The previous preview stops (queue.say)."""
+        p = self._find_preset(pid)
+        if not p:
+            return
+        line = presets_mod.STANDARD_LINE if which == "standard" else \
+            presets_mod.sample_line(p)
+        design = self._preset_design(pid)
+        self.lbl_speaker.setText(p["name"] + (f" ({mood})" if mood else ""))
+        self.lbl_voice.setText(voices.instruct(design))
+        self.lbl_text.setText(line)
+        self.queue.say(Line(self.game, p["name"], line, {}, "en", design, mood_hint=mood))
+
+    # ---- reference scripts and recordings ----
+    def _preset_ref_script(self, pid: str, takes):
+        """Save edited takes (or None: back to the built-in script). A designed voice reads
+        take 1, so changing it makes a new clone (the old one is pruned)."""
+        p = self._find_preset(pid)
+        if not p:
+            return
+        if takes:
+            p["script"] = [t.strip() for t in takes]
+        else:
+            p.pop("script", None)
+        if presets_mod.script_takes(p) == tuple(presets_mod.REF_SCRIPTS.get(pid, ())):
+            p.pop("script", None)
+        self._preset_refs_changed(p)
+        self._toast("Script saved" if takes else "Script reset to the built-in one")
+
+    def _preset_refs_changed(self, p: dict):
+        self.cfg.save()
+        self.bank.prune(self.cfg.used_voice_keys())
+        self.presets_view.update(p, self.bank.status(self._preset_design(p["id"])))
+        self._reload_characters()
+
+    def _preset_ref_action(self, pid: str, action: str, take: int):
+        from ... import voice_refs
+        p = self._find_preset(pid)
+        if not p:
+            return
+        base = self.bank.refs_dir()
+        if action == "record":
+            self._toggle_recording(pid, take)
+        elif action == "upload":
+            from PySide6.QtWidgets import QFileDialog
+            path, _f = QFileDialog.getOpenFileName(
+                self, f"Recording of take {take}", "",
+                "Audio (*.wav *.flac *.ogg *.mp3);;All files (*)")
+            if not path:
+                return
+            try:
+                with open(path, "rb") as f:
+                    data = f.read()
+                e = voice_refs.save_take(base, p, take, data, "upload")
+            except (OSError, ValueError) as ex:
+                self._toast(f"Couldn't use that file: {ex}", color=theme.DANGER)
+                return
+            self._take_saved(p, take, e)
+        elif action == "play":
+            e = (p.get("takes") or {}).get(str(take))
+            if e:
+                try:
+                    wav = (base / e["file"]).read_bytes()
+                except OSError:
+                    self._toast("That recording is missing", color=theme.DANGER)
+                    return
+                self.queue.stop()
+                self.player.play_bytes(wav)
+        elif action == "use":
+            e = (p.get("takes") or {}).get(str(take))
+            if e and e.get("ok"):
+                p["use_take"] = str(take)
+                self._preset_refs_changed(p)
+        elif action == "remove":
+            voice_refs.remove_take(base, p, take)
+            self._preset_refs_changed(p)
+
+    def _take_saved(self, p: dict, take: int, e: dict):
+        self._preset_refs_changed(p)
+        if e.get("ok"):
+            self._toast(f"Take {take} is ready ({e.get('dur', 0):g} s). The voice is cloned "
+                        "from it the next time it speaks")
+            self.bank.prewarm(self._preset_design(p["id"]))
+        else:
+            self._toast(f"Take {take} can't be used: {e.get('why')}", color=theme.WARN)
+
+    def _toggle_recording(self, pid: str, take: int):
+        from ...audio.recorder import Recorder
+        rec = getattr(self, "_recorder", None)
+        if rec is not None and rec.active:
+            self._finish_recording()
+            return
+        if rec is None:
+            self._recorder = rec = Recorder()
+        self.queue.stop()
+        if not rec.start():
+            self._toast(rec.error.capitalize(), color=theme.DANGER)
+            return
+        self._rec_target = (pid, take)
+        if not hasattr(self, "_rec_timer"):
+            self._rec_timer = QTimer(self, interval=100, timeout=self._recording_tick)
+        self._rec_timer.start()
+        self.presets_view.set_recording(pid, take, 0.0)
+
+    def _recording_tick(self):
+        rec = getattr(self, "_recorder", None)
+        if rec is None or not rec.active:
+            self._rec_timer.stop()
+            return
+        pid, take = self._rec_target
+        self.presets_view.set_recording(pid, take, rec.elapsed())
+        meter = self.presets_view.meter()
+        if meter is not None:
+            meter.push(rec.level)
+        if rec.full():
+            self._finish_recording()
+
+    def _finish_recording(self):
+        from ... import voice_refs
+        rec = self._recorder
+        wav = rec.stop()
+        self._rec_timer.stop()
+        pid, take = self._rec_target
+        self.presets_view.set_recording(None, None)
+        p = self._find_preset(pid)
+        if not p or not wav:
+            return
+        try:
+            e = voice_refs.save_take(self.bank.refs_dir(), p, take, wav, "recording")
+        except ValueError as ex:
+            self._toast(f"Couldn't save the recording: {ex}", color=theme.DANGER)
+            return
+        self._take_saved(p, take, e)
+
+    def _preset_sort(self, key: str):
+        self.cfg.settings.preset_sort = key
+        self.cfg.save()
 
     def _preset_duplicate(self, pid: str):
         p = self._find_preset(pid)

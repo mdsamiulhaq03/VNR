@@ -41,6 +41,7 @@ def win(app):
     # Tests send lines back to back, which is "skipping" (app/skip_gate.py): keep
     # speaking each one; tests/test_skipping.py turns quiet skipping on.
     cfg.settings.quiet_skip = False
+    cfg.settings.new_character_popup = False   # tests/test_cast_groups.py turns it on
     w = MainWindow(cfg)
     w.bank.enabled = lambda: False
     w.setWindowOpacity(0.0)           # a real window, but invisible during tests
@@ -58,7 +59,8 @@ def win(app):
     w.hook.stop()
     w.audio_watch.stop()
     for top in (getattr(w, "_guide", None), w.chat_head, getattr(w.chat_head, "pill", None),
-                getattr(w, "subtitles", None), getattr(w, "speed_pop", None), w):
+                getattr(w, "subtitles", None), getattr(w, "speed_pop", None),
+                getattr(w, "_new_char_popup", None), w):
         if top is not None:
             top.deleteLater()
     from PySide6.QtCore import QCoreApplication, QEvent

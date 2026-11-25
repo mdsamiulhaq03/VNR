@@ -43,11 +43,12 @@ def suggestions(presets: list[dict], gender: str, role: str, used: dict[str, lis
                 current: str = "", n: int = 5) -> list[dict]:
     """Voices to suggest for a character: the role's category first, then the gender's
     other voices; unused before used, never the one it already has."""
+    from ..voices import is_narrator_voice
     want = ROLE_CATEGORY.get(role)
-    pool = [p for p in presets if p["id"] != current and category_of(p) != "narrator"
+    pool = [p for p in presets if p["id"] != current and not is_narrator_voice(p)
             and (gender not in ("female", "male") or p.get("gender") == gender)]
     if role == "narration" or role == "inner thoughts":
-        pool = [p for p in presets if category_of(p) == "narrator" and p["id"] != current]
+        pool = [p for p in presets if is_narrator_voice(p) and p["id"] != current]
     pool.sort(key=lambda p: (0 if want and category_of(p) == want else 1,
                              bool(used.get(p["id"])), p.get("style") == "whisper"))
     return pool[:n]
@@ -60,7 +61,8 @@ class VoiceTile(QFrame):
     activated = Signal(object)
 
     def __init__(self, p: dict, used_by: list[str], is_current: bool,
-                 on_use: Callable[[str], None], on_play: Callable[[str], None]):
+                 on_use: Callable[[str], None], on_play: Callable[[str], None],
+                 is_playing: Callable[[], bool] | None = None):
         super().__init__()
         self.setObjectName("card")
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -70,6 +72,9 @@ class VoiceTile(QFrame):
         self.value = "preset:" + p["id"]
         self.is_current = is_current
         self._on_play = on_play
+        self._is_playing = is_playing
+        self._heard = False                       # playback of this preview has started
+        self._waited = 0
         self.setProperty("current", is_current)
         self.setAccessibleName(f"{p.get('name', '')}, {_tags(p)}")
         lay = QVBoxLayout(self)
@@ -106,13 +111,36 @@ class VoiceTile(QFrame):
             fl.addWidget(u)
         lay.addWidget(chips)
         self._playing = QTimer(self)
-        self._playing.setSingleShot(True)
-        self._playing.timeout.connect(lambda: self.set_playing(False))
+        if is_playing is None:                    # no player to ask: a fixed 4 s
+            self._playing.setSingleShot(True)
+            self._playing.timeout.connect(lambda: self.set_playing(False))
+        else:                                     # follow the real playback
+            self._playing.setInterval(150)
+            self._playing.timeout.connect(self._poll)
+
+    # The voice may first be made (a few seconds, once) before it plays.
+    WAIT_TICKS = int(30_000 / 150)
 
     def play(self):
         self._on_play(self.pid)
         self.set_playing(True)
-        self._playing.start(4000)
+        if self._is_playing is None:
+            self._playing.start(4000)
+        else:
+            self._heard, self._waited = False, 0
+            self._playing.start()
+
+    def stop_playing(self):
+        self._playing.stop()
+        self.set_playing(False)
+
+    def _poll(self):
+        if self._is_playing():
+            self._heard = True
+            return
+        self._waited += 1
+        if self._heard or self._waited > self.WAIT_TICKS:
+            self.stop_playing()
 
     def set_playing(self, on: bool):
         self.b_play.setIcon(theme.icon("volume-2" if on else "play",
@@ -142,13 +170,16 @@ class VoicePicker(Dialog):
 
     def __init__(self, parent, character: str, rec: dict, presets: list[dict],
                  used: dict[str, list[str]], others: list[tuple[str, str | None]],
-                 on_play: Callable[[str], None]):
+                 on_play: Callable[[str], None], favorites=(),
+                 is_playing: Callable[[], bool] | None = None):
         super().__init__(parent, f"Choose a voice for {character}",
                          "Voices are grouped by what they sound like and who they suit. Click "
                          "a voice to select it (▶ plays it), then Use voice.", "audio-lines",
                          width=900)
         self.character, self.rec, self.presets = character, rec, presets
         self.used, self.others, self.on_play = used, others, on_play
+        self.favorites = list(favorites or [])
+        self.is_playing = is_playing
         self.current = ("preset:" + rec["preset"]) if rec.get("preset") and \
             not rec.get("voice_override") else (rec.get("voice_override") or CUSTOM)
         self.choice: str | None = None
@@ -158,7 +189,7 @@ class VoicePicker(Dialog):
 
         bar = QHBoxLayout()
         bar.setSpacing(8)
-        self.search = SearchField("Search: name, accent, 'boss', 'shy'…")
+        self.search = SearchField("Search: name, personality, 'elf', 'tsundere'…")
         self.search.textChanged.connect(lambda _t: self._build())
         bar.addWidget(self.search, 1)
         g = rec.get("gender", "unknown")
@@ -195,6 +226,7 @@ class VoicePicker(Dialog):
             return True
         c = CATEGORY.get(category_of(p), {})
         hay = " ".join([p.get("name", ""), p.get("note", ""), p.get("accent", ""),
+                        p.get("texture", ""), p.get("gender", ""),
                         p.get("age", ""), p.get("pitch", ""), c.get("title", ""),
                         c.get("kind", ""), " ".join(best_for(p))]).lower()
         return all(w in hay for w in q.split())
@@ -203,12 +235,24 @@ class VoicePicker(Dialog):
         grid = GridFlow(self.MIN_CARD, 8)
         for p in items:
             tile = VoiceTile(p, [n for n in self.used.get(p["id"], []) if n != self.character],
-                             self.current == "preset:" + p["id"], self._use, self.on_play)
+                             self.current == "preset:" + p["id"], self._use, self._play,
+                             self.is_playing)
             tile.clicked.connect(self._select)
             tile.activated.connect(lambda t: self._use(t.value))
             grid.add(tile)
             self._tiles.append(tile)
         return grid
+
+    def _play(self, pid: str):
+        """A new preview stops the previous one: only its tile shows as playing."""
+        for t in self._tiles:
+            if t.pid != pid:
+                try:
+                    if t._playing.isActive():
+                        t.stop_playing()
+                except RuntimeError:
+                    pass
+        self.on_play(pid)
 
     def _heading(self, v, title: str, sub: str = ""):
         head = QWidget()
@@ -239,6 +283,10 @@ class VoicePicker(Dialog):
         if cur is not None and not searching:
             self._heading(v, "Current voice")
             v.addWidget(self._grid([cur]))
+        favs = [by_id[f] for f in self.favorites if f in by_id and self._match(by_id[f])]
+        if favs and not searching:
+            self._heading(v, f"\u2605 Favourites ({len(favs)})", "starred on the Voices page")
+            v.addWidget(self._grid(favs))
         if not searching:
             sug = [p for p in suggestions(self.presets, self.rec.get("gender", "unknown"),
                                           role, self.used, self.current[7:]

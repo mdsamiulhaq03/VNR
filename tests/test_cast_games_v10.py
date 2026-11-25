@@ -13,14 +13,19 @@ def test_filter_predicates():
     assert not matches_filter("male", "A", {"gender": "female"})
     assert matches_filter("unassigned", "A", {"gender": "unknown", "preset": "x"})
     assert not matches_filter("unassigned", "A", {"gender": "male", "preset": "x"})
-    assert matches_filter("main", "A", {"lines": 25})
+    assert not matches_filter("unassigned", "A", {"gender": "male"})   # no voice: still male
+    # Main is manual only: lines never put a character there
+    assert not matches_filter("main", "A", {"lines": 25})
     assert not matches_filter("main", NARRATOR, {"lines": 999})
+    assert matches_filter("main", "A", {"main_cast": True})
+    assert not matches_filter("main", "A", {"main_cast": False, "main_auto": True})
 
 
 def test_cast_chips_filter_the_list(win):
     for n, g, lines in (("Ann", "female", 30), ("Bob", "male", 2)):
         win.cfg.character(win.game, n)
         win.cfg.update_character(win.game, n, gender=g, lines=lines)
+    win.cfg.update_character(win.game, "Ann", main_cast=True)
     win._reload_characters()
     md = win.chars.md
     shown = lambda: {md.list.item(i).data(0x0100) for i in range(md.list.count())  # noqa

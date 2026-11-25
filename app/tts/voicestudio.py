@@ -31,6 +31,14 @@ def is_temporary(err: Exception | str) -> bool:
     return any(t in str(err) for t in TEMPORARY)
 
 
+# Engine ids as VoiceStudio names them -> what the status bar shows.
+ENGINE_LABEL = {"omnivoice": "OmniVoice", "omnivoice-subprocess": "OmniVoice"}
+
+
+def engine_label(engine_id: str) -> str:
+    return ENGINE_LABEL.get(engine_id or "", engine_id or "OmniVoice")
+
+
 class VoiceStudioEngine(TTSEngine):
     name = "voicestudio"
 
@@ -53,6 +61,8 @@ class VoiceStudioEngine(TTSEngine):
         self.idle_ok: Callable[[], bool] = lambda: True
         self.info: dict = {}                 # /health: {"device", "version", "engine", ...}
         self.last_error = ""
+        self.working_engine = ""             # engine of the request in flight (status bar)
+        self.last_engine = ""
         self.last_error_at = 0.0
 
     # ---- status (for the status light) ----
@@ -166,6 +176,10 @@ class VoiceStudioEngine(TTSEngine):
     def _post(self, path: str, timeout: float, **kw) -> requests.Response:
         """POST in our turn; a 429 (VoiceStudio busy, e.g. with its own UI) is retried."""
         tier = self._tier_now()
+        # Which engine this request runs on (shown in the status bar): /generate names
+        # it; everything else is VoiceStudio's main engine (OmniVoice).
+        form = kw.get("data") if isinstance(kw.get("data"), dict) else {}
+        engine = engine_label(form.get("engine") if path == "/generate" else "")
         limit = BUSY_WAIT_BG if tier != "line" else BUSY_WAIT_FG
         start = time.monotonic()
         attempt = 0
@@ -179,8 +193,13 @@ class VoiceStudioEngine(TTSEngine):
             try:
                 with self._turn():
                     sent = time.monotonic()
-                    r = self._session.post(self._url(path), headers=self._headers(),
-                                           timeout=timeout, **kw)
+                    self.working_engine = engine
+                    try:
+                        r = self._session.post(self._url(path), headers=self._headers(),
+                                               timeout=timeout, **kw)
+                    finally:
+                        self.working_engine = ""
+                        self.last_engine = engine
             except TTSCancelled:
                 applog.log("voice", f"dropped before sending (line skipped): {desc}")
                 raise
@@ -327,6 +346,25 @@ class VoiceStudioEngine(TTSEngine):
         if not pid:
             raise TTSError("VoiceStudio didn't return a profile id")
         return pid
+
+    def profile_reference(self, profile_id: str) -> tuple[bytes, str]:
+        """A saved voice's reference clip and its transcript."""
+        try:
+            r = self._session.get(self._url(f"/profiles/{profile_id}/audio"),
+                                  headers=self._headers(), timeout=30)
+            meta = self._session.get(self._url(f"/profiles/{profile_id}"),
+                                     headers=self._headers(), timeout=15)
+        except requests.RequestException as e:
+            raise self._error(f"VoiceStudio unreachable: {e}") from e
+        if r.status_code != 200 or not r.content:
+            raise self._error(f"Couldn't read the voice's reference: HTTP {r.status_code}")
+        text = ""
+        if meta.status_code == 200:
+            try:
+                text = (meta.json() or {}).get("ref_text") or ""
+            except ValueError:
+                pass
+        return r.content, text
 
     def delete_profile(self, profile_id: str) -> bool:
         try:

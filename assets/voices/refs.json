@@ -1,0 +1,62 @@
+{
+ "f-lady-evelyn": {
+  "file": "voices/f-lady-evelyn.wav",
+  "text": "The hon charles smith miss sarah's brother was walking swiftly uptown from mister easterly's wall street office and his face was pale.",
+  "source": "LibriSpeech speaker 1995 (CC BY 4.0)",
+  "hash": "a96aaf2c21",
+  "clips": [
+   "1995-1836-0000.wav"
+  ],
+  "dur": 8.5
+ },
+ "f-guild-receptionist": {
+  "file": "voices/f-guild-receptionist.wav",
+  "text": "But the windows are patched with wooden panes and the door I think is like the gate it is never opened.",
+  "source": "LibriSpeech speaker 2094 (CC BY 4.0)",
+  "hash": "71b34d1d1e",
+  "clips": [
+   "2094-142345-0001.wav"
+  ],
+  "dur": 7.1
+ },
+ "f-kuudere": {
+  "file": "voices/f-kuudere.wav",
+  "text": "There is no danger of the modern commentators on the timaeus falling into the absurdities of the neo platonists.",
+  "source": "LibriSpeech speaker 2961 (CC BY 4.0)",
+  "hash": "89888c2b95",
+  "clips": [
+   "2961-960-0004.wav"
+  ],
+  "dur": 7.4
+ },
+ "f-shopkeeper": {
+  "file": "voices/f-shopkeeper.wav",
+  "text": "Surely it must be because we are in danger of loving each other too well of losing sight of the creator in idolatry of the creature.",
+  "source": "LibriSpeech speaker 3575 (CC BY 4.0)",
+  "hash": "78dfe9c66e",
+  "clips": [
+   "3575-170457-0003.wav"
+  ],
+  "dur": 7.3
+ },
+ "f-female-innkeeper": {
+  "file": "voices/f-female-innkeeper.wav",
+  "text": "She was a large homely woman they were common white people with no reputation in the community.",
+  "source": "LibriSpeech speaker 8463 (CC BY 4.0)",
+  "hash": "9dacce3b37",
+  "clips": [
+   "8463-287645-0011.wav"
+  ],
+  "dur": 6.1
+ },
+ "f-female-narrator": {
+  "file": "voices/f-female-narrator.wav",
+  "text": "the earliest book printed with movable types, the Gutenberg, or \"forty-two line Bible\" of about fourteen fifty-five,",
+  "source": "LJSpeech (public domain)",
+  "hash": "ba39f2f7dc",
+  "clips": [
+   "LJ001-0007.wav"
+  ],
+  "dur": 8.4
+ }
+}

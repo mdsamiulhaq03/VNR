@@ -373,6 +373,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.chars.merge_tagged.connect(self._merge_tagged)
         self.chars.retry.connect(self._char_retry)
         self.chars.card_built.connect(self._card_status)
+        self.chars.main_toggled.connect(self._toggle_main_cast)
+        self.chars.portrait.connect(self._char_portrait)
+        from . import characters_view as _cv
+        _cv.PORTRAIT_BASE = self.cfg.path.parent
         chars_page = Page("Cast")
         chars_row = ToolRow()
         self.chars.install_toolbar(chars_row)
@@ -392,6 +396,12 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.presets_view.favorite.connect(self._preset_favorite)
         self.presets_view.use_for.connect(self._preset_use_for)
         self.presets_view.prepare.connect(self._preset_prepare)
+        self.presets_view.preview_kind.connect(self._preset_preview_kind)
+        self.presets_view.ref_script.connect(self._preset_ref_script)
+        self.presets_view.ref_action.connect(self._preset_ref_action)
+        self.presets_view.sort_changed.connect(self._preset_sort)
+        self.presets_view.set_sort(s.preset_sort)
+        self.chars.md.selected.connect(self._cast_selection_changed)
         self.presets_view.set_favorites(s.favorite_presets)
         voices_page = Page("Voices")
         self.presets_view.install_toolbar(voices_page.header)
@@ -465,6 +475,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.games_view.folder_requested.connect(self._game_folder_dialog)
         self.games_view.hook_requested.connect(self._toggle_hook)
         self.games_view.character_requested.connect(self._show_cast_character)
+        self.games_view.preview_requested.connect(lambda g, n: self._preview(n, g))
         self.games_view.delete_requested.connect(self._delete_game)
         self.games_view.play_requested.connect(self._launch_game)
         self.games_view.rename_requested.connect(self._rename_game)
@@ -709,6 +720,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         src = m.addMenu(theme.icon("book-open", "TEXT_2", active="ON_ACCENT"), "Text source")
         cur = info.get("text_source", "auto")
         for key, text in (("auto", "Automatic (game hook → script → OCR)"),
+                          ("hook", "Game hook only (never OCR)"),
                           ("files", "Script files + OCR (ignore the hook)"),
                           ("ocr", "OCR only")):
             a = src.addAction(text, lambda k=key: self._set_text_source(self.game, k))
@@ -931,6 +943,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.transcript = Transcript()
         self.transcript.replay.connect(self._speak)
         self.transcript.line_action.connect(self._line_action)
+        self.transcript.gender_of = lambda n: (
+            self.cfg.characters(self.game).get(n) or {}).get("gender", "unknown")
         self.transcript.speaker_clicked.connect(self._filter_to_speaker)
         self.transcript.edited.connect(self._line_edited)
         self.tr_search.textChanged.connect(lambda _t: self._filter_transcript())
@@ -1342,7 +1356,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self._refresh_windows()
         self._apply_capture()
         running = bool(self._resolve_hwnd()) if info.get("exe") else True
-        n = len([k for k in self.cfg.characters(name) if k != NARRATOR])
+        n = len([k for k in self.cfg.met_characters(name) if k != NARRATOR])
         self._set_status(f"Loaded {name}: {n} characters" +
                          ("" if running else " · start the game, then press Start reading"))
 
@@ -1443,7 +1457,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
 
     # ---- inspector: the game hook makes the areas moot ----
     def _hook_delivers(self) -> bool:
-        return bool(getattr(self, "_hook_live", False)) and self._text_source() in ("auto", "hook")
+        src = self._text_source()
+        if src == "hook":                    # "Game hook only": the areas are never used
+            return True
+        return bool(getattr(self, "_hook_live", False)) and src == "auto"
 
     def _sync_hook_layout(self):
         if not hasattr(self, "hook_row"):
@@ -1928,7 +1945,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
                     "(or open Game setup)"))
 
     def _designs(self) -> dict[str, dict]:
-        return {n: self.cfg.design(self.game, n) for n in self.cfg.characters(self.game)}
+        return {n: self.cfg.design(self.game, n) for n in self.cfg.met_characters(self.game)}
 
     def _voice_label(self, name: str, game: str | None = None) -> str:
         game = game or self.game
@@ -1942,17 +1959,26 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         return d.get("label") if rec.get("preset") else "custom voice"
 
     def _reload_characters(self):
-        chars = self.cfg.characters(self.game)
+        chars = self.cfg.met_characters(self.game)
         self.chars.load(chars, self._designs())
+        if hasattr(self, "presets_view"):          # (a voice may have changed hands)
+            self._cast_selection_changed(self.chars.md.current())
         if hasattr(self, "cast"):
             self.cast.set_characters(chars, {n: self._voice_label(n) for n in chars})
 
     def _update_stats(self):
-        chars = [k for k in self.cfg.characters(self.game) if k != NARRATOR]
+        chars = [k for k in self.cfg.met_characters(self.game) if k != NARRATOR]
         info = self.cfg.settings.games.get(self.game, {})
         self.lbl_stats.set_chips(stats_chips(len(chars), int(info.get("lines", 0)),
                                              self.ocr.running, info.get("last_played", 0)))
         self._update_checklist()
+
+    def _cast_selection_changed(self, name):
+        """The Voices page marks the voice of the character selected on the Cast page."""
+        rec = self.cfg.characters(self.game).get(name) if name else None
+        pid = "" if not rec or rec.get("voice_override") else (rec.get("preset") or "")
+        who = "Narrator" if name == NARRATOR else (name or "")
+        self.presets_view.set_current(pid, who if pid else "")
 
     def _show_cast_character(self, game: str, name: str):
         self._switch_game(game)
@@ -1988,7 +2014,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             counting = self.clock.counting
         cur = self.clock.session.seconds
         n = self.clock.session.lines
-        self.lbl_timer.setText(f"·  {fmt_duration(cur)}" + ("" if counting else ", paused") +
+        paused = "" if counting else (", paused (idle)" if self.clock.idle else ", paused")
+        self.lbl_timer.setText(f"·  {fmt_duration(cur)}" + paused +
                                f"  ·  {n} line{'s' if n != 1 else ''} this session"
                                f"  ({fmt_duration(total, short=True)} total)")
         s = self.clock.session
@@ -1998,7 +2025,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             f"characters\nVoice delay: {avg} average" +
             (f", {s.p90_delay:.2f} s for 9 in 10 lines" if s.p90_delay is not None else "") +
             (f"\nOCR mistakes fixed from the script: {s.fixed}" if s.fixed else "") +
-            "\nThe timer pauses while the voice is paused or the game isn't in front.")
+            "\nThe timer pauses while the voice is paused, the game isn't in front, or "
+            "no new line has come for 2 minutes.")
 
 
     # ============================================================ screenshots
@@ -2248,7 +2276,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         winapi.send_advance(hwnd, s.advance_key, click)
 
     def _reload_cast(self):
-        chars = self.cfg.characters(self.game)
+        chars = self.cfg.met_characters(self.game)
         self.cast.set_characters(chars, {n: self._voice_label(n) for n in chars})
 
     def _show_line(self, name: str, text: str, rec: dict, design: dict, mood_hint: str = ""):
@@ -2262,8 +2290,12 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             self._update_chat_head(speaker="Narrator" if name == NARRATOR else name, ring=ring)
         self._sync_busy(full=False)
         self.av.set_name(name, ring=ring)
+        from .characters_view import portrait_file
+        face = portrait_file(rec)
+        self.av.set_image(face)
         self.speaker_edge.set_colour(ring)         # one colour per speaker, everywhere
         self.bar_av.set_name(name, 22, ring)
+        self.bar_av.set_image(face)
         self.bar_name.setText("Narrator" if name == NARRATOR else name)
         for w in (self.bar_av, self.bar_name, self.bar_progress, self.bar_meter):
             w.show()
@@ -2279,7 +2311,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             self.lbl_voice.setText(f"{label}: {voices.instruct(design)}")
         self.lbl_voice.setVisible(bool(self.lbl_voice.text()))
         mood = ""
-        if self.cfg.settings.expressive:
+        # The mood is shown only when it is acted out: Emotion off (Settings, this game or
+        # this character) means the neutral voice, and no mood label either.
+        if self.cfg.settings.expressive and self.cfg.emotion_on(self.game, name):
             mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
                                  hint=mood_hint).mood
         effect = emotion.split_hint(mood_hint)[1] or rec.get("effect", "")
@@ -2410,10 +2444,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         front = not exe or not winapi.is_away(winapi.foreground_kind(), exe)
         if self.clock is not None:      # play time: reading, game in front, voice not paused
             counting = self.ocr.running and front and not self.player.paused
-            self.clock.tick(time.time(), counting)
+            self.clock.tick(time.time(), counting,      # ... and voices being spoken
+                            speaking=self.player.is_playing())
             self._timer_ticks = getattr(self, "_timer_ticks", 0) + 1
             if self._timer_ticks % 4 == 0:
-                self._update_timer(counting)
+                self._update_timer(self.clock.counting)     # (off when idle, too)
         if front:
             self._away_override = False             # "Resume" lasts until it's back
         away = bool(s.pause_when_away and exe and self.ocr.running and not front
@@ -2586,8 +2621,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         if hasattr(self, "presets_view"):          # what makes the voices (Voices page)
             eng = str((self.vs.info or {}).get("engine") or "") if ok else ""
             base = eng.split("-")[0].lower()
-            eng = {"omnivoice": "OmniVoice", "cosyvoice": "CosyVoice", "cosyvoice3":
-                   "CosyVoice 3"}.get(base, base.capitalize()) if base else ""
+            eng = {"omnivoice": "OmniVoice"}.get(base, base.capitalize()) if base else ""
             self.presets_view.backend = f"VoiceStudio · {eng}" if eng else "VoiceStudio"
         st = self.vs_starter
         if ok:
@@ -2665,7 +2699,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         vs, st = self.vs, self.vs_starter
         if ok and (vs.busy or vs.queued):
             q = vs.queued
-            state = ("VoiceStudio: making voice" + (f" ({q} waiting)" if q else ""),
+            eng = getattr(vs, "working_engine", "") or getattr(vs, "last_engine", "") \
+                or "OmniVoice"
+            state = (f"VoiceStudio: making voice ({eng})" + (f", {q} waiting" if q else ""),
                      "ACCENT", True)
         elif ok:
             state = ("VoiceStudio", "OK", False)
@@ -2688,6 +2724,14 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             lines.append("VoiceStudio is starting. Windows voices are used until it's ready.")
         else:
             lines.append("Windows voices are used until VoiceStudio runs. Click to start it.")
+        if ok:
+            now = getattr(vs, "working_engine", "")
+            last = getattr(vs, "last_engine", "")
+            if now:
+                lines.append(f"Making a voice now with: {now}")
+            elif last:
+                lines.append(f"Last voice made with: {last}")
+            lines.append("Lines: OmniVoice")
         if q_label:
             lines.append(f"Speed / quality: {q_label}")
         last = getattr(self, "_last_latency", None)
@@ -2741,6 +2785,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             self._wrong_speaker(speaker, text)
         elif action == "mood":
             self._wrong_mood(speaker, text)
+        elif action.startswith("gender:"):
+            self._move_character(speaker, action.split(":", 1)[1])
+            self.transcript.viewport().update()
 
     def _wrong_mood(self, speaker: str, text: str, at=None):
         """Pick this line's mood by hand: kept for the line (this game), replayed now."""
@@ -3119,6 +3166,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             return
         if hasattr(self, "tray"):
             self.tray.hide()
+        if getattr(self, "_new_char_popup", None) is not None:
+            self._new_char_popup.close()
         if hasattr(self, "chat_head"):
             self.chat_head.set_shown(False)
             if hasattr(self, "subtitles"):

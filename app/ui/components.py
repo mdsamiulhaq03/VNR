@@ -198,6 +198,14 @@ class SegmentedControl(QWidget):
     def value(self):
         return self._value
 
+    def set_text(self, key, text: str):
+        """Relabel one option (e.g. with a count)."""
+        b = self._btns.get(key)
+        if b is not None and b.text() != text:
+            b.setText(text)
+            b.setAccessibleName(text)
+            self.updateGeometry()
+
     def set_value(self, key, emit: bool = False):
         self._value = key
         for k, b in self._btns.items():
@@ -321,6 +329,31 @@ class Avatar(QLabel):
         self.setFixedSize(self._size, self._size)
         self.update()
 
+    _pix_cache: dict = {}                 # file path -> QPixmap (shared: lists stay quick)
+    _pix = None
+
+    def set_image(self, path=None):
+        """A portrait inside the circle (and ring) instead of the initials; None: back to
+        the initials."""
+        pix = None
+        if path:
+            key = str(path)
+            pix = Avatar._pix_cache.get(key)
+            if pix is None:
+                from PySide6.QtGui import QPixmap
+                pix = QPixmap(key)
+                if pix.isNull():
+                    pix = None
+                else:
+                    if len(Avatar._pix_cache) > 300:
+                        Avatar._pix_cache.clear()
+                    Avatar._pix_cache[key] = pix
+        self._pix = pix
+        self.update()
+
+    def has_image(self) -> bool:
+        return self._pix is not None
+
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -341,8 +374,17 @@ class Avatar(QLabel):
             p.drawArc(QRectF(bw / 2, bw / 2, s - bw, s - bw), -self._phase * 16, span * 16)
         gap = w + (1.5 if (ring or self.busy) else 0)
         p.setPen(Qt.NoPen)
+        inner = QRectF(gap, gap, s - 2 * gap, s - 2 * gap)
+        if self._pix is not None:
+            from PySide6.QtGui import QPainterPath
+            clip = QPainterPath()
+            clip.addEllipse(inner)
+            p.setClipPath(clip)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawPixmap(inner.toRect(), self._pix)
+            return
         p.setBrush(QColor(theme.avatar_color(self._name)))
-        p.drawEllipse(QRectF(gap, gap, s - 2 * gap, s - 2 * gap))
+        p.drawEllipse(inner)
         initial = "N" if self._name == NARRATOR else (self._name.strip()[:1].upper() or "?")
         f = QFont(theme.SANS)
         f.setPixelSize(max(9, int(s * 0.38)))

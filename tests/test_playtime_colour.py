@@ -12,8 +12,8 @@ def test_clock_counts_only_while_counting(tmp_path):
     log = PlayLog(tmp_path / "p.json")
     t = datetime(2026, 11, 14, 22, 0).timestamp()
     c = PlayClock(log, "G", now=t)
-    c.tick(t, True)
-    c.tick(t + 4, True)           # +4 s
+    c.tick(t, True, speaking=True)
+    c.tick(t + 4, True)           # +4 s (still speaking)
     c.tick(t + 8, True)           # +4 s
     c.tick(t + 20, False)         # away: not counted
     c.tick(t + 30, False)
@@ -22,6 +22,36 @@ def test_clock_counts_only_while_counting(tmp_path):
     c.tick(t + 1000, True)        # hang / sleep: capped at MAX_STEP
     assert abs(c.session.seconds - (8 + 2 + PlayClock.MAX_STEP)) < 1e-6
     assert c.session.days == {"2026-11-14": c.session.seconds}
+
+
+def test_clock_nothing_before_the_first_voice(tmp_path):
+    log = PlayLog(tmp_path / "p.json")
+    t = 1000.0
+    c = PlayClock(log, "G", now=t)
+    c.line("Narration nobody reads aloud.", "hook", now=t)
+    for s in range(0, 61, 2):                 # reading on, game in front, no voice
+        c.tick(t + s, True, speaking=False)
+    assert c.session.seconds == 0 and c.idle and not c.counting
+
+
+def test_clock_counts_voices_and_short_gaps(tmp_path):
+    log = PlayLog(tmp_path / "p.json")
+    t = 1000.0
+    c = PlayClock(log, "G", now=t)
+    for s in range(0, 11):                    # a voice plays t..t+10: +10 s
+        c.tick(t + s, True, speaking=True)
+    for s in range(11, 81):                   # 70 s of silence: only GAP of it counts
+        c.tick(t + s, True, speaking=False)
+    assert abs(c.session.seconds - (10 + PlayClock.GAP)) < 1e-6
+    assert c.idle and not c.counting
+    c.tick(t + 100, True, speaking=True)      # the next voice starts it again
+    c.tick(t + 102, True, speaking=True)
+    assert not c.idle and c.counting
+    assert abs(c.session.seconds - (12 + PlayClock.GAP)) < 1e-6
+    c.tick(t + 103, True, speaking=False)     # paused: nothing, even right after a voice
+    c.tick(t + 104, False)
+    c.tick(t + 106, False)
+    assert abs(c.session.seconds - (13 + PlayClock.GAP)) < 1e-6
 
 
 def test_clock_lines_delays_and_persistence(tmp_path):

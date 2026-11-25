@@ -217,7 +217,8 @@ class SpeechQueue:
     # VoiceStudio is back. Lines then go straight to SAPI, no waiting on VoiceStudio.
     prefer_sapi = False
 
-    def attempts(self, line: Line, profile_id: str = "") -> list[Attempt]:
+    def attempts(self, line: Line, profile_id: str = "", base_id: str = "",
+                 mood: str = "") -> list[Attempt]:
         rec = line.char or {}
         d = line.design or rec
         override = rec.get("voice_override") or ""
@@ -277,7 +278,8 @@ class SpeechQueue:
                     if not profile_id and self.bank.enabled() and r is not None:
                         self.on_status("Couldn't prepare a stable voice: using the designed "
                                        "voice (it may vary between sentences)")
-            plan = self.attempts(line, self._variant(line, d, profile_id))
+            plan = self.attempts(line, self._variant(line, d, profile_id), profile_id,
+                                 d.variant)
             act = self.emotion_on(line)
 
             finished = True
@@ -436,9 +438,10 @@ class SpeechQueue:
             profile_id = self.bank.cached(line.design)
             if not profile_id and self.bank.enabled():
                 return                               # its voice isn't made yet
+        base_id = profile_id
         profile_id = self._variant(line, d, profile_id)
-        attempt = next((a for a in self.attempts(line, profile_id) if a[0] is self.primary),
-                       None)
+        attempt = next((a for a in self.attempts(line, profile_id, base_id, d.variant)
+                        if a[0] is self.primary), None)
         sentences = split_sentences(d.spoken) if d.spoken else []
         if attempt is None or not sentences:
             return
@@ -545,6 +548,24 @@ class SpeechQueue:
         return (engine.name, tag() if callable(tag) else (), voice,
                 tuple(sorted(opts.items())), round(speed, 2), text)
 
+    # VoiceStudio (OmniVoice) is asked for at most this speed; anything faster
+    # is done on the finished audio (app/audio/stretch.py, same pitch). Asked for 1.5x,
+    # OmniVoice squeezes the line too short and loses words (measured: a 1.5x line came
+    # out unintelligible, the same line at 1.1x + stretch was word-perfect).
+    ENGINE_MAX_SPEED = 1.1
+
+    def _engine_synth(self, engine: TTSEngine, text: str, voice: str, speed: float,
+                      opts: dict) -> bytes:
+        if speed > self.ENGINE_MAX_SPEED and engine is not self.fallback:
+            audio = engine.synth(text, voice, self.ENGINE_MAX_SPEED, **opts)
+            from .audio.stretch import stretch_wav
+            try:
+                return stretch_wav(audio, speed / self.ENGINE_MAX_SPEED)
+            except Exception as e:                 # never lose the line over this
+                applog.warn("speech", f"time-stretch failed ({e}): normal speed")
+                return audio
+        return engine.synth(text, voice, speed, **opts)
+
     def _synth(self, engine: TTSEngine, voice: str, opts: dict, text: str,
                speed: float, how: list | None = None) -> bytes:
         """how (optional) gets "ready" / "waited for prefetch" / "made now"."""
@@ -589,7 +610,7 @@ class SpeechQueue:
                 if key not in self._cache and self._inflight.get(key) is busy:
                     self._inflight.pop(key, None)    # it hung: make it ourselves
         try:
-            audio = engine.synth(text, voice, speed, **opts)
+            audio = self._engine_synth(engine, text, voice, speed, opts)
             with self._cache_lock:
                 old = self._cache.pop(key, None)
                 self._cache_bytes -= len(old) if old else 0

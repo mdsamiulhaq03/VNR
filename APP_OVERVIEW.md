@@ -158,6 +158,7 @@ app/
   diagnostics.py            troubleshooting report, RAM/GPU info, log statistics, redaction
   jsonfile.py               safe reading of settings/playlog (damaged files are kept aside)
   covers.py                 game cover art (menu background -> cached JPEG next to settings)
+  portraits.py              optional character portraits (128 px PNG, random id in rec["portrait"])
   applog.py                 in-memory ring buffer + vnreader.log writer
   backup.py                 zip backup/restore of settings.json + playlog.json, auto-backups
   export.py                 History export as txt / md / srt
@@ -545,39 +546,85 @@ ready / making a voice / starting / offline.
 `NARRATOR = "(narrator)"` is the key for narration (no name). It can't be deleted,
 renamed or merged.
 
-### 8.2 Presets (`app/presets.py`)
+### 8.2 Presets (`app/presets.py`, `app/ref_scripts.py`, `app/voice_refs.py`)
 
-`PRESETS_VERSION = 3`. 80 presets in 10 categories. **Female** (55, the "casting
-studio"): romantic, seductive, mature, mysterious ("Strong & mysterious"), playful
-("Playful & expressive"). **Male**: lead, charming, commanding, rough. **Narrator**
-(any). The original 60 plus 20 adult female personalities (Aria, Momo, Clara, Isabella,
-Lilith, Mia, Morgana, Roxy, Kaede, Eleanor, Miriam, Victoria, Shiori, Akane, Nyx,
-Lucrezia, Hikari, Jess, Karin, Celeste).
+`PRESETS_VERSION = 4`: the AVN voice library, **50 voices (40 female, 10 male) in 6
+groups**:
+- Seductive & Romantic (8).
+- Mature & Elegant (8).
+- Fantasy & Supernatural (10).
+- Character Personalities (8).
+- NPC & Professional (6, including Female Narrator).
+- Male Voices (10, including Male Narrator).
+
+IDs look like `f-succubus`, `f-elven-princess`, `m-dark-lord`. The two shopkeepers and two
+tavern keepers are `f-…` / `m-…` ("Shopkeeper (M)"). User presets are `u-<hex>`.
 
 Each preset has:
-- `id` (`f-…`, `m-…`, `n-…`, user presets `u-<hex>`), `name`, `gender`.
-- `age` (young adult / middle-aged / elderly), `pitch` (5 levels), `accent`
-  (american/british/australian/canadian/indian/japanese/korean/chinese/russian/portuguese),
-  `style` (`""` or `"whisper"`).
-- `vibe`: picks the reference script, which is the personality the clone copies.
-  There are 23 vibes in `voice_bank.VIBE_SCRIPTS`, including romantic, caring, teasing,
-  onee, elegant, noble, kuudere, tsundere, mysterious, villainess, tomboy, jealous and
-  dramatic.
-- `seed`, `note` (the personality), `category`, `best_for`.
-- Optionally `speed` (the voice's own pace, 0.7–1.3, multiplied into playback, not
-  part of the voice key) and `texture` (how she sounds).
+- `id`, `name`, `gender`;
+- `age` (young adult / middle-aged / elderly), `pitch` (5 levels), `accent` (10),
+  `style` (`""` or `"whisper"`, only Whisper);
+- `vibe` (= its own id), `seed`;
+- `note` (personality), `texture` (target delivery), `speed` (0.85–1.15, played, not
+  part of the key), `category`, `best_for`.
 
-The old female group keys (sweet, shy, flirty, cool, energetic) still resolve through
-`LEGACY_CATEGORY` / `category_of`. `distinct_problems()` must stay empty: no two
-presets share gender, age, pitch, accent, style and vibe (the only things the engine
-varies). `close_to(p)` lists voices one setting apart. `ROLES`/`ROLE_CATEGORY` map roles
-to categories, and `VIBE_SAMPLES` / `sample_line(p)` give preview lines. Users can edit,
-add, duplicate, ★ favourite (`favorite_presets`) and delete presets on the Voices page.
+What really differs, and the limits:
+- The engine only takes gender/age/pitch/accent/style + seed. No two female voices share
+  age + pitch + accent + style.
+- Each voice reads its **own reference script**. `ref_scripts.REF_SCRIPTS[id]` holds 3
+  takes of 25-45 words written as that character speaking. The designed voice reads
+  take 1, and the clone copies that delivery.
+- Words like "husky" are the delivery the script aims for, not engine parameters.
+- Measured on OmniVoice: the pitch tags are followed loosely. Seeds were tuned with
+  `tools/check_voices.py` (every same-gender pair). Pairs that still measure alike are
+  in `MEASURED_ALIKE`, and the details panel names them.
 
-On load (`Config._load`): settings from an older `PRESETS_VERSION` get the whole set
-replaced and every character re-assigned (`_replace_presets`, user `voice_override`s
-kept); new built-in presets are added once (`preset_defaults_seen`), deleted ones never
-return.
+**Real recordings.** A voice is cloned from a real clip instead of a design when it has
+one. `presets.active_ref(p)` picks, in order:
+1. the user's chosen take (`p["takes"][n]`, `p["use_take"]`; files in
+   `%APPDATA%/VNReader/voice_refs/<id>/take<n>.wav`);
+2. the bundled sample (`p["sample"]`, from `assets/voices/refs.json`);
+3. otherwise the designed voice.
+
+The voice key then gets `|ref:<hash>` (audio + transcript), so a new take means a new
+clone, and `prune()` deletes the old one. An edited script (`p["script"]`) adds `|s:<hash>`.
+
+`voice_refs.save_take` trims silence and checks every clip before it is used: 4-10 s
+(OmniVoice: "Use a 3–10 seconds reference audio clip"),
+not clipped, loud enough, at least 18 dB above the background, plus
+`audio_qa.reference_ok`. Measured: a 7-10 s reference makes a line in ~3.3 s, 27 s in
+~4.7 s, so a reference is part of one take, never a whole script. User takes are sent
+without a transcript: VoiceStudio transcribes them itself (Whisper), so a take may stop
+after a few sentences. A designed voice reads the first ~24 words of take 1
+(`presets.design_reference`).
+
+**Bundled samples** (`tools/import_samples.py`, one real speaker per voice):
+
+| Speaker | Voice | License |
+|---|---|---|
+| LibriSpeech 8463 | Female Innkeeper | CC BY 4.0 |
+| LibriSpeech 1995 | Lady Evelyn | CC BY 4.0 |
+| LibriSpeech 2961 | Kuudere | CC BY 4.0 |
+| LibriSpeech 3575 | Shopkeeper | CC BY 4.0 |
+| LibriSpeech 2094 | Guild Receptionist | CC BY 4.0 |
+| LJSpeech | Female Narrator | public domain |
+
+Attribution: LibriSpeech ASR corpus (V. Panayotov, G. Chen, D. Povey, S. Khudanpur),
+CC BY 4.0. The LJ Speech Dataset (K. Ito, L. Johnson), public domain. These are neutral
+audiobook readings, so those 6 voices sound calm.
+
+Other helpers: `distinct_problems()` must stay empty. `close_to(p)` lists voices one
+setting apart or measured alike. `ROLES`/`ROLE_CATEGORY` map roles to groups.
+`sample_line(p)` and `STANDARD_LINE` give the previews. The old group keys resolve
+through `LEGACY_CATEGORY`. Narrator voices (`"narration"` in `best_for`) are kept for
+the narrator (`voices.is_narrator_voice`).
+
+On load (`Config._load`):
+- Settings from an older `PRESETS_VERSION` get the whole set replaced, user presets
+  included. Every character is re-cast, and favourites are cleared (`_replace_presets`).
+  The user's own `voice_override`s are kept.
+- New built-in presets are added once (`preset_defaults_seen`); deleted ones never
+  return.
 
 ### 8.3 Designs and keys (`app/voices.py`)
 
@@ -603,6 +650,28 @@ return.
   "Zalton (young)" -> Zalton's voice one age step younger/older and one pitch step
   higher/lower (never below young adult).
 - `complete_character(name, rec, others, presets)`: fills a new/legacy record.
+- `clashes(chars)`: important characters (Main, or `CLASH_LINES`=20+ lines, not the
+  narrator) sharing a voice (`sound_key`: override, else preset; custom designs never
+  clash). The Cast card shows "Same voice as …" with *Give a different voice* (re-roll).
+
+### 8.3b Cast groups
+
+Exactly five chips: All · Male · Female · Unassigned · Main (`characters_view.FILTERS`,
+with counts). Male/Female/Unassigned come from `rec["gender"]` (a guessed gender
+counts; `unknown` = Unassigned), so a character is always in exactly one. Main is
+`rec["main_cast"] is True` only, set by hand (star on the card, right-click, ⋯ menu);
+taking it out writes `None` (automatic), so voice prep still makes 20+-line characters
+ahead (`voices.in_main_cast`, `main_auto`). Moves: `_move_character(name, group)` in
+`ui/window/voices.py` sets `gender_auto=False`; Male<->Female re-picks a preset of the
+right gender, Unassigned keeps the voice, a `voice_override` is never replaced.
+Removing from a group never deletes the character.
+
+Portraits (optional, initials otherwise): click the card's avatar (grab from the
+game screen with `RegionPicker`, paste, choose a file), drop an image on the card, or
+Ctrl+V on the Cast page. They follow rename/merge and are deleted with the character
+or game. New speakers get `ui/new_character_popup.py`: a no-focus, capture-hidden card
+over the game (swap gender, Voice…, Main); new speakers met while skipping come as one
+card when skipping ends. Setting: `new_character_popup`.
 
 ### 8.4 `VoiceBank` (`app/voice_bank.py`)
 
@@ -1010,12 +1079,26 @@ window's HWND.
     voice, with Undo.
   - Previews say the character's own last line.
 - **Voices** (the casting studio):
-  - Filter chips (All, the 5 female groups, Male, Narrator, ★ Favourites).
-  - Search by name / personality / texture / vibe / roles.
-  - ★ per voice.
-  - A details panel: personality, texture, pace, sample line, what makes the voice
-    (VoiceStudio · engine / Windows fallback), voices that sound close, "Use for…" (a
-    character of this game), "Prepare voice", preview, the edit fields incl. Speed.
+  - Filter chips: All, the 6 groups, ★ Favourites. A gender toggle (any / female /
+    male) combines with them.
+  - Sort by group or by name (`preset_sort`).
+  - Search by name / personality / texture / gender / group / roles.
+  - ★ per voice, also shown first in the voice picker. A ● on rows used in this game.
+  - A details panel:
+    - personality, texture, pace and sample line;
+    - the backend identity (designed: instruct + seed; or real recording + source;
+      made or not);
+    - voices that sound close;
+    - previews: your own text, "Standard line" (the same sentence in every voice) and
+      "Character sample", in a chosen mood (the 6 real emotion variants);
+    - "Use for…", "Prepare voice" and the edit fields.
+  - **Reference** section (`ui/reference_panel.py`):
+    - the 3 takes with word counts;
+    - Copy script, Edit / Save / Cancel, Reset to default;
+    - per take: Record (microphone via `audio/recorder.py`, stops at 10 s), Upload, play,
+      delete, a status chip with the reason a clip can't be used, and "Clone from this
+      take";
+    - the reference source.
   - Status per voice (ready / generating / failed + retry) and which characters use it.
 - **Fix-ups** (tab of Cast): rules table (find, replace, whole word, match case, regex, used count),
   live Test box, import/export rules, suggestions; game word memory as chips (learned
@@ -1165,6 +1248,7 @@ which the feature arrived (`test_v5.py` … `test_v9_ui.py`, `test_*_v10.py`). N
 | `test_audio_qa.py` | voice QA: clean voices pass at 80-280 Hz with the right pitch, whispers fail, rejected-take dump |
 | `test_diagnostics.py` | report redaction, log statistics, resources never raise, a real report has no names/dialogue/key/folders |
 | `test_covers.py` | cover art: loose, menu folder, inside `.rpa`, survives folder deletion, follows rename/merge |
+| `test_cast_groups.py` | the five Cast groups, moves keep the character and own voices, Main by hand only, portraits (paste/drop/grab files, rename/merge/delete), voice clashes, new-character popup and skipping |
 
 `tools/check_voices.py` was used to tune preset seeds against a running VoiceStudio;
 `tools/emotion_demo.py` prints what `emotion.parse` does to sample lines;
@@ -1241,17 +1325,14 @@ migrate anything.
 
 ## 18. Environment facts (the developer's PC)
 
-- GPU: RTX 3060 Ti, 8 GB. With VoiceStudio's OmniVoice and CosyVoice 3 both loaded,
-  about 5.7 GB is used.
-- OmniVoice: about 2-3 s per line at Best. CosyVoice 3: about 10 s for a 3-4 s line
-  (slower than real time), first call after loading ~95 s, but it follows `instruct`
-  text well on clones (sad and whisper clearly different).
+- GPU: RTX 3060 Ti, 8 GB.
+- OmniVoice: about 2-3 s per line at Best. It is the only engine the app uses.
 - VoiceStudio accepts `model=<backend id>` per `/v1/audio/speech` request. The app
   sends `settings.vs_model` (default `"tts-1"`, the active engine); the user chose no
   automatic routing between engines.
 - The user's logs: almost all reading is through the Ren'Py hook (7,492 of 7,505 timed lines),
   so hook-path latency matters most.
-- Microsoft C++ Build Tools are installed (needed for CosyVoice's `pyworld`).
+- Microsoft C++ Build Tools are installed.
 
 ---
 

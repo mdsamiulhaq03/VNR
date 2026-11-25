@@ -157,3 +157,26 @@ def test_play_asks_for_the_exe_when_unknown(win, monkeypatch, tmp_path):
     assert info["exe"] == "Other.exe" and os.path.normcase(info["path"]) == \
         os.path.normcase(str(tmp_path))
     assert started == [[os.path.normpath(str(exe))]]
+
+
+def test_game_hook_only_never_reads_the_screen(win, monkeypatch):
+    said = _reading(win, monkeypatch)
+    win._set_text_source(win.game, "hook")
+    grabbed = []
+    monkeypatch.setattr("app.ui.window.reading.Capturer",
+                        lambda: grabbed.append(1) or (_ for _ in ()).throw(AssertionError))
+    try:
+        assert win.ocr.paused                          # the screen is never read
+        assert win._hook_delivers()                    # no reading areas needed
+        assert win.st_src.text.text().startswith("Text: game hook")
+        win._on_hook_line("Zalton", "Hi.", "game/a.rpy:1", {"how": "screen"})
+        win._on_hook_line("<function pov_view at 0x0>", "Keep that in mind.",
+                          "game/a.rpy:2", {"odd": False})
+        assert said == [("Zalton", "Hi."), (NARRATOR, "Keep that in mind.")]
+        assert not grabbed                              # no OCR for the odd name either
+        win._set_text_source(win.game, "auto")
+        win._on_hook_live(False)
+        assert not win.ocr.paused                      # Automatic: OCR is the fallback
+    finally:
+        win.ocr._running = False
+        win._set_text_source(win.game, "auto")

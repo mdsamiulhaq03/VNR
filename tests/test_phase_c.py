@@ -106,3 +106,16 @@ def test_mini_player_controls_follow_the_state(app):
     mp.b_close.click()
     assert fired == ["toggle", "replay", "stop", "mute", "open", "hide"]
     mp.deleteLater()
+
+
+def test_no_mood_label_when_emotion_is_off(win, app):
+    win.cfg.character(win.game, "Zalton")
+    win.cfg.settings.emotion = False
+    try:
+        win._show_and_speak("Zalton", "*laughs* Don't worry about it.", True, "whisper")
+        assert win.mood_pill.isHidden()             # neutral voice: no mood shown either
+    finally:
+        win.cfg.settings.emotion = True
+    win.cfg.update_character(win.game, "Zalton", emotion=False)   # off for this character
+    win._show_and_speak("Zalton", "*laughs* Don't worry about it.", True, "whisper")
+    assert win.mood_pill.isHidden()

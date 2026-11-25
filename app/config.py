@@ -57,6 +57,8 @@ class Settings:
     read_narrator: bool = True
     pause_when_away: bool = True          # pause voice + reading when another app is in front
     cast_group: str = "voice"             # Cast list: "voice" (by voice type) | "name" | "lines"
+    games_cast_view: str = "grid"         # Games page characters: "grid" (photos) | "list"
+    games_cast_size: str = "m"            # photo grid tile size: "s" | "m" | "l"
     name_mode: str = "auto"               # "auto" | "always" | "never": name on the top line
     ocr_text_region: list[int] | None = None   # [left, top, width, height] physical px
     ocr_name_region: list[int] | None = None   # optional separate name area (same format)
@@ -105,11 +107,13 @@ class Settings:
     advance_delay: float = 0.8            # seconds to wait after the voice finishes
     skip_threshold_ms: int = 700          # lines faster than this: the player is skipping
     quiet_skip: bool = True               # don't speak (or prepare) lines while skipping
+    new_character_popup: bool = True      # a card over the game when someone new speaks
     skip_short: int = 0                   # don't read lines shorter than this (0 = all)
     audio_cache_mb: int = 24              # voice audio kept in memory (replays, ahead)
     # Bookmarked lines (History > Quotes): {"game", "speaker", "text", "t", "note"}
     bookmarks: list[dict] = field(default_factory=list)
     favorite_presets: list[str] = field(default_factory=list)   # ★ on the Voices page
+    preset_sort: str = "category"         # Voices page: "category" (grouped) or "name"
     female_regroup_v1: int = 1            # 0 in older settings: 7 female groups -> 5
     emotion: bool = True                  # master switch: Off = neutral voice, no moods
     expressive: bool = True               # act out *stage directions*, laughs, sighs
@@ -168,6 +172,7 @@ def _replace_presets(s: "Settings") -> None:
     from .voices import complete_character
     s.presets = defaults()
     s.preset_defaults_seen = sorted(p["id"] for p in s.presets)
+    s.favorite_presets = []                  # (stars on voices that are gone)
     old_ids = {e.get("id") for e in s.vs_voice_bank.values() if e.get("id")}
     for game, chars in s.voices.items():
         rebuilt: dict[str, dict] = {}
@@ -317,6 +322,11 @@ class Config:
         with self._lock:
             return self.settings.voices.setdefault(game, {})
 
+    def met_characters(self, game: str) -> dict[str, dict]:
+        """The characters to show: everyone except those voice prep made ahead from the
+        script ("unmet") who haven't spoken yet."""
+        return {n: r for n, r in self.characters(game).items() if not r.get("unmet")}
+
     def character(self, game: str, speaker: str) -> dict:
         """The record for a speaker; created (with a fresh voice design) if new."""
         from .voices import complete_character   # local import: avoids a cycle
@@ -328,9 +338,12 @@ class Config:
                 others = {k: v for k, v in chars.items() if k != key}
                 keep = {k: rec[k] for k in ("gender", "gender_auto", "voice_override")
                         if rec and k in rec and not rec.get("legacy")}
+                extra = {k: rec[k] for k in ("portrait", "main_cast", "unmet")
+                         if rec and rec.get(k) is not None}
                 if rec and rec.get("legacy"):
                     keep["voice_override"] = rec.get("voice_override", "")
                 chars[key] = complete_character(key, keep, others, self.settings.presets)
+                chars[key].update(extra)
                 import time
                 chars[key].setdefault("first_seen",
                                       (rec or {}).get("first_seen") or time.time())
@@ -379,6 +392,8 @@ class Config:
             rec = self.character(game, speaker)
             rec["lines"] = int(rec.get("lines", 0)) + 1
             rec["last_seen"] = time.time()
+            if rec.pop("unmet", None):        # made ahead by voice prep: met only now
+                rec["first_seen"] = rec["last_seen"]
             rec.setdefault("first_seen", rec["last_seen"])
             self.save_soon()
 
@@ -387,7 +402,11 @@ class Config:
         with self._lock:
             exe = (s.games.get(game) or {}).get("exe", "")
             s.games.pop(game, None)
-            s.voices.pop(game, None)
+            gone = s.voices.pop(game, None) or {}
+            from . import portraits
+            for rec in gone.values():
+                if isinstance(rec, dict) and rec.get("portrait"):
+                    portraits.delete(self.path.parent, rec["portrait"])
             s.fixups.pop(game, None)
             if exe and not any((i.get("exe") or "").lower() == exe.lower()
                                for i in s.games.values()):
@@ -516,9 +535,12 @@ class Config:
         if name == NARRATOR:
             return False
         with self._lock:
-            removed = self.characters(game).pop(name, None) is not None
+            rec = self.characters(game).pop(name, None)
             self.save()
-            return removed
+        if rec is not None and rec.get("portrait"):
+            from . import portraits
+            portraits.delete(self.path.parent, rec["portrait"])
+        return rec is not None
 
     def tagged_pairs(self, game: str) -> list[tuple[str, str]]:
         """Characters that are another character in a mood ("Zalton (thinking)" ->
@@ -582,6 +604,14 @@ class Config:
             b["lines"] = int(b.get("lines", 0)) + int(a.get("lines", 0))
             if a.get("aliases"):                 # names it was renamed from
                 b["aliases"] = list(dict.fromkeys(b.get("aliases", []) + a["aliases"]))
+            if a.get("portrait"):                # dst's own picture wins, else src's
+                if b.get("portrait"):
+                    from . import portraits
+                    portraits.delete(self.path.parent, a["portrait"])
+                else:
+                    b["portrait"] = a["portrait"]
+            if a.get("main_cast") is True and b.get("main_cast") is not True:
+                b["main_cast"] = True
             rules = self.game_fixups(game)
             if not any(r.get("find", "").lower() == src.lower() for r in rules):
                 rules.append({"find": src, "replace": dst, "whole_word": True,

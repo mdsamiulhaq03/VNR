@@ -33,7 +33,7 @@ class GamesMixin:
         if not hasattr(self, "lbl_setup_game"):
             return
         g = self.game
-        n = len([k for k in self.cfg.characters(g) if k != NARRATOR])
+        n = len([k for k in self.cfg.met_characters(g) if k != NARRATOR])
         lines = int((self.cfg.settings.games.get(g) or {}).get("lines", 0))
         new = not lines and not n
         self.lbl_setup_game.setText(f"{g}  (new)" if new else

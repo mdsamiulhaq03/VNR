@@ -209,14 +209,15 @@ class ChatHead(QWidget):
         self.update()
 
     def set_note(self, note: str):
-        """Why reading is held: shown in the pill (opened by itself so it's seen)."""
+        """Why reading is held: shown in the pill when the user opens it. The pill never
+        opens by itself (it would pop over the game on every skip / alt-tab); meanwhile
+        the bubble's tooltip and amber status dot carry the note."""
         if note == getattr(self, "_note", ""):
             return
         self._note = note
         self.pill.set_note(note)
         self._update_tip()
-        if note and self.isVisible() and not self.pill.isVisible():
-            self.pill.popup_beside(self.geometry())
+        self.update()
 
     def set_level(self, level: float):
         """Voice loudness (0..1, like Player.level). Drives the pulsing ring."""
@@ -403,7 +404,8 @@ class ChatHead(QWidget):
             p.restore()
 
         # Status dot: green reading, amber paused, grey stopped.
-        dot = theme.WARN if (self.paused and self.reading) else (
+        held = self.reading and (self.paused or getattr(self, "_note", ""))
+        dot = theme.WARN if held else (
             theme.OK if self.reading else theme.TEXT_3)
         d = 14
         r = QRectF(pad + s - d + 1, pad + s - d + 1, d, d)

@@ -18,7 +18,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QLi
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog,
                                QFileIconProvider, QFrame, QGridLayout, QHBoxLayout,
                                QHeaderView, QLabel, QListWidget, QListWidgetItem, QMenu,
-                               QPlainTextEdit, QScrollArea, QTableWidget,
+                               QPlainTextEdit, QPushButton, QScrollArea, QTableWidget,
                                QTableWidgetItem, QToolTip, QVBoxLayout, QWidget)
 
 from .. import covers
@@ -28,8 +28,9 @@ from ..game_scripts.detect import ENGINE_LABEL
 from ..playtime import (PlayLog, current_streak, fmt_duration, lines_per_hour,
                         milestone_states, milestones)
 from . import theme
-from .components import (Banner, ElidedLabel, EmptyState, FlowLayout, GridFlow, StatCard,
-                         button, icon_button, label, section)
+from .components import (Banner, ElidedLabel, EmptyState, FlowLayout, GridFlow,
+                         SegmentedControl, StatCard, button, chip, icon_button, label,
+                         section)
 
 SOURCE_LABEL = {"auto": "Automatic", "hook": "Game hook (live)", "files": "Script + OCR",
                 "ocr": "OCR"}
@@ -625,6 +626,550 @@ class _CoverRow(QWidget):
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 11, 11)
 
 
+# ---------------------------------------------------------- characters (photos)
+CAST_SORTS = [("lines", "Most lines"), ("name", "Name"), ("first", "First seen"),
+              ("last", "Last heard")]
+TILE_MIN = {"s": 96, "m": 132, "l": 180}       # photo-grid tile widths
+
+
+def _portrait(rec: dict) -> str | None:
+    from .characters_view import portrait_file
+    p = portrait_file(rec)
+    return str(p) if p else None
+
+
+def _pixmap(path: str | None) -> QPixmap | None:
+    """A portrait pixmap (shared with Avatar's cache), or None."""
+    if not path:
+        return None
+    from .components import Avatar
+    pix = Avatar._pix_cache.get(path)
+    if pix is None:
+        pix = QPixmap(path)
+        if pix.isNull():
+            return None
+        Avatar._pix_cache[path] = pix
+    return pix
+
+
+def _name_colour(rec: dict) -> QColor | None:
+    rgb = rec.get("name_colour")
+    if isinstance(rgb, (list, tuple)) and len(rgb) >= 3:
+        try:
+            return QColor(*(max(0, min(255, int(c))) for c in rgb[:3]))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _cast_order(chars: dict, key: str) -> list[str]:
+    def lines(n):
+        return int(chars[n].get("lines", 0))
+    if key == "name":
+        return sorted(chars, key=str.lower)
+    if key == "first":
+        return sorted(chars, key=lambda n: (chars[n].get("first_seen") or float("inf"),
+                                            n.lower()))
+    if key == "last":
+        return sorted(chars, key=lambda n: (-(chars[n].get("last_seen") or 0), -lines(n)))
+    return sorted(chars, key=lambda n: (-lines(n), n.lower()))
+
+
+class _PlayDot(QPushButton):
+    """A round ▶ over a photo: plays a sample line in the character's voice."""
+
+    def __init__(self, tip: str):
+        super().__init__()
+        self.setFixedSize(30, 30)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover, True)
+
+    def paintEvent(self, _e):                         # an accent disc with a white ▶
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.ACCENT_HOVER if self.underMouse() else theme.ACCENT))
+        p.drawEllipse(QRectF(self.rect()))
+        pm = theme.pixmap("play", "ON_ACCENT", 14)
+        p.drawPixmap((self.width() - 14) // 2 + 1, (self.height() - 14) // 2, pm)
+        if self.hasFocus():
+            from PySide6.QtGui import QPen
+            p.setPen(QPen(QColor(theme.TEXT), 1.5))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+
+
+class _CastTile(QWidget):
+    """A photo-grid tile: square portrait (or the initial on the character's colour),
+    then the name and "N lines · Voice". A click opens the character in Cast; hovering
+    shows ▶ (hear the voice)."""
+    clicked = Signal(str)
+    play = Signal(str)
+    TEXT_H = 50
+
+    def __init__(self, name: str, rec: dict, voice: str, main: bool):
+        super().__init__()
+        self.name, self.rec, self.voice, self.main = name, rec, voice, main
+        self.photo = _portrait(rec)
+        self._pix = _pixmap(self.photo)
+        self._hover = False
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(f"{name}, {int(rec.get('lines', 0))} lines, voice {voice}")
+        self.setToolTip(f"{name}: open in Cast")
+        self.btn = _PlayDot(f"Hear {name}'s voice")
+        self.btn.setParent(self)
+        self.btn.hide()
+        self.btn.clicked.connect(lambda: self.play.emit(self.name))
+
+    def has_image(self) -> bool:
+        return self._pix is not None
+
+    def hasHeightForWidth(self):                      # noqa: N802
+        return True
+
+    def heightForWidth(self, w):                      # noqa: N802
+        return w + self.TEXT_H
+
+    def sizeHint(self):                               # noqa: N802
+        return QSize(132, 132 + self.TEXT_H)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        w = self.width()
+        self.btn.move(w - self.btn.width() - 8, w - self.btn.height() - 8)
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.btn.show()
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        if not self.btn.hasFocus():
+            self.btn.hide()
+        self.update()
+        super().leaveEvent(e)
+
+    def focusInEvent(self, e):
+        self.btn.show()
+        super().focusInEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit(self.name)
+        super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.clicked.emit(self.name)
+            return
+        super().keyPressEvent(e)
+
+    def paintEvent(self, _e):
+        from PySide6.QtGui import QPen
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        w, h = self.width(), self.height()
+        rad = 10
+        card = QPainterPath()
+        card.addRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), rad, rad)
+        p.fillPath(card, QColor(theme.ELEVATED))
+        # photo (top square), clipped to the card's rounded top
+        p.save()
+        p.setClipPath(card)
+        sq = QRectF(0, 0, w, w)
+        if self._pix is not None:
+            src = self._pix
+            s = min(src.width(), src.height())
+            p.drawPixmap(sq.toRect(), src, QRectF((src.width() - s) / 2,
+                                                   (src.height() - s) / 2, s, s).toRect())
+        else:
+            base = QColor(theme.char_colour(self.rec))
+            top, bottom = QColor(base), QColor(base)
+            top.setAlpha(150)
+            bottom.setAlpha(70)
+            grad = QLinearGradient(0, 0, 0, w)
+            grad.setColorAt(0, top)
+            grad.setColorAt(1, bottom)
+            p.fillRect(sq, grad)
+            f = QFont(theme.SANS)
+            f.setPixelSize(max(18, int(w * 0.36)))
+            f.setWeight(QFont.DemiBold)
+            p.setFont(f)
+            p.setPen(QColor(theme.WHITE))
+            p.drawText(sq, Qt.AlignCenter, self.name.strip()[:1].upper() or "?")
+        p.restore()
+        # name + "N lines · voice"
+        pad = 10
+        f = QFont(theme.SANS)
+        f.setPixelSize(13)
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        p.setPen(_name_colour(self.rec) or QColor(theme.TEXT))
+        fm = p.fontMetrics()
+        name = ("★ " if self.main else "") + self.name
+        p.drawText(QRectF(pad, w + 7, w - 2 * pad, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                   fm.elidedText(name, Qt.ElideRight, int(w - 2 * pad)))
+        f.setPixelSize(12)
+        f.setWeight(QFont.Normal)
+        p.setFont(f)
+        p.setPen(QColor(theme.TEXT_2))
+        n = int(self.rec.get("lines", 0))
+        sub = f"{n:,} line{'s' if n != 1 else ''} · {self.voice}"
+        p.drawText(QRectF(pad, w + 26, w - 2 * pad, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(sub, Qt.ElideRight, int(w - 2 * pad)))
+        # border (accent while hovered / focused)
+        on = self._hover or self.hasFocus()
+        p.setPen(QPen(QColor(theme.ACCENT if on else theme.BORDER), 1.5 if on else 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(card)
+
+
+class _PortraitPop(QFrame):
+    """List view: a big portrait that appears beside a hovered row, with ▶."""
+    play = Signal(str)
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent, Qt.ToolTip | Qt.FramelessWindowHint)
+        self.setObjectName("popover")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.name = ""
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+        self.pic = _BigPortrait()
+        lay.addWidget(self.pic)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        txt = QVBoxLayout()
+        txt.setSpacing(0)
+        self.t_name = label("", "body")
+        self.t_voice = label("", "muted")
+        txt.addWidget(self.t_name)
+        txt.addWidget(self.t_voice)
+        row.addLayout(txt, 1)
+        self.btn = _PlayDot("Hear this voice")
+        self.btn.clicked.connect(lambda: self.play.emit(self.name))
+        row.addWidget(self.btn, 0, Qt.AlignVCenter)
+        lay.addLayout(row)
+
+    def show_for(self, name: str, rec: dict, voice: str, at):
+        self.name = name
+        self.pic.show_for(name, rec)
+        col = _name_colour(rec)
+        safe = name.replace("&", "&amp;").replace("<", "&lt;")
+        self.t_name.setTextFormat(Qt.RichText)
+        self.t_name.setText(f'<b><span style="color:{col.name()}">{safe}</span></b>' if col
+                            else f"<b>{safe}</b>")
+        self.t_voice.setText(voice)
+        self.btn.setToolTip(f"Hear {name}'s voice")
+        self.btn.setAccessibleName(f"Hear {name}'s voice")
+        self.adjustSize()
+        self.move(at)
+        self.show()
+
+
+class _BigPortrait(QWidget):
+    """160 px rounded square: the portrait, else the initial on the character's colour."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(160, 160)
+        self._pix, self._name, self._rec = None, "", {}
+
+    def show_for(self, name: str, rec: dict):
+        self._name, self._rec = name, rec
+        self._pix = _pixmap(_portrait(rec))
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(self.rect())
+        clip = QPainterPath()
+        clip.addRoundedRect(r, 8, 8)
+        p.setClipPath(clip)
+        if self._pix is not None:
+            src = self._pix
+            s = min(src.width(), src.height())
+            p.drawPixmap(self.rect(), src, QRectF((src.width() - s) / 2,
+                                                   (src.height() - s) / 2, s, s).toRect())
+            return
+        p.fillRect(r, QColor(theme.char_colour(self._rec)))
+        f = QFont(theme.SANS)
+        f.setPixelSize(56)
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        p.setPen(QColor(theme.WHITE))
+        p.drawText(r, Qt.AlignCenter, self._name.strip()[:1].upper() or "?")
+
+
+class _NameCell(QWidget):
+    """List view: avatar (portrait or initial) + the name, in the table's first column.
+    Mouse events pass through to the table (row click, hover)."""
+
+    def __init__(self, name: str, rec: dict, main: bool):
+        super().__init__()
+        from .components import Avatar
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setObjectName("transparent")
+        self.text = ("★ " if main else "") + name
+        self.colour = _name_colour(rec)
+        self.avatar = Avatar(name, 28)
+        self.avatar.set_image(_portrait(rec))
+        self.avatar.setParent(self)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.avatar.move(8, (self.height() - 28) // 2)
+
+    def paintEvent(self, _e):                         # the name, in its game colour
+        p = QPainter(self)
+        p.setFont(self.font())
+        p.setPen(self.colour or QColor(theme.TEXT))
+        x = 8 + 28 + 10
+        w = max(0, self.width() - x - 4)
+        p.drawText(QRectF(x, 0, w, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(self.text, Qt.ElideRight, w))
+
+
+class CastSection(QWidget):
+    """The game page's characters: a photo grid (default) or a list with small
+    avatars, with sort chips, "Spoken only" and an S / M / L tile size. The view and
+    size are remembered (settings); sort and filter last while the app runs."""
+    open_character = Signal(str)          # name: open it in Cast
+    play = Signal(str)                    # name: hear the voice
+
+    def __init__(self, cfg, chars: dict, voice_label: Callable[[str], str], state: dict):
+        super().__init__()
+        self.setObjectName("transparent")
+        self.cfg, self.chars, self.voice_of, self.state = cfg, chars, voice_label, state
+        state.setdefault("sort", "lines")
+        state.setdefault("spoken", False)
+        by_lines = _cast_order(chars, "lines")
+        self.main = {n for n in by_lines[:3] if int(chars[n].get("lines", 0))}
+        self.pop: _PortraitPop | None = None
+        self._hover_row = -1
+        self._hover_timer = QTimer(self, singleShot=True, interval=400,
+                                   timeout=self._show_pop)
+        self._hide_timer = QTimer(self, singleShot=True, interval=150,
+                                  timeout=self._maybe_hide_pop)
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(10)
+
+        # header: title · List / Grid · S M L
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        self.title = section("")
+        head.addWidget(self.title, 1)
+        self.size_seg = SegmentedControl([("s", "S"), ("m", "M"), ("l", "L")],
+                                         self.cfg.settings.games_cast_size
+                                         if self.cfg.settings.games_cast_size in TILE_MIN
+                                         else "m")
+        self.size_seg.setToolTip("Photo size")
+        self.size_seg.changed.connect(self._set_size)
+        head.addWidget(self.size_seg, 0, Qt.AlignVCenter)
+        self.view_seg = SegmentedControl([("grid", "Grid"), ("list", "List")],
+                                         "list" if self.cfg.settings.games_cast_view == "list"
+                                         else "grid")
+        self.view_seg.setToolTip("Show the characters as a photo grid or a list")
+        self.view_seg.changed.connect(self._set_view)
+        head.addWidget(self.view_seg, 0, Qt.AlignVCenter)
+        v.addLayout(head)
+
+        # chips: sort (one of) · Spoken only
+        chips = QHBoxLayout()
+        chips.setSpacing(6)
+        self.sort_chips: dict[str, QPushButton] = {}
+        for key, text in CAST_SORTS:
+            b = chip(text, checkable=True, tip=f"Sort by {text.lower()}")
+            b.setAutoExclusive(False)
+            b.clicked.connect(lambda _=False, k=key: self._set_sort(k))
+            chips.addWidget(b)
+            self.sort_chips[key] = b
+        chips.addSpacing(12)
+        silent = sum(1 for r in chars.values() if not int(r.get("lines", 0)))
+        self.spoken = chip("Spoken only", checkable=True,
+                           tip=f"Hide the {silent} character{'s' if silent != 1 else ''}"
+                               " who haven't spoken yet")
+        self.spoken.setChecked(bool(state["spoken"]))
+        self.spoken.clicked.connect(self._set_spoken)
+        chips.addWidget(self.spoken)
+        chips.addStretch(1)
+        v.addLayout(chips)
+
+        self.body = QVBoxLayout()
+        self.body.setContentsMargins(0, 0, 0, 0)
+        v.addLayout(self.body)
+        self.grid: GridFlow | None = None
+        self.table: QTableWidget | None = None
+        self._rebuild()
+
+    # ---- state
+    def view(self) -> str:
+        return self.view_seg.value()
+
+    def _set_view(self, key: str):
+        self.cfg.settings.games_cast_view = key
+        self.cfg.save()
+        self._rebuild()
+
+    def _set_size(self, key: str):
+        self.cfg.settings.games_cast_size = key
+        self.cfg.save()
+        self._rebuild()
+
+    def _set_sort(self, key: str):
+        self.state["sort"] = key
+        self._rebuild()
+
+    def _set_spoken(self, on: bool):
+        self.state["spoken"] = bool(on)
+        self._rebuild()
+
+    def shown(self) -> list[str]:
+        """The characters shown, in order."""
+        order = _cast_order(self.chars, self.state["sort"])
+        if self.state["spoken"]:
+            order = [n for n in order if int(self.chars[n].get("lines", 0))]
+        return order
+
+    # ---- build
+    def _rebuild(self):
+        self._hide_pop()
+        while self.body.count():
+            w = self.body.takeAt(0).widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+        self.grid = self.table = None
+        for k, b in self.sort_chips.items():
+            b.setChecked(k == self.state["sort"])
+        names = self.shown()
+        total = len(self.chars)
+        self.title.setText(f"Characters ({len(names)} of {total})" if len(names) != total
+                           else f"Characters ({total})")
+        grid = self.view() == "grid"
+        self.size_seg.setVisible(grid)
+        if not self.chars:
+            self.body.addWidget(label("No characters yet: they appear here as they speak.",
+                                      "muted"))
+        elif not names:
+            self.body.addWidget(label("No character has spoken yet. Turn off “Spoken only”"
+                                      " to see everyone.", "muted"))
+        elif grid:
+            self._build_grid(names)
+        else:
+            self._build_list(names)
+
+    def _build_grid(self, names: list[str]):
+        size = self.size_seg.value()
+        self.grid = GridFlow(TILE_MIN.get(size, 132), 10)
+        for n in names:
+            t = _CastTile(n, self.chars[n], self.voice_of(n), n in self.main)
+            t.clicked.connect(self.open_character)
+            t.play.connect(self.play)
+            self.grid.add(t)
+        self.body.addWidget(self.grid)
+
+    def _build_list(self, names: list[str]):
+        ct = _table(["Name", "Lines", "Voice", "First seen", "Last seen"])
+        ct.verticalHeader().setDefaultSectionSize(40)
+        for i, n in enumerate(names):
+            r = self.chars[n]
+            ct.insertRow(i)
+            name = _item("", n.lower())
+            name.setToolTip("")
+            name.setData(Qt.UserRole, n)
+            name.setData(Qt.AccessibleTextRole, n)
+            ct.setItem(i, 0, name)
+            n_lines = int(r.get("lines", 0))
+            ct.setItem(i, 1, _item(f"{n_lines:,}", n_lines))
+            voice = self.voice_of(n)
+            ct.setItem(i, 2, _item(voice, voice.lower()))
+            ct.setItem(i, 3, _item(_day(r.get("first_seen", 0)), r.get("first_seen", 0)))
+            ct.setItem(i, 4, _item(_day(r.get("last_seen", 0)), r.get("last_seen", 0)))
+            ct.setCellWidget(i, 0, _NameCell(n, r, n in self.main))
+        _fit_columns(ct, {1: 80, 2: 150, 3: 116, 4: 116})
+        ct.setSortingEnabled(True)
+        ct.horizontalHeader().setSortIndicatorShown(True)
+        col, order = {"lines": (1, Qt.DescendingOrder), "name": (0, Qt.AscendingOrder),
+                      "first": (3, Qt.AscendingOrder),
+                      "last": (4, Qt.DescendingOrder)}[self.state["sort"]]
+        ct.sortItems(col, order)
+        ct.cellClicked.connect(
+            lambda row, _c: self.open_character.emit(ct.item(row, 0).data(Qt.UserRole)))
+        ct.setCursor(Qt.PointingHandCursor)
+        ct.setMouseTracking(True)
+        ct.cellEntered.connect(self._row_entered)
+        ct.viewport().installEventFilter(self)
+        _fit(ct)
+        self.table = ct
+        self.body.addWidget(ct)
+
+    # ---- list hover: big portrait beside the row
+    def _row_entered(self, row: int, _col: int):
+        if row == self._hover_row and self.pop is not None and self.pop.isVisible():
+            return
+        self._hover_row = row
+        if self.pop is not None and self.pop.isVisible():
+            self._show_pop()                   # already showing: follow the mouse at once
+        else:
+            self._hover_timer.start()
+
+    def _show_pop(self):
+        t, row = self.table, self._hover_row
+        if t is None or row < 0 or row >= t.rowCount() or not t.isVisible():
+            return
+        n = t.item(row, 0).data(Qt.UserRole)
+        if self.pop is None:
+            self.pop = _PortraitPop(self)
+            self.pop.play.connect(self.play)
+            self.pop.installEventFilter(self)
+        rect = t.visualRect(t.model().index(row, 0))
+        at = t.viewport().mapToGlobal(rect.topLeft())
+        at.setX(t.viewport().mapToGlobal(rect.topRight()).x() - 120)
+        at.setY(at.y() - 20)
+        self.pop.show_for(n, self.chars[n], self.voice_of(n), at)
+
+    def _maybe_hide_pop(self):
+        from PySide6.QtGui import QCursor
+        pos = QCursor.pos()
+        if self.pop is not None and self.pop.isVisible() and \
+                self.pop.geometry().contains(pos):
+            return
+        if self.table is not None and self.table.viewport().rect().contains(
+                self.table.viewport().mapFromGlobal(pos)):
+            return
+        self._hide_pop()
+
+    def _hide_pop(self):
+        self._hover_timer.stop()
+        self._hover_row = -1
+        if self.pop is not None:
+            self.pop.hide()
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        if e.type() == QEvent.Leave:
+            self._hover_timer.stop()
+            self._hide_timer.start()
+        return False
+
+    def hideEvent(self, e):
+        self._hide_pop()
+        super().hideEvent(e)
+
+
 # --------------------------------------------------------------------- view
 class GamesView(QWidget):
     continue_requested = Signal(str)          # switch to this game and start reading
@@ -636,11 +1181,14 @@ class GamesView(QWidget):
     rename_requested = Signal(str)
     merge_requested = Signal(str)             # fold this game into another one
     cover_ready = Signal(str)                 # (from a worker) this game's cover was made
+    preview_requested = Signal(str, str)      # game, character: hear a sample line
 
     def __init__(self, cfg, log: PlayLog, voice_label: Callable[[str, str], str]):
         super().__init__()
         self.setObjectName("page")
         self.cfg, self.log, self.voice_label = cfg, log, voice_label
+        self._cast_state: dict = {}           # characters section: sort + "Spoken only"
+        self.cast: CastSection | None = None
         self.current: str | None = None
         self._notes_timer = QTimer(self, singleShot=True, interval=600,
                                    timeout=self._save_notes)
@@ -1016,36 +1564,12 @@ class GamesView(QWidget):
                 fl.addWidget(pill)
             v.addWidget(box)
 
-        # characters: sortable, a click opens the character in Cast
-        v.addWidget(section(f"Characters ({len(chars)})"))
-        ct = _table(["Name", "Lines", "Voice", "First seen", "Last seen"])
-        order = sorted(chars, key=lambda n: -int(chars[n].get("lines", 0)))
-        for i, n in enumerate(order):
-            r = chars[n]
-            ct.insertRow(i)
-            main = i < 3 and int(r.get("lines", 0))
-            name = _item(("★ " if main else "") + n, n.lower())
-            if main:
-                name.setToolTip(f"{n}: a main character (one of the three who speak most)")
-            if r.get("name_colour"):
-                name.setForeground(QColor(*r["name_colour"][:3]))
-            name.setData(Qt.UserRole, n)
-            ct.setItem(i, 0, name)
-            n_lines = int(r.get("lines", 0))
-            ct.setItem(i, 1, _item(f"{n_lines:,}", n_lines))
-            ct.setItem(i, 2, _item(self.voice_label(g, n), self.voice_label(g, n).lower()))
-            ct.setItem(i, 3, _item(_day(r.get("first_seen", 0)), r.get("first_seen", 0)))
-            ct.setItem(i, 4, _item(_day(r.get("last_seen", 0)), r.get("last_seen", 0)))
-        _fit_columns(ct, {1: 80, 2: 150, 3: 116, 4: 116})
-        ct.setSortingEnabled(True)
-        ct.horizontalHeader().setSortIndicatorShown(True)
-        ct.sortItems(1, Qt.DescendingOrder)          # most lines first
-        ct.cellClicked.connect(
-            lambda row, _c: self.character_requested.emit(g, ct.item(row, 0).data(Qt.UserRole)))
-        ct.setCursor(Qt.PointingHandCursor)
-        ct.setToolTip("Click a character to open it in Cast; click a column to sort")
-        _fit(ct)
-        v.addWidget(ct)
+        # characters: photo grid or list (a click opens the character in Cast)
+        self.cast = CastSection(self.cfg, chars, lambda n: self.voice_label(g, n),
+                                self._cast_state)
+        self.cast.open_character.connect(lambda n: self.character_requested.emit(g, n))
+        self.cast.play.connect(lambda n: self.preview_requested.emit(g, n))
+        v.addWidget(self.cast)
 
         # sessions
         ss = sorted(self.log.sessions(g), key=lambda s: -s.start)

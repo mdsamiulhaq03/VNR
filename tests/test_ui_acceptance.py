@@ -160,6 +160,32 @@ def test_transcript_is_chat_order_filters_and_highlights(win, app):  # noqa: F81
     win.queue.stop()
 
 
+def test_transcript_now_speaking_and_gender(win, app):  # noqa: F811
+    win.show()
+    win.tabs.setCurrentWidget(win.read_body)
+    t = win.transcript
+    t.resize(400, 200)
+    for i in range(60):
+        t.add("Mila" if i == 5 else "Aida", f"Line {i}.", "")
+    t.to_latest()
+    app.processEvents()
+    t.set_playing("Mila", "Line 5.")            # scrolled out of view: the pill shows
+    app.processEvents()
+    assert t.now.isVisible()
+    t.now.click()
+    app.processEvents()
+    assert t.currentItem().data(0x0100) == ("Mila", "Line 5.") and not t.now.isVisible()
+    # Male / Female from a line's menu
+    win.queue.stop()
+    win._line_action("gender:male", "Mila", "Line 5.")
+    assert win.cfg.character(win.game, "Mila")["gender"] == "male"
+    assert t.gender_of("Mila") == "male"
+    win._line_action("gender:female", "Mila", "Line 5.")
+    assert win.cfg.character(win.game, "Mila")["gender"] == "female"
+    win.queue.stop()
+    t.set_playing("", "")
+
+
 def test_reading_text_keeps_its_plain_value(win, app):  # noqa: F811
     win.lbl_text.setText("It is <quiet> & calm.")
     assert win.lbl_text.text() == "It is <quiet> & calm."
@@ -224,7 +250,7 @@ def test_voice_picker_keyboard_and_selection(win, app):  # noqa: F811
     from PySide6.QtGui import QKeyEvent
     from PySide6.QtCore import QEvent
     from app.ui.voice_picker import VoicePicker
-    rec = {"gender": "female", "preset": "f-scarlett"}
+    rec = {"gender": "female", "preset": "f-velvet"}
     played = []
     dlg = VoicePicker(win, "Aida", rec, win.cfg.settings.presets, {}, win.chars.sources,
                       played.append)
@@ -348,14 +374,65 @@ def test_games_character_click_opens_cast(win, app, tmp_path):  # noqa: F811
     app.processEvents()
     v = win.games_view
     v.show_game(g)
-    from PySide6.QtWidgets import QTableWidget
-    tables = v.scroll.widget().findChildren(QTableWidget)
-    chars = tables[0]
+    v.cast.view_seg.set_value("list", emit=True)
+    chars = v.cast.table
     asked = []
     v.character_requested.connect(lambda game, n: asked.append(n))
     row = next(r for r in range(chars.rowCount()) if chars.item(r, 0).data(0x0100) == "Mila")
     chars.cellClicked.emit(row, 0)
     assert asked == ["Mila"]
+    win.cfg.settings.games_cast_view = "grid"
+
+
+def test_games_cast_photo_grid(win, app, tmp_path):  # noqa: F811
+    from PIL import Image
+
+    from app import portraits
+    from app.ui import characters_view as cv
+    g = win.game
+    win.cfg.character(g, "Mila")["lines"] = 5
+    win.cfg.character(g, "Bob")["lines"] = 0
+    old_base = cv.PORTRAIT_BASE
+    cv.PORTRAIT_BASE = tmp_path
+    try:
+        win.cfg.character(g, "Mila")["portrait"] = portraits.save(
+            tmp_path, Image.new("RGB", (40, 60), (200, 50, 50)))
+        win.cfg.settings.games_cast_view = "grid"
+        win.games_view._cast_state.clear()
+        win.tabs.setCurrentWidget(win.games_view)
+        app.processEvents()
+        v = win.games_view
+        v.show_game(g)
+        cast = v.cast
+        assert cast.view() == "grid" and cast.table is None
+        tiles = {t.name: t for t in cast.grid.cards}
+        assert {"Mila", "Bob"} <= set(tiles)
+        assert tiles["Mila"].has_image() and not tiles["Bob"].has_image()
+        # a click opens Cast; ▶ plays the voice
+        opened, played = [], []
+        v.character_requested.connect(lambda game, n: opened.append(n))
+        v.preview_requested.connect(lambda game, n: played.append((game, n)))
+        tiles["Mila"].clicked.emit("Mila")
+        tiles["Mila"].btn.click()
+        assert opened == ["Mila"] and played == [(g, "Mila")]
+        # Spoken only hides the silent ones; Name sorts alphabetically
+        cast.spoken.click()
+        assert "Bob" not in [t.name for t in cast.grid.cards]
+        assert "of" in cast.title.text()
+        cast.spoken.click()
+        cast.sort_chips["name"].click()
+        names = [t.name for t in cast.grid.cards]
+        assert names == sorted(names, key=str.lower)
+        # size and view are remembered
+        cast.size_seg.set_value("l", emit=True)
+        assert win.cfg.settings.games_cast_size == "l"
+        cast.view_seg.set_value("list", emit=True)
+        assert win.cfg.settings.games_cast_view == "list" and cast.table is not None
+        assert not cast.size_seg.isVisibleTo(cast)
+    finally:
+        cv.PORTRAIT_BASE = old_base
+        win.cfg.settings.games_cast_view = "grid"
+        win.cfg.settings.games_cast_size = "m"
 
 
 # --------------------------------------------------------------- Settings page

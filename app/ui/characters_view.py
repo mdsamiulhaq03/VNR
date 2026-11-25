@@ -37,20 +37,45 @@ __all__ = ["Avatar", "CharactersView", "CharacterCard", "CUSTOM", "voice_value"]
 
 
 SPEEDS = (0.8, 0.9, 1.0, 1.1, 1.2, 1.3)
-FILTERS = [("all", "All"), ("female", "Female"), ("male", "Male"),
+FILTERS = [("all", "All"), ("male", "Male"), ("female", "Female"),
            ("unassigned", "Unassigned"), ("main", "Main")]
-MAIN_LINES = 20       # "Main characters": this many lines or more (like voice prep)
+GENDER_GROUPS = ("male", "female", "unassigned")
+
+
+def in_main(rec: dict) -> bool:
+    """In the Main characters group: only when the user put them there (never automatic;
+    the 20+-line voice prep is separate, see voices.in_main_cast)."""
+    return rec.get("main_cast") is True
+
+
+def gender_group(rec: dict) -> str:
+    """Exactly one of male / female / unassigned (a guessed gender counts)."""
+    g = rec.get("gender", "unknown")
+    return g if g in ("male", "female") else "unassigned"
 
 
 def matches_filter(key: str, name: str, rec: dict) -> bool:
-    if key in ("female", "male"):
-        return rec.get("gender") == key
-    if key == "unassigned":          # nobody chose their voice or gender yet
-        return rec.get("gender", "unknown") == "unknown" or not (
-            rec.get("preset") or rec.get("voice_override"))
+    if key in GENDER_GROUPS:
+        return gender_group(rec) == key
     if key == "main":
-        return name != NARRATOR and int(rec.get("lines", 0)) >= MAIN_LINES
+        return in_main(rec)
     return True
+
+
+PORTRAIT_BASE = None      # the settings folder (set by the main window): portraits live there
+
+
+def portrait_file(rec: dict):
+    """The character's portrait file, or None (no portrait: the initial is shown)."""
+    if PORTRAIT_BASE is None or not rec.get("portrait"):
+        return None
+    from .. import portraits
+    return portraits.path(PORTRAIT_BASE, rec["portrait"])
+
+
+def filter_counts(chars: dict[str, dict]) -> dict[str, int]:
+    return {k: sum(1 for n, r in chars.items() if matches_filter(k, n, r))
+            for k, _t in FILTERS}
 
 
 VOLUMES = (0.5, 0.7, 0.85, 1.0, 1.15, 1.3, 1.5)
@@ -63,10 +88,13 @@ def _day(ts: float) -> str:
 
 def ring_meaning(rec: dict) -> str:
     """What the ring colour around an avatar means (its tooltip)."""
+    g = rec.get("gender", "")
+    guessed = ("\nGender guessed from the name: right-click to move it" if
+               rec.get("gender_auto", True) and g in ("female", "male") else "")
     if isinstance(rec.get("name_colour"), (list, tuple)):
-        return "Ring: this character's name colour in the game"
+        return "Ring: this character's name colour in the game" + guessed
     return {"female": "Ring: female voice", "male": "Ring: male voice"}.get(
-        rec.get("gender", ""), "Ring: gender not set yet")
+        g, "Ring: gender not set yet") + guessed
 
 
 def voice_value(rec: dict) -> str:
@@ -103,6 +131,10 @@ class CharacterCard(QWidget):
     preview_moods = Signal(str)
     menu = Signal(str, object)           # name, global position
     retry = Signal(str)                  # name: try making the voice again
+    main_toggled = Signal(str)           # name: into / out of the Main characters group
+    # name, action, payload: ("grab", None) from the game screen, ("bytes", png/jpg…),
+    # ("file", path) a chosen / dropped file, ("clear", None). Portraits are optional.
+    portrait = Signal(str, str, object)
 
     def __init__(self, name: str, rec: dict, presets: dict[str, dict] | None = None):
         super().__init__()
@@ -117,7 +149,13 @@ class CharacterCard(QWidget):
         top = QHBoxLayout()
         top.setSpacing(16)
         self.avatar = Avatar(name, 64)
+        self.avatar.setCursor(Qt.PointingHandCursor)
+        self.avatar.mousePressEvent = lambda e: (
+            self._portrait_menu() if e.button() == Qt.LeftButton else None)
         top.addWidget(self.avatar, 0, Qt.AlignTop)
+        # Portrait (optional): drop a picture anywhere on the card, or Ctrl+V on the Cast
+        # page (CharactersView pastes to the shown card).
+        self.setAcceptDrops(True)
         info = QVBoxLayout()
         info.setSpacing(3)
         self.lbl_name = ElidedLabel("Narrator" if name == NARRATOR else name, "pageTitle")
@@ -133,7 +171,10 @@ class CharacterCard(QWidget):
                                     "mood voices are made first)",
                                 slot=lambda: self.preview_moods.emit(self.name))
         top.addWidget(self.btn_moods)
-        b_more = icon_button("ellipsis", "Rename, merge or delete")
+        self.btn_main = button("Main", "star", checkable=True,
+                               slot=lambda: self.main_toggled.emit(self.name))
+        top.addWidget(self.btn_main)
+        b_more = icon_button("ellipsis", "Move, rename, merge or delete")
         b_more.clicked.connect(lambda: self.menu.emit(
             self.name, b_more.mapToGlobal(b_more.rect().bottomLeft())))
         top.addWidget(b_more)
@@ -192,6 +233,22 @@ class CharacterCard(QWidget):
                             tip="All voices, grouped by kind and who they suit",
                             slot=lambda: self.pick_voice.emit(self.name)), 0, Qt.AlignTop)
         voice_v.addWidget(self.voice_box)
+        # Two important characters with the same voice: say so, offer another voice.
+        self.clash_box = QFrame()
+        self.clash_box.setObjectName("card")
+        cb = QHBoxLayout(self.clash_box)
+        cb.setContentsMargins(14, 8, 10, 8)
+        cb.setSpacing(8)
+        from .components import IconLabel
+        cb.addWidget(IconLabel("triangle-alert", "WARN", 16), 0, Qt.AlignVCenter)
+        self.lbl_clash = label("", "muted", wrap=True)
+        self.lbl_clash.setTextFormat(Qt.RichText)
+        cb.addWidget(self.lbl_clash, 1)
+        cb.addWidget(button("Give a different voice", "sparkles", "ghost",
+                            tip="Pick another voice that suits this character",
+                            slot=lambda: self.reroll.emit(self.name)), 0, Qt.AlignVCenter)
+        self.clash_box.hide()
+        voice_v.addWidget(self.clash_box)
         self.cb_role = role_combo(rec.get("role", ""))
         self.cb_role.setMaximumWidth(420)
         self.cb_role.setToolTip("Who this character is: the voice picker suggests voices "
@@ -320,6 +377,96 @@ class CharacterCard(QWidget):
         self._loading = False
         self.update_rec(rec, {})
 
+    def set_clash(self, others: list[str], lines: dict[str, int] | None = None):
+        """others: important characters with the same voice ([] hides the warning)."""
+        self.clash_box.setVisible(bool(others))
+        if not others:
+            return
+        import html
+        lines = lines or {}
+
+        def who(n):
+            k = lines.get(n, 0)
+            return f"<b>{html.escape(n)}</b> ({k:,} line{'s' if k != 1 else ''})"
+        shown = ", ".join(who(n) for n in others[:3]) + (
+            f" and {len(others) - 3} more" if len(others) > 3 else "")
+        self.lbl_clash.setText(f"Same voice as {shown}")
+
+    # ---- portrait (optional) ----
+    def _portrait_menu(self):
+        from PySide6.QtWidgets import QMenu
+        has = self.avatar.has_image()
+        m = QMenu(self)
+        m.addAction(theme.icon("crosshair", "TEXT_2", active="ON_ACCENT"),
+                    "Grab from the game screen…",
+                    lambda: self.portrait.emit(self.name, "grab", None))
+        m.addAction(theme.icon("clipboard-paste", "TEXT_2", active="ON_ACCENT"),
+                    "Paste picture\tCtrl+V", self.paste_portrait)
+        m.addAction(theme.icon("folder-open", "TEXT_2", active="ON_ACCENT"),
+                    "Choose a file…", self._choose_portrait)
+        if has:
+            m.addSeparator()
+            m.addAction(theme.icon("eraser", "TEXT_2", active="ON_ACCENT"),
+                        "Remove portrait (back to the initial)",
+                        lambda: self.portrait.emit(self.name, "clear", None))
+        m.exec(self.avatar.mapToGlobal(self.avatar.rect().bottomLeft()))
+
+    def _choose_portrait(self):
+        from PySide6.QtWidgets import QFileDialog
+        f, _ = QFileDialog.getOpenFileName(
+            self, f"Portrait for {self.name}", "",
+            "Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.gif)")
+        if f:
+            self.portrait.emit(self.name, "file", f)
+
+    @staticmethod
+    def _image_bytes(img) -> bytes:
+        """A QImage as PNG bytes."""
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        buf.open(QIODevice.WriteOnly)
+        img.save(buf, "PNG")
+        buf.close()
+        return bytes(ba.data())
+
+    def _from_mime(self, md) -> tuple[str, object] | None:
+        """("file", path) or ("bytes", png) from dropped / pasted data, else None."""
+        from .. import portraits
+        if md.hasUrls():
+            for u in md.urls():
+                f = u.toLocalFile()
+                if f and portraits.is_image_file(f):
+                    return "file", f
+        if md.hasImage():
+            img = md.imageData()
+            if img is not None and not img.isNull():
+                return "bytes", self._image_bytes(img)
+        return None
+
+    def paste_portrait(self):
+        from PySide6.QtGui import QGuiApplication
+        got = self._from_mime(QGuiApplication.clipboard().mimeData())
+        if got:
+            self.portrait.emit(self.name, *got)
+        else:
+            self.portrait.emit(self.name, "none", None)       # "no picture to paste"
+
+    def dragEnterEvent(self, e):
+        md = e.mimeData()
+        from .. import portraits
+        if md.hasImage() or any(portraits.is_image_file(u.toLocalFile())
+                                for u in md.urls() if u.isLocalFile()):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        got = self._from_mime(e.mimeData())
+        if got:
+            e.acceptProposedAction()
+            self.portrait.emit(self.name, *got)
+
     def _pick_colour(self):
         from PySide6.QtGui import QColor
         from PySide6.QtWidgets import QColorDialog
@@ -356,9 +503,18 @@ class CharacterCard(QWidget):
         self._loading = True
         g = rec.get("gender", "unknown")
         self.gbtn.get(g, self.gbtn["unknown"]).setChecked(True)
+        on = in_main(rec)
+        self.btn_main.setChecked(on)
+        self.btn_main.setText("In Main" if on else "Main")
+        self.btn_main.setIcon(theme.icon("star", "ACCENT" if on else "TEXT", 16))
+        self.btn_main.setToolTip("In your Main characters (click to take out)" if on else
+                                 "Add to your Main characters (their voice is made ahead)")
         ring = "" if self.name == NARRATOR else theme.char_colour(rec)
         self.avatar.set_name(self.name, 64, ring)
-        self.avatar.setToolTip(ring_meaning(rec) if self.name != NARRATOR else "The narrator")
+        self.avatar.set_image(portrait_file(rec))
+        self.avatar.setToolTip((ring_meaning(rec) if self.name != NARRATOR else "The narrator")
+                               + "\nPortrait (optional): click, drop a picture on this card, "
+                                 "or press Ctrl+V")
         j = self.cb_role.findData(rec.get("role", "")) if rec.get("role") else 0
         self.cb_role.setCurrentIndex(max(0, j))
         k = self.cb_speed.findData(float(rec.get("speed") or 1.0))
@@ -496,6 +652,8 @@ class CharactersView(QWidget):
     merge_tagged = Signal()              # merge "X (thinking)" records into X
     retry = Signal(str)                  # name: make the voice again
     card_built = Signal(str)             # a card was built (lazily): give it its state
+    main_toggled = Signal(str)           # name: into / out of Main characters
+    portrait = Signal(str, str, object)  # see CharacterCard.portrait
 
     def __init__(self, group: str = "voice"):
         super().__init__()
@@ -514,6 +672,22 @@ class CharactersView(QWidget):
         self.group = group
         self._chars: dict[str, dict] = {}
         self._designs: dict[str, dict] = {}
+        # Ctrl+V anywhere on the Cast page: the picture becomes the shown character's
+        # portrait (the search box keeps its own paste).
+        from PySide6.QtGui import QKeySequence, QShortcut
+        sc = QShortcut(QKeySequence.Paste, self)
+        sc.setContext(Qt.WidgetWithChildrenShortcut)
+        sc.activated.connect(self._paste)
+
+    def _paste(self):
+        from PySide6.QtWidgets import QApplication
+        if QApplication.focusWidget() is self.md.search:
+            self.md.search.paste()
+            return
+        name = self.md.current()
+        card = self.cards.built(name) if name is not None else None
+        if card is not None:
+            card.paste_portrait()
 
     @staticmethod
     def _legend() -> QWidget:
@@ -557,10 +731,45 @@ class CharactersView(QWidget):
     filter_key = "all"
 
     def set_filter(self, key: str):
-        """Filter chips: all / female / male / unassigned / main."""
+        """Filter chips: all / male / female / unassigned / main."""
         self.filter_key = key
-        self.md.key_filter = None if key == "all" else             (lambda name: matches_filter(key, name, self._chars.get(name) or {}))
+        if hasattr(self, "chips") and self.chips.value() != key:
+            self.chips.set_value(key)
+        self.md.key_filter = None if key == "all" else \
+            (lambda name: matches_filter(key, name, self._chars.get(name) or {}))
         self.md.refilter()
+
+    def update_counts(self):
+        """The chips say how many are in each group ("Male 14")."""
+        if not hasattr(self, "chips"):
+            return
+        counts = filter_counts(self._chars)
+        for key, text in FILTERS:
+            self.chips.set_text(key, f"{text}  {counts[key]}" if self._chars else text)
+
+    _clashes: dict[str, list[str]] = {}
+
+    def _lines(self) -> dict[str, int]:
+        return {n: int(r.get("lines", 0) or 0) for n, r in self._chars.items()}
+
+    def _update_clashes(self, skip: str = "") -> None:
+        """Recompute who shares a voice; rows and cards whose warning changed follow
+        (skip: a row being rebuilt anyway)."""
+        new = voices.clashes(self._chars)
+        old, self._clashes = self._clashes, new
+        lines = None
+        for n in set(old) | set(new):
+            if old.get(n) == new.get(n) or n not in self.cards:
+                continue
+            if n != skip:
+                self.md.set_row(n, self._row(n, self._chars[n], self._designs.get(n, {})))
+            card = self.cards.built(n)
+            if card is not None:
+                lines = lines or self._lines()
+                card.set_clash(new.get(n, []), lines)
+
+    def clash_count(self) -> int:
+        return len(self._clashes)
 
     def _update_merge_button(self):
         if not hasattr(self, "b_merge_tags"):
@@ -609,6 +818,7 @@ class CharactersView(QWidget):
     def _row(self, name: str, rec: dict, design: dict) -> QWidget:
         av = Avatar(name, 30)
         av.set_name(name, 30, "" if name == NARRATOR else theme.char_colour(rec))
+        av.set_image(portrait_file(rec))
         ov = rec.get("voice_override", "")
         voice = ("Windows voice" if ov.startswith("sapi:") else "VoiceStudio voice"
                  if ov.startswith("vs:") else (design.get("label") if rec.get("preset")
@@ -619,6 +829,21 @@ class CharactersView(QWidget):
         n_lines = int(rec.get("lines", 0))
         row = ListRow("Narrator" if name == NARRATOR else name, voice or "",
                       f"{n_lines:,}", av)
+        same = self._clashes.get(name)
+        if same:
+            warn = QLabel()
+            warn.setPixmap(theme.icon("triangle-alert", "WARN", 12).pixmap(12, 12))
+            warn.setToolTip("Same voice as " + ", ".join(same))
+            row.trail.addWidget(warn)
+        if in_main(rec):
+            star = QLabel()
+            star.setPixmap(theme.icon("star", "ACCENT", 12).pixmap(12, 12))
+            star.setToolTip("In your Main characters")
+            row.trail.addWidget(star)
+        # Right-click: move to a group, Main, rename, merge, delete.
+        row.setContextMenuPolicy(Qt.CustomContextMenu)
+        row.customContextMenuRequested.connect(
+            lambda p, r=row, n=name: self.menu.emit(n, r.mapToGlobal(p)))
         # Hear the voice without opening the card (shown on hover / keyboard focus).
         who = "the narrator" if name == NARRATOR else name
         b = icon_button("play", f"Hear {who}", lambda _=False, n=name: self.preview.emit(n),
@@ -635,6 +860,7 @@ class CharactersView(QWidget):
         self.md.clear_all()
         self.cards.clear()
         self._latest.clear()
+        self._clashes = voices.clashes(chars)
         names = list(chars)
         lines = lambda n: -int(chars[n].get("lines", 0))      # noqa: E731
         if self.group == "name":
@@ -656,6 +882,7 @@ class CharactersView(QWidget):
                     self.md.add_header(gname)
                     last = gname
             self._add(name, chars[name], designs.get(name, {}))
+        self.update_counts()
         if keep in self.cards:
             self.md.select(keep)
         elif names:                         # never an empty detail pane
@@ -671,6 +898,7 @@ class CharactersView(QWidget):
         design = self._designs.get(name, {})
         card = CharacterCard(name, rec, self.presets)
         card.update_rec(rec, design)
+        card.set_clash(self._clashes.get(name, []), self._lines())
         card.changed.connect(self.changed.emit)
         card.voice_chosen.connect(self.voice_chosen.emit)
         card.pick_voice.connect(self.pick_voice.emit)
@@ -681,6 +909,8 @@ class CharactersView(QWidget):
         card.preview_moods.connect(self.preview_moods.emit)
         card.menu.connect(self.menu.emit)
         card.retry.connect(self.retry.emit)
+        card.main_toggled.connect(self.main_toggled.emit)
+        card.portrait.connect(self.portrait.emit)
         card.set_emotion_master(self.emotion_master)
         self.cards._store(name, card)
         self.card_built.emit(name)
@@ -694,17 +924,21 @@ class CharactersView(QWidget):
             card.set_emotion_master(on)
 
     def ensure(self, name: str, rec: dict, design: dict):
-        self._chars.setdefault(name, rec)
+        self._chars[name] = rec                      # the latest (groups and counts use it)
         self._designs[name] = design
         self._latest[name] = rec                     # what a card built later must show
         self._update_merge_button()
+        self.update_counts()
         if name in self.cards:
+            self._update_clashes(skip=name)
             card = self.cards.built(name)
             if card is not None:                     # not built yet: it'll be built fresh
                 card.update_rec(rec, design)
+                card.set_clash(self._clashes.get(name, []), self._lines())
             self.md.set_row(name, self._row(name, rec, design))
             return
         self._add(name, rec, design)
+        self._update_clashes(skip=name)
 
     def select(self, name: str):
         self.md.select(name)

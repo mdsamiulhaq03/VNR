@@ -1,6 +1,7 @@
 """Play time and per-game history (Games tab).
 
-PlayClock counts seconds only while reading is on AND the game is in front.
+PlayClock counts seconds only while voices are spoken (plus the short pause
+before the next one), with reading on and the game in front.
 PlayLog keeps sessions, script lines seen, notes and hidden state per game in
 playlog.json next to settings.json (saved every 30 s and when a session ends).
 """
@@ -315,10 +316,14 @@ def fmt_duration(seconds: float, short: bool = False) -> str:
 
 
 class PlayClock:
-    """Counts play time for one session. tick(now, counting) is called often (every
-    250 ms); only time while `counting` is True is added."""
+    """Counts play time for one session. tick(now, counting, speaking) is called often
+    (every 250 ms); time is added only while `counting` is True (reading on, game in
+    front, voice not paused) AND a voice is playing or ended at most GAP seconds ago
+    (reading it, clicking on). A long break, a menu or skipping (no voice) stops it;
+    the next voice starts it again. Nothing counts before the session's first voice."""
 
     MAX_STEP = 5.0                    # never add more than this per tick (sleep, hangs)
+    GAP = 15.0                        # after a voice ends, keep counting this long
 
     def __init__(self, log: PlayLog, game: str, now: float | None = None):
         self.log, self.game = log, game
@@ -326,8 +331,18 @@ class PlayClock:
         self._last: float | None = None
         self.counting = False
         self._last_put = 0.0
+        self.last_voice: float | None = None   # last tick a voice was playing
+        self._speaking = False
+        self.idle = True
 
-    def tick(self, now: float, counting: bool) -> None:
+    def tick(self, now: float, counting: bool, speaking: bool | None = None) -> None:
+        """speaking: a voice is playing now (None = as on the last tick)."""
+        if speaking is not None:
+            self._speaking = speaking
+        if self._speaking:
+            self.last_voice = now
+        self.idle = self.last_voice is None or now - self.last_voice > self.GAP
+        counting = counting and not self.idle
         if counting and self.counting and self._last is not None:
             step = max(0.0, min(self.MAX_STEP, now - self._last))
             self.session.seconds += step
@@ -337,7 +352,8 @@ class PlayClock:
         if now - self._last_put >= 30:
             self.flush(now)
 
-    def line(self, text: str, source: str, new_char: bool = False, fixed: bool = False):
+    def line(self, text: str, source: str, new_char: bool = False, fixed: bool = False,
+             now: float | None = None):
         s = self.session
         s.lines += 1
         s.words += len(text.split())

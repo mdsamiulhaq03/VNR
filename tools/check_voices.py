@@ -2,7 +2,7 @@
 
 Each preset says the same line with its voice design; for every voice we measure the
 pitch (median f0), a timbre fingerprint (average log spectrum in 32 bands) and the
-speaking rate. Two voices of one category that are close on all three are reported.
+speaking rate. Every two voices of the same gender that are close on all three are reported.
 
     python tools/check_voices.py            # all categories
     python tools/check_voices.py shy flirty # only these
@@ -27,11 +27,30 @@ TIMBRE_CLOSE = 0.01  # cosine distance of the spectra (all voices are within ~0.
 RATE_CLOSE = 0.08    # relative difference of the durations
 
 
-def measure(p: dict, session: requests.Session) -> dict:
-    body = {"model": "tts-1", "input": LINE, "voice": "default", "response_format": "wav",
-            "instruct": voices.instruct(p), "seed": int(p["seed"]), "language": "en",
+def _speak(p: dict, session: requests.Session) -> bytes:
+    """The voice saying LINE: a designed voice from its design, a real-voice one from a
+    temporary clone of its recording (deleted afterwards)."""
+    ref = presets.active_ref(p)
+    body = {"model": "tts-1", "input": LINE, "response_format": "wav", "language": "en",
             "num_step": 24}
-    wav = session.post(URL, json=body, timeout=120).content
+    if ref:
+        path = Path(presets.assets_dir()) / ref["file"][6:]
+        r = session.post(URL.replace("/v1/audio/speech", "/profiles"),
+                         data={"name": "VNR-CHECK", "kind": "clone", "ref_text": ref["text"],
+                               "language": "English"},
+                         files={"ref_audio": ("r.wav", path.read_bytes(), "audio/wav")},
+                         timeout=120)
+        pid = r.json()["id"]
+        try:
+            return session.post(URL, json={**body, "voice": pid}, timeout=180).content
+        finally:
+            session.delete(URL.replace("/v1/audio/speech", f"/profiles/{pid}"), timeout=30)
+    body.update({"voice": "default", "instruct": voices.instruct(p), "seed": int(p["seed"])})
+    return session.post(URL, json=body, timeout=180).content
+
+
+def measure(p: dict, session: requests.Session) -> dict:
+    wav = _speak(p, session)
     a = audio_qa.analyse(wav)
     x, sr = sf.read(io.BytesIO(wav), dtype="float32")
     x = x if x.ndim == 1 else x.mean(axis=1)
@@ -49,28 +68,28 @@ def cos_dist(a, b) -> float:
 
 
 def main(only: list[str]) -> int:
+    """Every voice against every other voice of the same gender (a cast mixes groups)."""
     s = requests.Session()
-    ps = presets.defaults()
-    cats = only or [c["key"] for c in presets.CATEGORIES]
+    ps = [p for p in presets.defaults()
+          if not only or presets.category_of(p) in only or p["id"] in only]
+    m = {}
+    for p in ps:
+        m[p["id"]] = r = measure(p, s)
+        print(f"  {p['name']:<20} f0 {r['f0']:6.1f} Hz   {r['dur']:4.1f} s   "
+              f"{'REAL ' if presets.active_ref(p) else ''}{voices.instruct(p)}", flush=True)
     problems = 0
-    for cat in cats:
-        items = [p for p in ps if presets.category_of(p) == cat]
-        m = {p["id"]: measure(p, s) for p in items}
-        print(f"\n{presets.CATEGORY[cat]['title']}")
-        for p in items:
-            r = m[p["id"]]
-            print(f"  {p['name']:<10} f0 {r['f0']:6.1f} Hz   {r['dur']:4.1f} s   "
-                  f"{voices.instruct(p)}")
-        for i, a in enumerate(items):
-            for b in items[i + 1:]:
-                ra, rb = m[a["id"]], m[b["id"]]
-                df0 = abs(ra["f0"] - rb["f0"])
-                dt = cos_dist(ra["timbre"], rb["timbre"])
-                dr = abs(ra["dur"] - rb["dur"]) / max(ra["dur"], rb["dur"])
-                if df0 < F0_CLOSE and dt < TIMBRE_CLOSE and dr < RATE_CLOSE:
-                    problems += 1
-                    print(f"  !! {a['name']} and {b['name']} sound alike "
-                          f"(pitch {df0:.0f} Hz apart, timbre {dt:.3f}, rate {dr:.2f})")
+    for i, a in enumerate(ps):
+        for b in ps[i + 1:]:
+            if a["gender"] != b["gender"]:
+                continue
+            ra, rb = m[a["id"]], m[b["id"]]
+            df0 = abs(ra["f0"] - rb["f0"])
+            dt = cos_dist(ra["timbre"], rb["timbre"])
+            dr = abs(ra["dur"] - rb["dur"]) / max(ra["dur"], rb["dur"])
+            if df0 < F0_CLOSE and dt < TIMBRE_CLOSE and dr < RATE_CLOSE:
+                problems += 1
+                print(f"  !! {a['id']} and {b['id']} sound alike "
+                      f"(pitch {df0:.0f} Hz apart, timbre {dt:.3f}, rate {dr:.2f})")
     print(f"\n{problems} pair(s) too alike")
     return 1 if problems else 0
 

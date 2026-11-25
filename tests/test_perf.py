@@ -387,7 +387,7 @@ def test_quality_or_model_change_never_reuses_old_audio():
         e.num_step = 6                                    # Quality: Instant
         q._synth(e, "v", {}, "Same line.", 1.0)
         assert len(s.order) == 2
-        e.model = "cosyvoice3"
+        e.model = "omnivoice-hq"
         q._synth(e, "v", {}, "Same line.", 1.0)
         assert len(s.order) == 3
         assert q.stats["prefetch_made"] == 3 and q.stats["prefetch_hit"] == 1

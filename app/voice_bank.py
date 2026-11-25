@@ -8,17 +8,20 @@ voice can change from one sentence to the next. Instead, for each design we:
 and every line is then spoken with that clone, which keeps the voice identical.
 
 A preset's *vibe* picks the reference script (a clone copies the delivery of its reference,
-so a sultry script gives a sultry voice). Emotional *variants* (seductive, aroused, whisper,
+so a sultry script gives a sultry voice). A voice with a real recording (the user's own take,
+or a bundled sample) is cloned straight from that recording instead. Emotional *variants* (seductive, aroused, whisper,
 happy, sad, angry) are clones made from the same voice reading a script in that mood; they
 are made in the background the first time a line needs them.
 """
 from __future__ import annotations
 
 import contextlib
+from pathlib import Path
 import threading
 from typing import Callable
 
 from . import audio_qa, voices
+from .ref_scripts import REF_SCRIPTS
 from .config import Config
 from .tts.base import TTSError
 from .tts.voicestudio import VoiceStudioEngine, is_temporary
@@ -26,60 +29,17 @@ from .tts.voicestudio import VoiceStudioEngine, is_temporary
 PREFIX = "VNR - "
 REF_TEXT = ("Hello there. This is my natural speaking voice, calm and clear. "
             "I like quiet mornings, warm tea, and long walks by the river.")
-# vibe -> (reference script, reference speed)
-VIBE_SCRIPTS: dict[str, tuple[str, float]] = {
-    "": (REF_TEXT, 1.0),
-    "sultry": ("Mmm, hello there. Come a little closer… I don't bite. Well, not unless you "
-               "ask me nicely.", 0.9),
-    "flirty": ("Oh, hey you. Were you staring at me just now? Hehe… it's okay. I kind of "
-               "liked it.", 1.0),
-    "sweet": ("Welcome home! I missed you so much today. Come here, let me give you a big "
-              "hug.", 1.0),
-    "breathy": ("Shh… close your eyes. Just listen to my voice… and relax for me. "
-                "Everything is going to feel so good.", 0.9),
-    "dominant": ("Look at me. Good. Now, you're going to do exactly what I say… aren't "
-                 "you? I thought so.", 0.9),
-    "charming": ("Hey… you look beautiful tonight. Stay a while. I want to hear everything "
-                 "about you.", 0.9),
-    "shy": ("Um… hi. Sorry, I didn't mean to stare. I just… I wanted to say thank you, "
-            "for earlier. That's all.", 0.95),
-    "energetic": ("Okay, let's go! Today is going to be awesome. Come on, keep up, we've "
-                  "got so much to do!", 1.0),
-    "cool": ("Good evening. Everything is ready, as you asked. Let me know if you need "
-             "anything else.", 0.95),
-    "narrator": ("The rain had stopped by the time she reached the old station. The town "
-                 "was quiet, and the lights were still on.", 0.95),
-    "rough": ("Yo, what's up? Man, you look like you just woke up. Come on, the game's "
-              "about to start!", 1.0),
-    # The casting-studio personalities (app/presets.py): the clone copies the delivery
-    # of its reference clip, so each script is written the way that woman talks.
-    "romantic": ("I've waited all day just to hold you like this. Stay with me tonight… "
-                 "I don't want this moment to end.", 0.95),
-    "caring": ("There, there. You worked so hard today. Sit down, rest a little, and let "
-               "me take care of everything.", 0.92),
-    "teasing": ("Oh? You're blushing again. That's so cute. Should I keep going, or are "
-                "you going to beg me to stop? Hehe.", 1.0),
-    "onee": ("My, my. Look at you, trying so hard. Come here, let your big sister show you "
-             "how it's done, okay?", 0.95),
-    "elegant": ("Good evening. Thank you for coming. Please, make yourself comfortable; "
-                "the night is still young.", 0.92),
-    "noble": ("You stand before the house of Ravensworth. Kneel, and perhaps I shall "
-              "forgive your insolence. Perhaps.", 0.9),
-    "kuudere": ("I see. You came back. It doesn't matter to me either way. …But you can "
-                "stay, if you want.", 0.92),
-    "tsundere": ("I-it's not like I waited for you or anything! I just happened to be "
-                 "here. Idiot. …Thanks for coming.", 1.05),
-    "mysterious": ("You've been looking for me, haven't you? Everyone does, eventually. "
-                   "The question is… what will you give?", 0.88),
-    "villainess": ("Did you truly believe you could stop me? How adorable. Kneel, little "
-                   "hero, and watch everything you love fall.", 0.92),
-    "tomboy": ("Hey, slowpoke! Race you to the gate. Loser buys dinner, deal? Come on, "
-               "don't just stand there!", 1.05),
-    "jealous": ("Who was that girl you were talking to? You're mine, you know that, "
-                "right? …Promise me you'll only look at me.", 0.97),
-    "dramatic": ("Oh, cruel fate! Must every night end in heartbreak? No… I refuse! I "
-                 "shall love you until the stars burn out!", 1.0),
-}
+# vibe -> (reference script, reference speed). Each built-in voice's vibe is its own id and
+# its script is take 1 of its reference script (app/ref_scripts.py), written in that
+# character's delivery: the clone copies that delivery into every line. Read at normal
+# speed (the voice's own speed is applied to every line it speaks).
+def _design_ref(take: str) -> str:
+    from .presets import design_reference
+    return design_reference(take)
+
+
+VIBE_SCRIPTS: dict[str, tuple[str, float]] = {"": (REF_TEXT, 1.0)} | {
+    pid: (_design_ref(takes[0]), 1.0) for pid, takes in REF_SCRIPTS.items()}
 VIBES = [v for v in VIBE_SCRIPTS if v]
 
 # mood variant -> (script, reference speed)
@@ -99,6 +59,7 @@ MOOD_SCRIPTS: dict[str, tuple[str, float]] = {
 _BREATHY = ("whisper",)                    # moods whose reference may sound whispery
 # Key suffix per mood; bump one to remake that mood's clones (aroused2: no longer whispery).
 MOOD_KEYS = {m: m for m in MOOD_SCRIPTS} | {"aroused": "aroused2"}
+
 VARIANT_TRIES = 3
 
 MAX_TRIES = 5
@@ -256,8 +217,8 @@ class VoiceBank:
                          daemon=True).start()
         return ""
 
-    @staticmethod
-    def _variant_key(design: dict, mood: str) -> str:
+    @classmethod
+    def _variant_key(cls, design: dict, mood: str) -> str:
         return f"{voices.voice_key(design)}#{MOOD_KEYS[mood]}"
 
     def _make_variant(self, design: dict, mood: str, key: str) -> None:
@@ -308,7 +269,9 @@ class VoiceBank:
         seed = int(design.get("seed") or 42)
         best = None
         for attempt in range(VARIANT_TRIES):
-            if mood == "whisper":
+            if mood == "whisper" and not design.get("ref"):
+                # (A real recording has no design to whisper with: its own clone reads
+                # the whisper script, which keeps it that woman's voice.)
                 # Clones ignore "whisper" (tested on OmniVoice), so the same design (same
                 # seed) is asked for a whisper instead: a real, unvoiced whisper.
                 wav = self.vs.synth(script, "default", speed, language="en", steps=REF_STEPS,
@@ -330,11 +293,40 @@ class VoiceBank:
         return self.vs.create_clone_profile(
             f"{PREFIX}{design.get('label')} ~{mood} [{voices.voice_key(design)}]", best, script)
 
+    def refs_dir(self) -> Path:
+        """Where the user's own recordings live (next to the settings file)."""
+        return Path(self.cfg.path).parent / "voice_refs"
+
+    def read_ref(self, ref: dict) -> bytes:
+        """The audio of a real-voice reference ("rec:" = the user's, "asset:" = bundled)."""
+        f = str(ref.get("file") or "")
+        if f.startswith("rec:"):
+            path = self.refs_dir() / f[4:]
+        elif f.startswith("asset:"):
+            from .presets import assets_dir
+            path = Path(assets_dir()) / f[6:]
+        else:
+            raise TTSError("unknown reference")
+        try:
+            return path.read_bytes()
+        except OSError as e:
+            raise TTSError(f"reference recording missing ({path.name})") from e
+
     def _create(self, design: dict) -> str:
+        ref = design.get("ref")
+        if isinstance(ref, dict) and ref.get("file"):
+            # A real recording: clone it as it is, with its transcript ("" for the
+            # user's own takes: VoiceStudio transcribes the clip itself).
+            wav = self.read_ref(ref)
+            return self.vs.create_clone_profile(
+                f"{PREFIX}{design.get('label')} [{ref.get('source', 'recording')} "
+                f"#{ref.get('hash', '')}]", wav, ref.get("text", ""))
         ins = voices.instruct(design)
         seed = int(design.get("seed") or 42)
         whisper = design.get("style") == "whisper"
         ref_text, ref_speed = VIBE_SCRIPTS.get(design.get("vibe") or "", VIBE_SCRIPTS[""])
+        if design.get("script"):           # the voice's own (maybe edited) take 1
+            ref_text = design["script"]
         best, best_voiced, good = None, -1.0, 0
         for attempt in range(MAX_TRIES):
             s = seed + attempt * 7919        # deterministic retries
