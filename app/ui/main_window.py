@@ -86,6 +86,8 @@ class Bridge(QObject):
     script_ready = Signal(str, object)            # game, its Matcher (or None)
     prep_plan = Signal(str, object)               # game, voice_prep.plan() result
     prep_progress = Signal(int, int)              # main-cast voices made, of how many
+    ai_cast_done = Signal(str, object)            # game, AI casting result (see window/ai.py)
+    ai_profile = Signal(object, object, str, int)  # dialog, profile, error, lines
 
 
 def _physical_to_logical(region: list[int]) -> QRect:
@@ -152,9 +154,11 @@ from .window.floating import FloatingMixin  # noqa: E402
 from .window.games import GamesMixin  # noqa: E402
 from .window.reading import ReadingMixin  # noqa: E402
 from .window.voices import VoicesMixin  # noqa: E402
+from .window.ai import AiMixin  # noqa: E402
 
 
-class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWindow):
+class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
+                 QMainWindow):
     def __init__(self, config: Config):
         super().__init__()
         self.cfg = config
@@ -250,6 +254,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.bridge.hook_live.connect(self._on_hook_live)
         self.bridge.script_ready.connect(self._on_script_ready)
         self.bridge.prep_plan.connect(self._on_prep_plan)
+        self.bridge.ai_cast_done.connect(self._on_ai_cast_done)
+        self.bridge.ai_profile.connect(self._on_ai_profile)
         self.hook.start()
 
         self._build_ui()
@@ -270,6 +276,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self._build_subtitles()
         self.settings_view.chat_head_changed.connect(self._apply_chat_head)
         self.settings_view.emotion_changed.connect(self._emotion_changed)
+        self.settings_view.ai_recast.connect(self._ai_recast_game)
         self.chars.set_emotion_master(self.cfg.emotion_on(self.game))
         self.hotkeys = HotkeyManager(int(self.winId()))
         self._apply_hotkeys()
@@ -375,6 +382,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.chars.card_built.connect(self._card_status)
         self.chars.main_toggled.connect(self._toggle_main_cast)
         self.chars.portrait.connect(self._char_portrait)
+        self.chars.recast_ai.connect(self._ai_recast_char)
+        self.chars.edit_profile.connect(self._edit_profile)
+        self.chars.use_suggestion.connect(self._ai_use_suggestion)
+        self.chars.dismiss_suggestion.connect(self._ai_dismiss_suggestion)
         from . import characters_view as _cv
         _cv.PORTRAIT_BASE = self.cfg.path.parent
         chars_page = Page("Cast")
@@ -390,7 +401,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
         self.presets_view.open_character.connect(
             lambda n: self._show_cast_character(self.game, n))
         self.presets_view.duplicate.connect(self._preset_duplicate)
-        self.presets_view.delete.connect(self._preset_delete)
+        self.presets_view.delete.connect(self._preset_remove)       # from this game only
+        self.presets_view.restore.connect(self._preset_restore)
+        self.presets_view.remove_many.connect(self._presets_remove)
+        self.presets_view.used_filter_changed.connect(self._preset_used_filter)
+        self.presets_view.set_used_mode(s.voices_used_filter)
         self.presets_view.add.connect(self._preset_add)
         self.presets_view.reset.connect(self._preset_reset)
         self.presets_view.favorite.connect(self._preset_favorite)
@@ -1926,6 +1941,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
             self.shots.refresh_game()
         if hasattr(self, "chars"):
             self.chars.set_emotion_master(self.cfg.emotion_on(game))   # per-game override
+        if hasattr(self, "presets_view") and switched:
+            self._reload_presets()               # this game's voices and their names here
         self._reload_characters()
         if hasattr(self, "cast") and hasattr(self, "bank"):
             self._sync_busy()                    # voice states on the cast rows
@@ -3143,7 +3160,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, FloatingMixin, QMainWind
     def _save_report(self, path: str):
         from .. import diagnostics
         ctx, names = self._report_context(), self._report_names()
-        secrets = {self.cfg.settings.voicestudio_api_key}
+        from .. import llm
+        secrets = {self.cfg.settings.voicestudio_api_key, self.cfg.settings.ai_online_key,
+                   llm.env_key()} - {""}
         folder = Path(self.cfg.path).parent
 
         def work():

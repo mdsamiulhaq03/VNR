@@ -243,7 +243,8 @@ class GamesMixin:
         self._matcher, self._matcher_game = matcher, game
         self._learned = Learned(self.cfg.game_info(game).get("script_learned"))
         self._seed_script_colours()
-        self._start_voice_prep()
+        if not self._start_ai_cast():          # AI casting first (then voice prep)
+            self._start_voice_prep()
         self._update_source_chip()
         self._status_msg(f"Read {len(sc.lines):,} lines of {game}'s script: OCR mistakes and "
                          "names are fixed from it", 6000)

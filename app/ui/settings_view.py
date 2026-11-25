@@ -270,6 +270,9 @@ SECTIONS = [  # (nav title, icon, description), in the order the groups are buil
     ("Hotkeys", "keyboard", "Global shortcuts: they work while the game has focus. Click a "
                             "key, then press the new one."),
     ("Voice", "mic", "VoiceStudio connection, voice quality and what gets spoken."),
+    ("AI casting", "sparkles", "Let a language model choose each character's voice from "
+                               "their lines and profile, or create one that fits. Off until "
+                               "you turn it on."),
     ("Auto-advance", "play", "Hands-free reading: move the game on after each line."),
     ("Text clean-up", "eraser", "Menu words to ignore and automatic OCR fixes."),
     ("Data & performance", "gauge", "Back up or restore everything, the audio cache, and "
@@ -293,6 +296,10 @@ class SettingsView(QWidget):
     prepare_ahead_changed = Signal(bool)
     appearance_changed = Signal()        # accent, reading size, density, motion
     emotion_changed = Signal(bool)       # Voice > Emotion master switch
+    ai_changed = Signal()                # AI casting settings
+    ai_recast = Signal()                 # "Re-cast this game with AI"
+    _ai_result = Signal(str, bool)       # (test message, ok) from the test thread
+    _ai_models = Signal(str, list)       # (provider, model names) from a thread
 
     def __init__(self, cfg, grab_text: Callable[[], Image.Image | None],
                  run_ocr: Callable[[Image.Image], tuple[Image.Image, str]],
@@ -656,6 +663,7 @@ class SettingsView(QWidget):
         self.cb_accent_all.currentIndexChanged.connect(self._accent_all)
         vf.addRow("Accent for all voices:", self.cb_accent_all)
         outer.addWidget(vg)
+        outer.addWidget(self._ai_group(s))
 
         # Auto-advance
         ag = QGroupBox("Auto-advance (hands-free reading)")
@@ -792,6 +800,213 @@ class SettingsView(QWidget):
         self._build_sections(outer.groups)
         self.logs.setMaximumWidth(16777215)       # log lines are long: use the full width
         self._update_swatch()
+
+    # ---- AI casting ----
+    def _ai_group(self, s) -> QGroupBox:
+        from .. import llm
+        from .components import SegmentedControl
+        g = QGroupBox("AI casting")
+        f = QFormLayout(g)
+        self.cb_ai = QCheckBox("Choose voices with AI")
+        self.cb_ai.setToolTip("When a Ren'Py game's script is known, the model reads each "
+                              "character's lines and profile and picks the voice that fits, "
+                              "or creates a new one. Characters you've already heard keep "
+                              "their voice (you get a suggestion instead).")
+        self.cb_ai.setChecked(s.ai_cast)
+        self.cb_ai.toggled.connect(lambda on: self._ai_set("ai_cast", on))
+        f.addRow("", self.cb_ai)
+        self.seg_ai = SegmentedControl([("online", "Online (Gemini)"),
+                                        ("ollama", "Local (Ollama)")], s.ai_provider,
+                                       icons={"online": "globe", "ollama": "monitor"})
+        self.seg_ai.setToolTip("Online: Google Gemini (free key) or any OpenAI-compatible "
+                               "service. Local: Ollama on this PC, nothing leaves it.")
+        self.seg_ai.changed.connect(self._ai_provider)
+        f.addRow("Provider:", self.seg_ai)
+
+        self.ai_stack = QStackedWidget()
+        self.ai_stack.setMinimumWidth(380)
+        on = QWidget()
+        on.setObjectName("transparent")
+        of = QFormLayout(on)
+        of.setContentsMargins(0, 0, 0, 0)
+        self.ed_ai_url = QLineEdit(s.ai_online_url)
+        self.ed_ai_url.setPlaceholderText(llm.GEMINI_URL)
+        self.ed_ai_url.setToolTip("Gemini's OpenAI-compatible address (OpenRouter or Groq "
+                                  "work too)")
+        self.ed_ai_url.editingFinished.connect(
+            lambda: self._ai_set("ai_online_url", self.ed_ai_url.text().strip()
+                                 or llm.GEMINI_URL))
+        of.addRow("Address", self.ed_ai_url)
+        self.cb_ai_model = QComboBox()
+        self.cb_ai_model.setEditable(True)
+        self.cb_ai_model.addItems([s.ai_online_model] + [m for m in (
+            "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite",
+            "gemini-flash-latest") if m != s.ai_online_model])
+        self.cb_ai_model.setCurrentText(s.ai_online_model)
+        self.cb_ai_model.setToolTip("The model name. If one is busy or retired, pick another")
+        self.cb_ai_model.lineEdit().editingFinished.connect(
+            lambda: self._ai_set("ai_online_model", self.cb_ai_model.currentText().strip()
+                                 or llm.GEMINI_MODEL))
+        self.cb_ai_model.activated.connect(
+            lambda _=0: self._ai_set("ai_online_model", self.cb_ai_model.currentText()))
+        of.addRow("Model", self.cb_ai_model)
+        self.ed_ai_key = QLineEdit(s.ai_online_key)
+        self.ed_ai_key.setEchoMode(QLineEdit.Password)
+        self.ed_ai_key.setPlaceholderText("from the .env file" if llm.env_key() else
+                                          "paste your free Gemini API key")
+        self.ed_ai_key.setToolTip("Stored on this PC in plain text (settings.json). Empty: "
+                                  "GEMINI_API_KEY from the environment or the .env file "
+                                  "next to VN Reader is used.")
+        self.ed_ai_key.editingFinished.connect(
+            lambda: self._ai_set("ai_online_key", self.ed_ai_key.text().strip()))
+        of.addRow("API key", self.ed_ai_key)
+        self.ai_stack.addWidget(on)
+        ol = QWidget()
+        ol.setObjectName("transparent")
+        olf = QFormLayout(ol)
+        olf.setContentsMargins(0, 0, 0, 0)
+        self.ed_ollama_url = QLineEdit(s.ai_ollama_url)
+        self.ed_ollama_url.setPlaceholderText(llm.OLLAMA_URL)
+        self.ed_ollama_url.editingFinished.connect(
+            lambda: self._ai_set("ai_ollama_url", self.ed_ollama_url.text().strip()
+                                 or llm.OLLAMA_URL))
+        olf.addRow("Address", self.ed_ollama_url)
+        mrow = QHBoxLayout()
+        mrow.setSpacing(6)
+        self.cb_ollama_model = QComboBox()
+        self.cb_ollama_model.setEditable(True)
+        self.cb_ollama_model.addItem(s.ai_ollama_model)
+        self.cb_ollama_model.setToolTip("Any model you've pulled. qwen3:4b fits next to the "
+                                        "voices on an 8 GB graphics card")
+        self.cb_ollama_model.lineEdit().editingFinished.connect(
+            lambda: self._ai_set("ai_ollama_model", self.cb_ollama_model.currentText().strip()
+                                 or llm.OLLAMA_MODEL))
+        self.cb_ollama_model.activated.connect(
+            lambda _=0: self._ai_set("ai_ollama_model", self.cb_ollama_model.currentText()))
+        mrow.addWidget(self.cb_ollama_model, 1)
+        b_ref = QPushButton("Refresh")
+        b_ref.setToolTip("List the models installed in Ollama")
+        b_ref.clicked.connect(lambda: self._ai_refresh_models())
+        mrow.addWidget(b_ref)
+        olf.addRow("Model", mrow)
+        self.ai_stack.addWidget(ol)
+        self.ai_stack.setCurrentIndex(1 if s.ai_provider == "ollama" else 0)
+        f.addRow("Connection:", self.ai_stack)
+
+        self.cb_ai_fallback = QCheckBox("If the online service fails, use Ollama")
+        self.cb_ai_fallback.setToolTip("A refused key, a busy service, a blocked reply or no "
+                                       "internet: the same request goes to Ollama on this PC")
+        self.cb_ai_fallback.setChecked(s.ai_fallback_ollama)
+        self.cb_ai_fallback.toggled.connect(lambda on: self._ai_set("ai_fallback_ollama", on))
+        f.addRow("", self.cb_ai_fallback)
+        brow = QHBoxLayout()
+        brow.setSpacing(6)
+        self.b_ai_test = QPushButton("Test connection")
+        self.b_ai_test.setToolTip("Send one tiny request to the chosen provider")
+        self.b_ai_test.clicked.connect(self._ai_test)
+        brow.addWidget(self.b_ai_test)
+        b_recast = QPushButton("Re-cast this game with AI")
+        b_recast.setToolTip("Ask again for every character of the open game (ignores the "
+                            "saved answers). Characters already heard get suggestions only.")
+        b_recast.clicked.connect(self.ai_recast.emit)
+        brow.addWidget(b_recast)
+        brow.addStretch(1)
+        f.addRow("Check:", brow)
+        self.lbl_ai = QLabel("")
+        self.lbl_ai.setWordWrap(True)
+        f.addRow(self.lbl_ai)
+        note = QLabel("Online: sample lines and profiles of the game's characters are sent "
+                      "to the service you choose (explicit lines are left out). Ollama runs "
+                      "on this PC: nothing leaves it, and the model unloads 30 s after "
+                      "casting so the voices keep the graphics card.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        f.addRow(note)
+        self._ai_result.connect(self._ai_show)
+        self._ai_models.connect(self._ai_fill_models)
+        self._ai_enable()
+        return g
+
+    def _ai_set(self, name: str, value):
+        if getattr(self.cfg.settings, name) == value:
+            return
+        setattr(self.cfg.settings, name, value)
+        self.cfg.save()
+        self._ai_enable()
+        self.ai_changed.emit()
+
+    def _ai_enable(self):
+        self.cb_ai_fallback.setEnabled(self.cfg.settings.ai_provider != "ollama")
+
+    def _ai_provider(self, key: str):
+        self.ai_stack.setCurrentIndex(1 if key == "ollama" else 0)
+        self._ai_set("ai_provider", key)
+        self.lbl_ai.setText("")
+        if key == "ollama":
+            self._ai_refresh_models(quiet=True)
+
+    def _ai_refresh_models(self, quiet: bool = False):
+        import threading
+        from .. import llm
+        url = self.cfg.settings.ai_ollama_url or llm.OLLAMA_URL
+
+        def work():
+            try:
+                models = llm.ollama_models(url)
+            except llm.LlmError as e:
+                if not quiet:
+                    self._safe_emit(self._ai_result, f"{e}. Start Ollama, then try again.",
+                                    False)
+                return
+            self._safe_emit(self._ai_models, "ollama", models)
+        threading.Thread(target=work, name="ai-models", daemon=True).start()
+
+    def _ai_fill_models(self, provider: str, models: list):
+        cb = self.cb_ollama_model
+        cur = cb.currentText()
+        cb.blockSignals(True)
+        cb.clear()
+        cb.addItems(list(dict.fromkeys(([cur] if cur else []) + list(models))))
+        cb.setCurrentText(cur)
+        cb.blockSignals(False)
+        if not models:
+            self.lbl_ai.setText("Ollama has no models yet. Run: ollama pull qwen3:4b")
+
+    def _ai_test(self):
+        import threading
+        from .. import llm
+        s = self.cfg.settings
+        online, ollama = llm.providers(s)
+        p = ollama if s.ai_provider == "ollama" else online
+        self.b_ai_test.setEnabled(False)
+        self.lbl_ai.setText(f"Asking {p.label}…")
+
+        def work():
+            try:
+                msg, ok = llm.test(p), True
+            except llm.LlmError as e:
+                hint = {"not_running": "Start Ollama (it runs in the tray), then try again.",
+                        "no_key": "Paste a Gemini API key above, or put GEMINI_API_KEY in "
+                                  "the .env file.",
+                        "auth": "Check the API key.",
+                        "server": "The service is busy: try again in a minute, or pick "
+                                  "another model.",
+                        "rate_limit": "Free-tier limit reached: wait a minute."}.get(e.kind,
+                                                                                     "")
+                msg, ok = f"{p.label}: {e}" + (f". {hint}" if hint else ""), False
+            self._safe_emit(self._ai_result, msg, ok)
+        threading.Thread(target=work, name="ai-test", daemon=True).start()
+
+    @staticmethod
+    def _safe_emit(sig, *args):
+        try:
+            sig.emit(*args)
+        except RuntimeError:                 # the window closed meanwhile
+            pass
+
+    def _ai_show(self, msg: str, ok: bool):
+        self.b_ai_test.setEnabled(True)
+        self.lbl_ai.setText(("✓ " if ok else "✗ ") + msg)
 
     # ---- OCR ----
     def _update_swatch(self):

@@ -145,6 +145,7 @@ class ListRow(QWidget):
 class MasterDetail(QSplitter):
     """Searchable list on the left, the selected item's editor on the right."""
     selected = Signal(object)
+    filtered = Signal(int, int)          # rows shown, rows in all (after search / filters)
 
     def __init__(self, search_placeholder: str = "Search", empty=("list", "Nothing here", "")):
         super().__init__(Qt.Horizontal)
@@ -278,6 +279,12 @@ class MasterDetail(QSplitter):
         if it is not None:
             self.list.setItemWidget(it, row)
 
+    def set_search_text(self, key, text: str):
+        """What a row is found by (it changed: a new voice, a profile edit)."""
+        it = self._items.get(key)
+        if it is not None:
+            it.setData(Qt.UserRole + 1, (text or str(key)).lower())
+
     def detail(self, key):
         w = self._details.get(key)
         if w is None and key in self._factories:
@@ -308,21 +315,30 @@ class MasterDetail(QSplitter):
 
     def _filter(self, q: str):
         q = q.strip().lower()
+        words = q.split()                   # every word must match, in any order
         kf = self.key_filter
         narrowed = bool(q) or kf is not None
+        shown = total = 0
         for i in range(self.list.count()):
             it = self.list.item(i)
             key = it.data(Qt.UserRole)
             if key is None:
                 it.setHidden(narrowed)
             else:
-                hide = bool(q) and q not in (it.data(Qt.UserRole + 1) or "")
+                text = it.data(Qt.UserRole + 1) or ""
+                hide = bool(words) and not (q in text or all(w in text for w in words))
                 if not hide and kf is not None:
                     try:
                         hide = not kf(key)
                     except Exception:
                         hide = False
                 it.setHidden(hide)
+                total += 1
+                shown += not hide
+        self.shown_count, self.total_count = shown, total
+        self.filtered.emit(shown, total)
+
+    shown_count = total_count = 0
 
 
 # ------------------------------------------------------------------ preset editor
@@ -370,10 +386,10 @@ class PresetCard(QWidget):
         top.addSpacing(4)
         self.ed_name = QLineEdit(p.get("name", ""))
         self.ed_name.setObjectName("titleEdit")
-        self.ed_name.setToolTip("Rename this voice")
+        self.ed_name.setToolTip("Rename this voice in this game (other games keep its name)")
         self.ed_name.setAccessibleName("Voice name")
         self.ed_name.editingFinished.connect(
-            lambda: self._emit({"name": self.ed_name.text().strip() or "Voice"}))
+            lambda: self._emit({"name": self.ed_name.text().strip() or None}))
         top.addWidget(self.ed_name, 1)
         self.b_fav = icon_button("star", "Favourite: ★ voices are one click away "
                                  "(Voices → ★ Favourites, and first in the voice picker)",
@@ -384,9 +400,25 @@ class PresetCard(QWidget):
                                   lambda: self.reroll.emit(self.pid)))
         top.addWidget(icon_button("copy", "Duplicate this voice",
                                   lambda: self.duplicate.emit(self.pid)))
-        top.addWidget(icon_button("trash-2", "Delete this voice", lambda: self.delete.emit(self.pid),
-                                  danger=True))
+        self.b_delete = icon_button("trash-2", "Remove this voice from this game (other games "
+                                    "keep it)", lambda: self.delete.emit(self.pid),
+                                    danger=True)
+        top.addWidget(self.b_delete)
         lay.addLayout(top)
+        # Renamed in this game: its own name, one click away.
+        nrow = QHBoxLayout()
+        nrow.setSpacing(6)
+        self.b_own_name = button("", "rotate-ccw", "ghost",
+                                 tip="Use the voice's own name again in this game",
+                                 slot=lambda: self.changed.emit(self.pid, {"name": None}))
+        self.b_own_name.hide()
+        nrow.addWidget(self.b_own_name)
+        self.lbl_made_for = label("", "pill")
+        set_tone(self.lbl_made_for, "accent")
+        self.lbl_made_for.hide()
+        nrow.addWidget(self.lbl_made_for)
+        nrow.addStretch(1)
+        lay.addLayout(nrow)
         st = QHBoxLayout()
         st.setSpacing(8)
         self.badge = label("", "pill")
@@ -572,6 +604,20 @@ class PresetCard(QWidget):
         self.gender_ic.setToolTip("Male voice" if g == "male" else "Female voice")
         if self.ed_name.text() != p.get("name"):
             self.ed_name.setText(p.get("name", ""))
+        own = p.get("_own_name") or ""
+        self.b_own_name.setText(f"Original name: {own}" if own else "")
+        self.b_own_name.setVisible(bool(own))
+        game_open = bool(getattr(self, "game_open", True))
+        self.ed_name.setReadOnly(not game_open)
+        self.ed_name.setToolTip("Rename this voice in this game (other games keep its name)"
+                                if game_open else "Open a game to rename its voices")
+        self.b_delete.setEnabled(game_open)
+        self.b_delete.setToolTip("Remove this voice from this game (other games keep it)"
+                                 if game_open else "Open a game to remove voices from it")
+        self.lbl_made_for.setText("Made for this game" if p.get("_made_here") else
+                                  "Made by AI")
+        self.lbl_made_for.setToolTip("AI casting created this voice for a character")
+        self.lbl_made_for.setVisible(bool(p.get("ai_made")))
         for cb, key in ((self.cb_age, "age"), (self.cb_pitch, "pitch"),
                         (self.cb_accent, "accent"), (self.cb_style, "style"),
                         (self.cb_vibe, "vibe")):
@@ -677,11 +723,15 @@ class PresetsView(QWidget):
     ref_script = Signal(str, object)
     ref_action = Signal(str, str, int)
     sort_changed = Signal(str)
+    used_filter_changed = Signal(str)      # "all" | "used" | "unused"
+    restore = Signal(str)                  # put a removed voice back in this game
+    remove_many = Signal(list)             # remove these voices from this game
 
     # The library's filter chips: All, the six groups, ★ (gender is a separate toggle)
     FILTERS = [("all", "All")] + [(c["key"], c["title"]) for c in CATEGORIES] + \
         [("fav", "★ Favourites")]
     GENDERS = [("any", "Any gender"), ("female", "Female"), ("male", "Male")]
+    USED = [("all", "All voices"), ("used", "Used here"), ("unused", "Not used")]
 
     def __init__(self):
         super().__init__()
@@ -737,6 +787,44 @@ class PresetsView(QWidget):
         box.setObjectName("transparent")
         box.setLayout(opts)
         self.md.left_layout.insertWidget(2, box)
+        # Used by this game's characters, or not (and the voices removed from this game).
+        self.used_mode = "all"
+        urow = QHBoxLayout()
+        urow.setContentsMargins(0, 0, 0, 0)
+        urow.setSpacing(4)
+        self.used_chips = {}
+        tips = {"all": "Every voice this game can use",
+                "used": "Voices a character of this game uses",
+                "unused": "Voices no character of this game uses"}
+        for key, title in self.USED:
+            c = chip(title, checkable=True, tip=tips[key],
+                     slot=lambda _=False, k=key: self.set_used_mode(k, emit=True))
+            c.setAccessibleName(title)
+            self.used_chips[key] = c
+            urow.addWidget(c)
+        self.used_chips["all"].setChecked(True)
+        urow.addStretch(1)
+        self.b_removed = chip("Removed", tip="Voices removed from this game: put one back",
+                              slot=lambda _=False: self._removed_menu())
+        self.b_removed.hide()
+        urow.addWidget(self.b_removed)
+        ubox = QWidget()
+        ubox.setObjectName("transparent")
+        ubox.setLayout(urow)
+        self.md.left_layout.insertWidget(3, ubox)
+        self.b_remove_unused = button("Remove these voices from this game", "trash-2", "ghost",
+                                      tip="Every voice shown here (none of this game's "
+                                          "characters uses them). Other games keep them.",
+                                      slot=self._remove_shown)
+        self.b_remove_unused.hide()
+        self.md.left_layout.insertWidget(4, self.b_remove_unused)
+        self.lbl_count = label("", "footnote")
+        self.md.add_footer(self.lbl_count)
+        self.md.filtered.connect(self._show_count)
+        self.names: dict[str, str] = {}               # this game's own names for voices
+        self.removed: list[dict] = []                 # voices removed from this game
+        self.game_open = True
+        self.game = ""
         self.md.key_filter = self._keep
         self.cards: dict[str, PresetCard] = {}
         self._presets: dict[str, dict] = {}
@@ -762,6 +850,66 @@ class PresetsView(QWidget):
             c.setChecked(k == key)
         self.md.refilter()
 
+    def set_used_mode(self, key: str, emit: bool = False):
+        key = key if key in ("all", "used", "unused") else "all"
+        changed = key != self.used_mode
+        self.used_mode = key
+        for k, c in self.used_chips.items():
+            c.setChecked(k == key)
+        self.md.refilter()
+        if changed and emit:
+            self.used_filter_changed.emit(key)
+
+    def set_game(self, game: str, names: dict[str, str], removed: list[dict]):
+        """The open game ("" = none), its own voice names and the voices removed from it
+        (call before load())."""
+        self.game = game or ""
+        self.names = dict(names or {})
+        self.removed = list(removed or [])
+        self.game_open = bool(game)
+        n = len(self.removed)
+        self.b_removed.setText(f"Removed ({n})")
+        self.b_removed.setVisible(n > 0)
+
+    def shown(self, p: dict) -> dict:
+        """The voice as this game shows it: its name here (with its own name, when
+        renamed) and whether it was made for this game."""
+        own = self.names.get(p["id"])
+        extra = {}
+        if own and own != p.get("name"):
+            extra = {"name": own, "_own_name": p.get("name", "")}
+        if p.get("ai_made") and self.game and p.get("made_for") == self.game:
+            extra["_made_here"] = True
+        return {**p, **extra} if extra else p
+
+    def _removed_menu(self):
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        m.addSection("Removed from this game")
+        for p in sorted(self.removed, key=lambda q: (q.get("name") or "").lower()):
+            m.addAction(f"Restore {p.get('name', p['id'])}",
+                        lambda pid=p["id"]: self.restore.emit(pid))
+        m.exec(self.b_removed.mapToGlobal(self.b_removed.rect().bottomLeft()))
+
+    def _remove_shown(self):
+        ids = [k for k in self._presets if self._visible(k)]
+        if ids:
+            self.remove_many.emit(ids)
+
+    def _visible(self, pid) -> bool:
+        it = self.md._items.get(pid)
+        return it is not None and not it.isHidden()
+
+    def _show_count(self, shown: int, total: int):
+        self.lbl_count.setText(f"{shown} of {total} voices" if shown != total else
+                               f"{total} voices")
+        on = self.used_mode == "unused" and shown > 0 and self.game_open
+        self.b_remove_unused.setVisible(on)
+        if on:
+            self.b_remove_unused.setText(f"Remove these {shown} voices from this game"
+                                         if shown != 1 else
+                                         "Remove this voice from this game")
+
     def set_gender(self, key: str):
         self.gender = key
         for k, c in self.gender_chips.items():
@@ -786,6 +934,10 @@ class PresetsView(QWidget):
             return True
         if self.gender != "any" and p.get("gender") != self.gender:
             return False
+        if self.used_mode == "used" and not self.used.get(pid):
+            return False
+        if self.used_mode == "unused" and self.used.get(pid):
+            return False
         if self.filter == "all":
             return True
         if self.filter == "fav":
@@ -801,7 +953,7 @@ class PresetsView(QWidget):
             self._paint_star(star, pid in self.favorites)
         for pid, card in self.cards.items():
             card.fav = pid in self.favorites
-            card.update_preset(self._presets[pid], self._status_of(pid))
+            card.update_preset(self.shown(self._presets[pid]), self._status_of(pid))
         if self.filter == "fav":
             self.md.refilter()
 
@@ -818,6 +970,7 @@ class PresetsView(QWidget):
         return self._status.get(pid, "")
 
     def _row(self, p: dict, status) -> QWidget:
+        p = self.shown(p)
         if status is True:
             status = "ready"
         elif status is False:
@@ -829,6 +982,14 @@ class PresetsView(QWidget):
                f"{nice(p.get('accent', '').replace(' accent', '')) or 'any accent'}")
         users = self.used.get(p["id"], [])
         row = ListRow(p.get("name", ""), p.get("note") or sub, "●" if users else "", ic)
+        if p.get("_own_name"):
+            row.t.setToolTip(f"Renamed in this game (its own name: {p['_own_name']})")
+        if p.get("ai_made"):
+            ai = label("AI", "pill")
+            set_tone(ai, "accent")
+            ai.setToolTip("Made by AI casting" + (" for this game" if p.get("_made_here")
+                                                  else ""))
+            row.trail.insertWidget(0, ai)
         cur_pid, who = self.current_for
         if who and cur_pid == p["id"]:
             pill = label("Current", "pill")
@@ -890,15 +1051,17 @@ class PresetsView(QWidget):
                 st = self._status_of(p["id"])
                 self.md.add(p["id"], self._row(p, st),
                             lambda pid=p["id"]: self._card(pid),
-                            f"{p.get('name', '')} {p.get('note', '')} {p.get('accent', '')} "
+                            f"{self.shown(p).get('name', '')} {p.get('name', '')} "
+                            f"{p.get('note', '')} {p.get('accent', '')} "
                             f"{p.get('texture', '')} {p.get('gender', '')} {cat_title} "
                             f"{' '.join(best_for(p))}".lower())
         self.md.refilter()
         self.md.select(keep if keep in self._presets else (presets[0]["id"] if presets else None))
 
     def _card(self, pid: str) -> "PresetCard":
-        p = self._presets[pid]
+        p = self.shown(self._presets[pid])
         card = PresetCard(p)
+        card.game_open = self.game_open
         card.fav = pid in self.favorites
         card.backend = self.backend
         card.all_presets = getattr(self, "_all", [])
@@ -947,7 +1110,8 @@ class PresetsView(QWidget):
         self._status[p["id"]] = status
         c = self.cards.get(p["id"])
         if c:
-            c.update_preset(p, status)
+            c.game_open = self.game_open
+            c.update_preset(self.shown(p), status)
         if p["id"] in self._presets:
             self._presets[p["id"]] = p
             self.md.set_row(p["id"], self._row(p, status))

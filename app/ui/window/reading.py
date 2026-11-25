@@ -280,8 +280,8 @@ class ReadingMixin:
         if not (s.prepare_ahead and self.bank.enabled() and self._matcher is not None
                 and self._matcher_game == self.game and getattr(self, "_vs_ok", False)):
             return
-        if self.prep.running:
-            return
+        if self.prep.running or getattr(self, "_ai_busy", False):
+            return                       # (AI casting first: it starts voice prep after)
         script, game = self._matcher.script, self.game
 
         def work():                      # scanning the script takes a moment: not on the UI

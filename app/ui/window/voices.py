@@ -220,12 +220,16 @@ class VoicesMixin:
         self._char_refresh(name)
 
     def _char_voice(self, name: str, value: str):
+        """The user picked a voice: it's theirs (AI casting leaves it alone)."""
         if value.startswith("preset:"):
-            self.cfg.update_character(self.game, name, preset=value[7:], voice_override="")
+            self.cfg.update_character(self.game, name, preset=value[7:], voice_override="",
+                                      preset_auto=False, ai_cast=False, ai_suggest=None)
         elif value == CUSTOM:
-            self.cfg.update_character(self.game, name, preset="", voice_override="")
+            self.cfg.update_character(self.game, name, preset="", voice_override="",
+                                      preset_auto=False, ai_cast=False)
         elif value:
-            self.cfg.update_character(self.game, name, voice_override=value)
+            self.cfg.update_character(self.game, name, voice_override=value,
+                                      preset_auto=False, ai_cast=False)
         self._char_refresh(name)
         self._preview(name)
 
@@ -247,7 +251,7 @@ class VoicesMixin:
             cur_g = cur.get("gender") if cur else rec.get("gender")
             if cur_g != gender:
                 others = self._others(name)
-                pid = voices.pick_preset(gender, others, self.cfg.settings.presets,
+                pid = voices.pick_preset(gender, others, self.cfg.game_presets(self.game),
                                          rec.get("role", ""), narrator=name == NARRATOR)
                 changes["preset"] = pid
                 if not pid:
@@ -367,7 +371,7 @@ class VoicesMixin:
                 used.setdefault(r["preset"], []).append("Narrator" if n == NARRATOR else n)
         # Previews in the picker say this character's own last line (or the sample).
         dlg = VoicePicker(self, "the narrator" if name == NARRATOR else name, rec,
-                          self.cfg.settings.presets, used, self.chars.sources,
+                          self._shown_presets(), used, self.chars.sources,
                           lambda pid, n=name: self._preset_preview(pid,
                                                                    self._sample_for(n, pid)),
                           favorites=self.cfg.settings.favorite_presets,
@@ -387,8 +391,8 @@ class VoicesMixin:
             g = rec.get("gender", "unknown")
             if presets_mod.CATEGORY[want]["gender"] in ("female", "male"):
                 g = presets_mod.CATEGORY[want]["gender"]
-            pid = voices.pick_preset(g, self._others(name), self.cfg.settings.presets, role,
-                                     narrator=role in ("narration", "inner thoughts"))
+            pid = voices.pick_preset(g, self._others(name), self.cfg.game_presets(self.game),
+                                     role, narrator=role in ("narration", "inner thoughts"))
             pick = presets_mod.by_id(self.cfg.settings.presets).get(pid)
             if pick and presets_mod.category_of(pick) == want:
                 self.cfg.update_character(self.game, name, preset=pid, voice_override="")
@@ -408,11 +412,12 @@ class VoicesMixin:
         others = self._others(name)
         g = rec.get("gender", "unknown")
         want = presets_mod.ROLE_CATEGORY.get(rec.get("role", ""))
-        pool = [p for p in self.cfg.settings.presets
+        game_presets = self.cfg.game_presets(self.game)
+        pool = [p for p in game_presets
                 if (g == "unknown" or p.get("gender") == g)
                 and not voices.is_narrator_voice(p)]
         if want:                            # a role: stay in its group
-            pool = [p for p in self.cfg.settings.presets
+            pool = [p for p in game_presets
                     if presets_mod.category_of(p) == want] or pool
         used = {o.get("preset") for o in others.values()}
         cur = rec.get("preset", "")
@@ -427,9 +432,11 @@ class VoicesMixin:
         elif ids:
             nxt = next((p for p in ids if p not in used), "")
         if nxt:
-            self.cfg.update_character(self.game, name, preset=nxt, voice_override="")
+            self.cfg.update_character(self.game, name, preset=nxt, voice_override="",
+                                      preset_auto=False, ai_cast=False)
         else:                               # no free preset: new custom voice
             self.cfg.update_character(self.game, name, preset="", voice_override="",
+                                      preset_auto=False, ai_cast=False,
                                       **voices.custom_design(name, g, others))
         self._char_refresh(name)
         self._preview(name)
@@ -453,8 +460,10 @@ class VoicesMixin:
                 continue
             g = chars[name].get("gender", "unknown")
             pid = voices.pick_preset(g, {k: v for k, v in chars.items() if k != name},
-                                     self.cfg.settings.presets, chars[name].get("role", ""))
-            chars[name].update(preset=pid, voice_override="")
+                                     self.cfg.game_presets(self.game),
+                                     chars[name].get("role", ""))
+            chars[name].update(preset=pid, voice_override="", preset_auto=True,
+                               ai_cast=False)
             if not pid:
                 chars[name].update(voices.custom_design(name, g, chars))
         self.cfg.save()
@@ -519,10 +528,23 @@ class VoicesMixin:
                 used.setdefault(r["preset"], []).append("Narrator" if n == NARRATOR else n)
         return used
 
+    def _shown_presets(self) -> list[dict]:
+        """This game's voices as it shows them (its own names for renamed voices)."""
+        names = self.cfg.voice_names(self.game)
+        out = []
+        for p in self.cfg.game_presets(self.game):
+            n = names.get(p["id"])
+            out.append({**p, "name": n, "_own_name": p.get("name", "")}
+                       if n and n != p.get("name") else p)
+        return out
+
     def _reload_presets(self):
+        gone = self.cfg.removed_voices(self.game)
+        self.presets_view.set_game(self.game, self.cfg.voice_names(self.game),
+                                   [p for p in self.cfg.settings.presets if p["id"] in gone])
         self.presets_view.used = self._preset_users()
-        self.presets_view.load(self.cfg.settings.presets, self._preset_status())
-        self.chars.set_sources(self.cfg.settings.presets, self._vs_profiles, self._sapi_voices)
+        self.presets_view.load(self.cfg.game_presets(self.game), self._preset_status())
+        self.chars.set_sources(self._shown_presets(), self._vs_profiles, self._sapi_voices)
 
     def _refresh_ready(self, force: str = ""):
         """Voice states changed (a voice was made, failed or is being made): update
@@ -591,7 +613,7 @@ class VoicesMixin:
         cur = "" if rec.get("voice_override") else (rec.get("preset") or "")
         m = QMenu(self)
         groups: dict[str, list] = {}
-        for p in self.cfg.settings.presets:
+        for p in self._shown_presets():
             groups.setdefault(presets_mod.category_of(p), []).append(p)
         for c in presets_mod.CATEGORIES:
             items = groups.get(c["key"])
@@ -664,6 +686,11 @@ class VoicesMixin:
         p = self._find_preset(pid)
         if not p:
             return
+        if "name" in changes:               # a rename is for this game only
+            changes = dict(changes)
+            self._rename_voice_here(pid, changes.pop("name"))
+            if not changes:
+                return
         p.update(changes)
         self.cfg.save()
         if set(changes) <= {"category", "best_for"}:     # listing only: the voice is the same
@@ -677,6 +704,22 @@ class VoicesMixin:
         self._reload_characters()
         if "name" not in changes:
             self.bank.prewarm(self._preset_design(pid))
+
+    def _rename_voice_here(self, pid: str, name):
+        """The voice's name in this game (None / '' = its own name again)."""
+        if not self.game:
+            return
+        self.cfg.set_voice_name(self.game, pid, name or "")
+        p = self._find_preset(pid)
+        gone = self.cfg.removed_voices(self.game)
+        self.presets_view.set_game(self.game, self.cfg.voice_names(self.game),
+                                   [q for q in self.cfg.settings.presets if q["id"] in gone])
+        if p:
+            self.presets_view.update(p, self._preset_status().get(pid, ""))
+        self.chars.set_sources(self._shown_presets(), self._vs_profiles, self._sapi_voices)
+        shown = self.cfg.voice_name(self.game, pid)
+        self._set_status(f"Voice renamed to {shown} in {self.game}" if name else
+                         f"{shown}: its own name again in {self.game}")
 
     def _preset_reroll(self, pid: str):
         p = self._find_preset(pid)
@@ -839,6 +882,10 @@ class VoicesMixin:
         self.cfg.settings.preset_sort = key
         self.cfg.save()
 
+    def _preset_used_filter(self, key: str):
+        self.cfg.settings.voices_used_filter = key
+        self.cfg.save()
+
     def _preset_duplicate(self, pid: str):
         p = self._find_preset(pid)
         if p:
@@ -848,13 +895,141 @@ class VoicesMixin:
             self.cfg.save()
             self._reload_presets()
 
-    def _preset_add(self, gender: str):
-        np_ = presets_mod.new_preset(gender)
+    def _preset_add(self, gender: str, spec: dict | None = None):
+        """New voice: a form (name, design, optional script), then the voice is selected.
+        spec: the form's answers (tests pass them directly)."""
+        if spec is None:
+            from ..ai_dialogs import NewVoiceDialog
+            dlg = NewVoiceDialog(self, gender)
+            if not dlg.exec():
+                return
+            spec = dlg.spec()
+        np_ = self._new_voice(spec)
+        self._reload_presets()
+        self.presets_view.set_filter("all")
+        self.presets_view.set_used_mode("all")
+        self.presets_view.md.search.clear()
+        self.presets_view.md.select(np_["id"])
+        it = self.presets_view.md._items.get(np_["id"])
+        if it is not None:
+            self.presets_view.md.list.scrollToItem(it)
+        self._set_status(f"New voice: {np_['name']}. Record or upload a clip on its card, "
+                         "or use it as it is")
+
+    def _new_voice(self, spec: dict) -> dict:
+        np_ = presets_mod.new_preset(spec.get("gender", "female"))
+        for k in ("age", "pitch", "accent", "style", "category", "note"):
+            if k in spec:
+                np_[k] = spec[k]
+        if np_.get("age") not in voices.ADULT_AGES:        # adults only
+            np_["age"] = "young adult"
+        np_["name"] = (spec.get("name") or "New voice").strip()[:60]
+        np_["vibe"] = ""
+        np_["best_for"] = presets_mod.CATEGORY[presets_mod.category_of(np_)]["best_for"]
+        if spec.get("script"):
+            np_["script"] = list(spec["script"])
         np_["seed"] = voices.fresh_seed({x.get("seed") for x in self.cfg.settings.presets})
         self.cfg.settings.presets.append(np_)
         self.cfg.save()
+        return np_
+
+    def _preset_remove(self, pid: str, confirmed: bool = False):
+        """The trash button: take the voice out of this game only (other games keep it).
+        This game's characters that used it get another voice."""
+        self._presets_remove([pid], confirmed)
+
+    def _presets_remove(self, ids: list[str], confirmed: bool = False):
+        if not self.game or not ids:
+            return
+        users = self._preset_users()
+        who = [n for pid in ids for n in users.get(pid, [])]
+        if len(ids) == 1:
+            title = f"Remove {self.cfg.voice_name(self.game, ids[0]) or 'this voice'} from " \
+                    f"{self.game}?"
+        else:
+            title = f"Remove {len(ids)} voices from {self.game}?"
+        if not confirmed and not confirm_destructive(
+                self, title,
+                ("Other games keep it. " if len(ids) == 1 else "Other games keep them. ")
+                + (f"{', '.join(who[:4])}{' and others' if len(who) > 4 else ''} get another "
+                   "voice." if who else "No character in this game uses "
+                   + ("it." if len(ids) == 1 else "them.")) + " You can restore it later "
+                "(Voices → Removed).", ok="Remove"):
+            return
+        recast: list[str] = []
+        chars = self.cfg.characters(self.game)
+        before = {n: {k: copy.deepcopy(r[k]) for k in self.VOICE_FIELDS + ("preset_auto",
+                                                                             "ai_cast")
+                      if k in r}
+                  for n, r in chars.items() if r.get("preset") in ids}      # for Undo
+        for pid in ids:
+            recast += self.cfg.remove_voice(self.game, pid)
+        self._recast_after_removal(recast)
+        self._prune_ai_voices(ids)
+        self.bank.prune(self.cfg.used_voice_keys())
         self._reload_presets()
-        self._set_status("New preset added at the bottom of the list")
+        self._reload_characters()
+        n = len(ids)
+        self._toast(f"Removed {n} voice{'s' if n != 1 else ''} from {self.game}"
+                    + (f" · {len(recast)} character{'s' if len(recast) != 1 else ''} got "
+                       "another voice" if recast else ""),
+                    action=("Undo", lambda g=self.game, i=list(ids), b=before:
+                            self._presets_restore(g, i, b)))
+
+    def _recast_after_removal(self, names: list[str]):
+        """Characters whose voice was removed from this game: another voice, from the AI
+        when AI casting is on (in the background), else the usual pick."""
+        chars = self.cfg.characters(self.game)
+        game_presets = self.cfg.game_presets(self.game)
+        for name in names:
+            rec = chars.get(name)
+            if rec is None:
+                continue
+            others = {k: v for k, v in chars.items() if k != name}
+            pid = voices.pick_preset(rec.get("gender", "unknown"), others, game_presets,
+                                     rec.get("role", ""), narrator=name == NARRATOR)
+            rec["preset"] = pid
+            rec["preset_auto"] = True
+            rec["ai_cast"] = False
+            if not pid:
+                rec.update(voices.custom_design(name, rec.get("gender", "unknown"), others))
+        self.cfg.save()
+        if names and self.cfg.settings.ai_cast and hasattr(self, "_ai_recast_quietly"):
+            self._ai_recast_quietly(names)
+
+    def _prune_ai_voices(self, ids: list[str]):
+        """An AI-made voice removed from the game it was made for, used by no other game:
+        it goes for good."""
+        s = self.cfg.settings
+        drop = {p["id"] for p in s.presets if p["id"] in ids and p.get("ai_made")
+                and p.get("made_for") == self.game and not self.cfg.voice_used_anywhere(p["id"])}
+        if not drop:
+            return
+        s.presets = [p for p in s.presets if p["id"] not in drop]
+        for info in s.games.values():
+            if info.get("removed_voices"):
+                info["removed_voices"] = [x for x in info["removed_voices"] if x not in drop]
+        self.cfg.save()
+
+    def _presets_restore(self, game: str, ids: list[str], before: dict | None = None):
+        """Put voices back in this game (Undo also gives their characters back their
+        voices)."""
+        for pid in ids:
+            self.cfg.restore_voice(game, pid)
+        known = {p["id"] for p in self.cfg.settings.presets}
+        for name, fields in (before or {}).items():
+            rec = self.cfg.characters(game).get(name)
+            if rec is not None and fields.get("preset") in known:
+                rec.update(fields)
+        if before:
+            self.cfg.save()
+        if game == self.game:
+            self._reload_presets()
+            self._reload_characters()
+
+    def _preset_restore(self, pid: str):
+        self._presets_restore(self.game, [pid])
+        self._set_status(f"{self.cfg.voice_name(self.game, pid)} is back in {self.game}")
 
     def _preset_delete(self, pid: str, confirmed: bool = False):
         p = self._find_preset(pid)

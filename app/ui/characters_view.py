@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
                                QSizePolicy, QVBoxLayout, QWidget)
 
-from .. import voices
+from .. import profiles, voices
 from ..config import NARRATOR
 from ..presets import CATEGORIES, CATEGORY, category_of
 from . import theme
@@ -71,6 +71,76 @@ def portrait_file(rec: dict):
         return None
     from .. import portraits
     return portraits.path(PORTRAIT_BASE, rec["portrait"])
+
+
+# The Filters popover: groups combine (AND), options within a group add up (OR).
+FILTER_GROUPS = [
+    ("status", "Voice", [("assigned", "Assigned"), ("unassigned", "Unassigned"),
+                         ("ai", "AI cast"), ("manual", "Picked by you")]),
+    ("gender", "Gender", [("female", "Female"), ("male", "Male"), ("unknown", "Not set")]),
+    ("type", "Voice type", [("builtin", "Built-in"), ("custom", "Custom"),
+                            ("ai_made", "AI-generated")]),
+    ("heard", "Heard", [("heard", "Heard"), ("unheard", "Not heard yet")]),
+    ("role", "Role", []),               # options: the roles this game's cast has
+    ("story_role", "Story role", []),
+]
+
+
+def voice_source(rec: dict) -> str:
+    """'ai' (AI cast), 'manual' (picked by the user) or '' (automatic)."""
+    if rec.get("voice_override") or rec.get("preset_auto") is False:
+        return "manual"
+    if rec.get("ai_cast"):
+        return "ai"
+    return ""
+
+
+def facets(name: str, rec: dict, presets: dict[str, dict]) -> dict[str, set]:
+    """Which filter options a character has."""
+    ov = rec.get("voice_override") or ""
+    p = presets.get(rec.get("preset") or "") if not ov else None
+    status = {"assigned" if (ov or p) else "unassigned"}
+    src = voice_source(rec)
+    if src:
+        status.add(src)
+    if ov:
+        kind = {"custom"}
+    elif p:
+        kind = {"ai_made"} if p.get("ai_made") else (
+            {"custom"} if str(p.get("id", "")).startswith("u-") else {"builtin"})
+    else:
+        kind = {"custom"}
+    g = rec.get("gender")
+    return {"status": status, "gender": {g if g in ("female", "male") else "unknown"},
+            "type": kind,
+            "heard": {"heard" if int(rec.get("lines", 0) or 0) > 0 else "unheard"},
+            "role": {rec["role"]} if rec.get("role") else set(),
+            "story_role": {profiles.value(rec, "story_role")}
+            if profiles.value(rec, "story_role") else set()}
+
+
+def char_matches(name: str, rec: dict, chosen: dict[str, set], presets: dict) -> bool:
+    if not any(chosen.values()):
+        return True
+    have = facets(name, rec, presets)
+    return all(not want or (have.get(g, set()) & want) for g, want in chosen.items())
+
+
+def search_text(name: str, rec: dict, presets: dict[str, dict], group: str = "") -> str:
+    """Everything a character is found by: name, other names, voice name, gender, roles
+    and profile."""
+    ov = rec.get("voice_override") or ""
+    p = presets.get(rec.get("preset") or "") if not ov else None
+    voice = ("windows voice" if ov.startswith("sapi:") else "voicestudio voice" if ov
+             else (p.get("name", "") if p else "custom voice"))
+    g = rec.get("gender") or "unknown"
+    src = voice_source(rec)
+    parts = ["narrator" if name == NARRATOR else name, *(rec.get("aliases") or []), voice,
+             (p or {}).get("_own_name", ""), g, "unassigned" if g not in ("male", "female")
+             else "", rec.get("role", ""), group,
+             "ai cast" if src == "ai" else "picked by you" if src == "manual" else "",
+             profiles.search_text(rec)]
+    return " ".join(x for x in parts if x).lower()
 
 
 def filter_counts(chars: dict[str, dict]) -> dict[str, int]:
@@ -135,6 +205,10 @@ class CharacterCard(QWidget):
     # name, action, payload: ("grab", None) from the game screen, ("bytes", png/jpg…),
     # ("file", path) a chosen / dropped file, ("clear", None). Portraits are optional.
     portrait = Signal(str, str, object)
+    recast_ai = Signal(str)              # name: Recast with AI (a proposal first)
+    edit_profile = Signal(str)           # name: open the profile editor
+    use_suggestion = Signal(str)         # name: take the AI's suggested voice
+    dismiss_suggestion = Signal(str)
 
     def __init__(self, name: str, rec: dict, presets: dict[str, dict] | None = None):
         super().__init__()
@@ -233,6 +307,39 @@ class CharacterCard(QWidget):
                             tip="All voices, grouped by kind and who they suit",
                             slot=lambda: self.pick_voice.emit(self.name)), 0, Qt.AlignTop)
         voice_v.addWidget(self.voice_box)
+        # Who chose the voice (AI or you), and asking the AI about this character only.
+        arow = QHBoxLayout()
+        arow.setSpacing(8)
+        self.lbl_source = label("", "pill")
+        self.lbl_source.hide()
+        arow.addWidget(self.lbl_source)
+        self.lbl_ai_why = label("", "footnote", wrap=True)
+        arow.addWidget(self.lbl_ai_why, 1)
+        self.b_recast = button("Recast with AI", "wand-sparkles", "ghost",
+                               tip="The AI reads this character's lines and profile and "
+                                   "suggests a voice (or a new one). Only this character; "
+                                   "nothing changes until you apply it.",
+                               slot=lambda: self.recast_ai.emit(self.name))
+        arow.addWidget(self.b_recast, 0, Qt.AlignTop)
+        voice_v.addLayout(arow)
+        # An AI suggestion for a character already heard (never applied by itself).
+        self.suggest_box = QFrame()
+        self.suggest_box.setObjectName("card")
+        sb = QHBoxLayout(self.suggest_box)
+        sb.setContentsMargins(14, 8, 10, 8)
+        sb.setSpacing(8)
+        from .components import IconLabel as _IconLabel
+        sb.addWidget(_IconLabel("sparkles", "ACCENT", 16), 0, Qt.AlignVCenter)
+        self.lbl_suggest = label("", "muted", wrap=True)
+        sb.addWidget(self.lbl_suggest, 1)
+        sb.addWidget(button("Use", "check", "primary", tip="Switch to the suggested voice",
+                            slot=lambda: self.use_suggestion.emit(self.name)),
+                     0, Qt.AlignVCenter)
+        sb.addWidget(icon_button("x", "Dismiss the suggestion",
+                                 lambda: self.dismiss_suggestion.emit(self.name), size=14),
+                     0, Qt.AlignVCenter)
+        self.suggest_box.hide()
+        voice_v.addWidget(self.suggest_box)
         # Two important characters with the same voice: say so, offer another voice.
         self.clash_box = QFrame()
         self.clash_box.setObjectName("card")
@@ -366,6 +473,15 @@ class CharacterCard(QWidget):
             cf.addRow(form_label(text), cb)
         cl.addLayout(cf)
         voice_v.addWidget(self.custom_row)
+        # Profile (who they are, for AI casting and you): part of Identity.
+        id_v.addWidget(section("Profile"))
+        self.lbl_profile = label("", "muted", wrap=True)
+        self.lbl_profile.setTextFormat(Qt.RichText)
+        id_v.addWidget(self.lbl_profile)
+        id_v.addWidget(button("Edit profile…", "user", "ghost",
+                              tip="Personality, description, role, speaking style, voice "
+                                  "direction and notes for AI casting",
+                              slot=lambda: self.edit_profile.emit(self.name)), 0, Qt.AlignLeft)
         self.sections = {}
         for key, title, body in (("voice", "Voice", voice_body), ("sound", "Sound", sound_body),
                                  ("identity", "Identity", id_body)):
@@ -492,6 +608,43 @@ class CharacterCard(QWidget):
         self.cb_emotion.setEnabled(on)
         self.emotion_note.setVisible(not on)
 
+    def set_ai_busy(self, on: bool):
+        self.b_recast.setEnabled(not on)
+        self.b_recast.setText("Asking the AI…" if on else "Recast with AI")
+
+    def _show_ai(self, rec: dict):
+        src = voice_source(rec)
+        self.lbl_source.setText({"ai": "AI cast", "manual": "Picked by you"}.get(src, ""))
+        set_tone(self.lbl_source, "accent" if src == "ai" else "")
+        self.lbl_source.setToolTip({"ai": "The AI chose this voice. AI casting may change "
+                                          "it while the character hasn't been heard yet.",
+                                    "manual": "You chose this voice: AI casting never "
+                                              "changes it by itself."}.get(src, ""))
+        self.lbl_source.setVisible(bool(src))
+        why = rec.get("ai_why") if src == "ai" else ""
+        self.lbl_ai_why.setText(f"“{why}”" if why else "")
+        sug = rec.get("ai_suggest") or {}
+        p = self.presets.get(sug.get("preset") or "") if isinstance(sug, dict) else None
+        if p and sug.get("preset") != rec.get("preset"):
+            self.lbl_suggest.setText(f"AI suggests <b>{p.get('name', '')}</b>"
+                                     + (f": {sug['why']}" if sug.get("why") else ""))
+            self.lbl_suggest.setTextFormat(Qt.RichText)
+            self.suggest_box.show()
+        else:
+            self.suggest_box.hide()
+        prof = profiles.get(rec)
+        if prof:
+            rows = []
+            for k, f in prof.items():
+                mark = " <span style='color:%s'>· AI</span>" % theme.ACCENT \
+                    if f["source"] == "ai" else ""
+                v = f["value"].replace("&", "&amp;").replace("<", "&lt;")
+                rows.append(f"<b>{profiles.LABELS[k]}</b>: {v}{mark}")
+            self.lbl_profile.setText("<br>".join(rows))
+        else:
+            self.lbl_profile.setText("No profile yet. Add one so AI casting knows who "
+                                     "this character is.")
+
     def _field(self, key: str, value):
         if not self._loading:
             self.changed.emit(self.name, {key: value})
@@ -586,6 +739,7 @@ class CharacterCard(QWidget):
         aliases = [a for a in rec.get("aliases", []) if a]
         self.lbl_alias.setText("Also called " + ", ".join(aliases) if aliases else "")
         self.lbl_alias.setVisible(bool(aliases))
+        self._show_ai(rec)
         self._loading = False
 
 
@@ -654,6 +808,10 @@ class CharactersView(QWidget):
     card_built = Signal(str)             # a card was built (lazily): give it its state
     main_toggled = Signal(str)           # name: into / out of Main characters
     portrait = Signal(str, str, object)  # see CharacterCard.portrait
+    recast_ai = Signal(str)
+    edit_profile = Signal(str)
+    use_suggestion = Signal(str)
+    dismiss_suggestion = Signal(str)
 
     def __init__(self, group: str = "voice"):
         super().__init__()
@@ -664,6 +822,40 @@ class CharactersView(QWidget):
             "users", "No character selected",
             "Characters appear when they first speak and are remembered for this game."))
         lay.addWidget(self.md)
+        self.md.search.setPlaceholderText("Search: name, voice, role, personality…")
+        self.md.search.setToolTip("Finds characters by name, other names, voice, gender, "
+                                  "role and profile (every word, in any order)")
+        # Filters (a compact popover) + how many match, and what to do when none does.
+        frow = QHBoxLayout()
+        frow.setContentsMargins(0, 0, 0, 0)
+        frow.setSpacing(6)
+        self.b_filters = button("Filters", "funnel", "ghost",
+                                tip="Show only some characters: voice, gender, type, heard, "
+                                    "role", slot=self._filters_menu)
+        frow.addWidget(self.b_filters)
+        self.b_clear = button("Clear all", "x", "ghost", tip="Clear the search and every "
+                              "filter", slot=self.clear_filters)
+        self.b_clear.hide()
+        frow.addWidget(self.b_clear)
+        frow.addStretch(1)
+        self.lbl_count = label("", "footnote")
+        frow.addWidget(self.lbl_count)
+        fbox = QWidget()
+        fbox.setObjectName("transparent")
+        fbox.setLayout(frow)
+        self.md.left_layout.insertWidget(1, fbox)
+        self.no_match = QWidget()
+        self.no_match.setObjectName("transparent")
+        nm = QVBoxLayout(self.no_match)
+        nm.setContentsMargins(4, 8, 4, 8)
+        self.lbl_no_match = label("", "muted", wrap=True)
+        nm.addWidget(self.lbl_no_match)
+        nm.addWidget(button("Clear filters", "x", "ghost", slot=self.clear_filters),
+                     0, Qt.AlignLeft)
+        self.no_match.hide()
+        self.md.left_layout.insertWidget(3, self.no_match)
+        self.chosen: dict[str, set] = {g: set() for g, _t, _o in FILTER_GROUPS}
+        self.md.filtered.connect(self._show_count)
         self.md.add_footer(self._legend())
         self.cards = LazyCards(self.md)
         self._latest: dict[str, dict] = {}
@@ -731,13 +923,108 @@ class CharactersView(QWidget):
     filter_key = "all"
 
     def set_filter(self, key: str):
-        """Filter chips: all / male / female / unassigned / main."""
+        """Filter chips: all / male / female / unassigned / main (they combine with the
+        Filters popover and the search)."""
         self.filter_key = key
         if hasattr(self, "chips") and self.chips.value() != key:
             self.chips.set_value(key)
-        self.md.key_filter = None if key == "all" else \
-            (lambda name: matches_filter(key, name, self._chars.get(name) or {}))
+        self._apply_filters()
+
+    def _apply_filters(self):
+        key, chosen = self.filter_key, {g: set(v) for g, v in self.chosen.items() if v}
+        if key == "all" and not chosen:
+            self.md.key_filter = None
+        else:
+            def keep(name):
+                rec = self._chars.get(name) or {}
+                return matches_filter(key, name, rec) and \
+                    char_matches(name, rec, chosen, self.presets)
+            self.md.key_filter = keep
+        n = sum(len(v) for v in chosen.values())
+        self.b_filters.setText(f"Filters · {n}" if n else "Filters")
+        self.b_clear.setVisible(bool(n or key != "all" or self.md.search.text().strip()))
         self.md.refilter()
+
+    def set_chosen(self, group: str, option: str, on: bool):
+        if group not in self.chosen:
+            return
+        (self.chosen[group].add if on else self.chosen[group].discard)(option)
+        self._apply_filters()
+
+    def clear_filters(self):
+        for v in self.chosen.values():
+            v.clear()
+        self.md.search.blockSignals(True)
+        self.md.search.clear()
+        self.md.search.blockSignals(False)
+        self.set_filter("all")
+
+    def filter_options(self) -> list[tuple[str, str, list[tuple[str, str]]]]:
+        """The popover's groups, roles from this game's cast."""
+        roles = sorted({r.get("role") for r in self._chars.values() if r.get("role")})
+        story = sorted({profiles.value(r, "story_role") for r in self._chars.values()
+                        if profiles.value(r, "story_role")})
+        out = []
+        for g, title, opts in FILTER_GROUPS:
+            if g == "role":
+                opts = [(r, r[:1].upper() + r[1:]) for r in roles]
+            elif g == "story_role":
+                opts = [(r, r) for r in story]
+            if opts:
+                out.append((g, title, opts))
+        return out
+
+    def _filters_menu(self):
+        from PySide6.QtWidgets import QMenu, QWidgetAction
+        from .components import FlowLayout, chip
+        m = QMenu(self)
+        box = QWidget()
+        box.setObjectName("transparent")
+        v = QVBoxLayout(box)
+        v.setContentsMargins(12, 10, 12, 10)
+        v.setSpacing(6)
+        for g, title, opts in self.filter_options():
+            v.addWidget(label(title, "footnote"))
+            row = QWidget()
+            row.setObjectName("transparent")
+            flow = FlowLayout(row, spacing=4)
+            for key, text in opts:
+                c = chip(text, checkable=True)
+                c.setChecked(key in self.chosen[g])
+                c.toggled.connect(lambda on, g=g, k=key: self.set_chosen(g, k, on))
+                flow.addWidget(c)
+            row.setMinimumWidth(320)
+            v.addWidget(row)
+        v.addWidget(button("Clear all", "x", "ghost", slot=lambda: (self.clear_filters(),
+                                                                     m.close())),
+                    0, Qt.AlignLeft)
+        act = QWidgetAction(m)
+        act.setDefaultWidget(box)
+        m.addAction(act)
+        m.exec(self.b_filters.mapToGlobal(self.b_filters.rect().bottomLeft()))
+
+    def _show_count(self, shown: int, total: int):
+        self.lbl_count.setText(f"{shown} of {total}" if shown != total else
+                               (f"{total} characters" if total != 1 else "1 character"))
+        none = total > 0 and shown == 0
+        if none:
+            q = self.md.search.text().strip()
+            self.lbl_no_match.setText(f"No characters match “{q}”." if q and not
+                                      self.md.key_filter else
+                                      "No characters match these filters"
+                                      + (f" and “{q}”." if q else "."))
+        self.no_match.setVisible(none)
+        if hasattr(self, "b_clear"):
+            n = sum(len(v) for v in self.chosen.values())
+            self.b_clear.setVisible(bool(n or self.filter_key != "all"
+                                         or self.md.search.text().strip()))
+
+    def refresh_search(self, name: str):
+        rec = self._chars.get(name)
+        if rec is not None:
+            self.md.set_search_text(name, search_text(name, rec, self.presets,
+                                                      self.group_of(name, rec)))
+            self.md.refilter()
 
     def update_counts(self):
         """The chips say how many are in each group ("Male 14")."""
@@ -820,8 +1107,10 @@ class CharactersView(QWidget):
         av.set_name(name, 30, "" if name == NARRATOR else theme.char_colour(rec))
         av.set_image(portrait_file(rec))
         ov = rec.get("voice_override", "")
+        shown_p = self.presets.get(rec.get("preset") or "")
         voice = ("Windows voice" if ov.startswith("sapi:") else "VoiceStudio voice"
-                 if ov.startswith("vs:") else (design.get("label") if rec.get("preset")
+                 if ov.startswith("vs:") else ((shown_p or {}).get("name") or
+                                               design.get("label") if rec.get("preset")
                                                else "Custom voice") if design else "")
         if rec.get("role"):
             voice = f"{voice}  ·  {rec['role']}" if voice else rec["role"]
@@ -835,6 +1124,18 @@ class CharactersView(QWidget):
             warn.setPixmap(theme.icon("triangle-alert", "WARN", 12).pixmap(12, 12))
             warn.setToolTip("Same voice as " + ", ".join(same))
             row.trail.addWidget(warn)
+        if voice_source(rec) == "ai":
+            ai = label("AI", "pill")
+            set_tone(ai, "accent")
+            ai.setToolTip("Voice chosen by AI casting" + (
+                f": {rec['ai_why']}" if rec.get("ai_why") else ""))
+            row.trail.addWidget(ai)
+        if isinstance(rec.get("ai_suggest"), dict) and rec["ai_suggest"].get("preset") and \
+                rec["ai_suggest"]["preset"] != rec.get("preset"):
+            sg = QLabel()
+            sg.setPixmap(theme.icon("sparkles", "ACCENT", 12).pixmap(12, 12))
+            sg.setToolTip("The AI suggests another voice: open the card")
+            row.trail.addWidget(sg)
         if in_main(rec):
             star = QLabel()
             star.setPixmap(theme.icon("star", "ACCENT", 12).pixmap(12, 12))
@@ -883,6 +1184,7 @@ class CharactersView(QWidget):
                     last = gname
             self._add(name, chars[name], designs.get(name, {}))
         self.update_counts()
+        self._apply_filters()                # the search and filters stay as they were
         if keep in self.cards:
             self.md.select(keep)
         elif names:                         # never an empty detail pane
@@ -891,7 +1193,7 @@ class CharactersView(QWidget):
     def _add(self, name, rec, design):
         self.cards.register(name)
         self.md.add(name, self._row(name, rec, design), lambda n=name: self._build(n),
-                    f"{name} {rec.get('role', '')} {self.group_of(name, rec)}")
+                    search_text(name, rec, self.presets, self.group_of(name, rec)))
 
     def _build(self, name: str) -> "CharacterCard":
         rec = self._latest.pop(name, None) or self._chars.get(name, {})
@@ -911,6 +1213,10 @@ class CharactersView(QWidget):
         card.retry.connect(self.retry.emit)
         card.main_toggled.connect(self.main_toggled.emit)
         card.portrait.connect(self.portrait.emit)
+        card.recast_ai.connect(self.recast_ai.emit)
+        card.edit_profile.connect(self.edit_profile.emit)
+        card.use_suggestion.connect(self.use_suggestion.emit)
+        card.dismiss_suggestion.connect(self.dismiss_suggestion.emit)
         card.set_emotion_master(self.emotion_master)
         self.cards._store(name, card)
         self.card_built.emit(name)
@@ -936,6 +1242,8 @@ class CharactersView(QWidget):
                 card.update_rec(rec, design)
                 card.set_clash(self._clashes.get(name, []), self._lines())
             self.md.set_row(name, self._row(name, rec, design))
+            self.md.set_search_text(name, search_text(name, rec, self.presets,
+                                                      self.group_of(name, rec)))
             return
         self._add(name, rec, design)
         self._update_clashes(skip=name)
