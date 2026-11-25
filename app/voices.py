@@ -437,7 +437,8 @@ def complete_character(name: str, rec: dict, others: dict[str, dict],
         out.setdefault("voice_override", "")
         return out
     gender = rec.get("gender") or guess_gender(name)
-    out = {"gender_auto": rec.get("gender_auto", True), "voice_override": ""}
+    out = {"gender_auto": rec.get("gender_auto", True), "voice_override": "",
+           "preset_auto": True}         # False once the user picks a voice by hand
     out.update(custom_design(name, gender, others))
     out["preset"] = pick_preset(gender, others, presets, rec.get("role", ""),
                                 narrator=name == NARRATOR)

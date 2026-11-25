@@ -143,6 +143,16 @@ class Settings:
     quality_v3: int = 1                   # 0 in older settings: their quality moves to Best
     emotion_strength: str = "normal"      # subtle / normal / strong
     theme: str = "system"                 # system / light / dark
+    # AI casting (app/ai_cast.py): off by default; nothing is sent anywhere while off.
+    ai_cast: bool = False
+    ai_provider: str = "online"           # "online" (Gemini…) | "ollama" (this PC)
+    ai_online_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    ai_online_model: str = "gemini-3.5-flash"
+    ai_online_key: str = ""               # "" = GEMINI_API_KEY (environment or .env)
+    ai_ollama_url: str = "http://127.0.0.1:11434"
+    ai_ollama_model: str = "qwen3:4b"
+    ai_fallback_ollama: bool = True       # the online service fails: ask Ollama
+    voices_used_filter: str = "all"       # Voices page: "all" | "used" | "unused" (this game)
 
 
 def _migrate(data: dict) -> dict:
@@ -342,13 +352,97 @@ class Config:
                          if rec and rec.get(k) is not None}
                 if rec and rec.get("legacy"):
                     keep["voice_override"] = rec.get("voice_override", "")
-                chars[key] = complete_character(key, keep, others, self.settings.presets)
+                chars[key] = complete_character(key, keep, others, self.game_presets(game))
                 chars[key].update(extra)
+                if rec and isinstance(rec.get("profile"), dict):
+                    chars[key]["profile"] = rec["profile"]
+                elif "profile" not in chars[key]:
+                    from .profiles import basic
+                    prof = basic(key, narrator=key == NARRATOR)
+                    if prof:
+                        chars[key]["profile"] = prof
                 import time
                 chars[key].setdefault("first_seen",
                                       (rec or {}).get("first_seen") or time.time())
                 self.save()
             return chars[key]
+
+    # ---- voices per game: removed here only, renamed here only ----
+    def removed_voices(self, game: str) -> set[str]:
+        """Voices taken out of this game (the other games keep them)."""
+        info = self.settings.games.get(game) or {}
+        return {str(x) for x in (info.get("removed_voices") or [])}
+
+    def game_presets(self, game: str) -> list[dict]:
+        """The voices this game can use: every voice, minus the ones removed from it."""
+        gone = self.removed_voices(game) if game else set()
+        if not gone:
+            return self.settings.presets
+        return [p for p in self.settings.presets if p["id"] not in gone]
+
+    def voice_names(self, game: str) -> dict[str, str]:
+        """{voice id: this game's own name for it}."""
+        info = self.settings.games.get(game) or {}
+        names = info.get("voice_names")
+        return dict(names) if isinstance(names, dict) else {}
+
+    def voice_name(self, game: str, pid: str) -> str:
+        """The name a voice has in this game (its own name unless renamed here)."""
+        own = self.voice_names(game).get(pid) if game else None
+        if own:
+            return own
+        p = next((x for x in self.settings.presets if x["id"] == pid), None)
+        return (p or {}).get("name", "")
+
+    def set_voice_name(self, game: str, pid: str, name: str) -> None:
+        """Rename a voice for this game only ('' or its own name = back to its own)."""
+        name = (name or "").strip()
+        p = next((x for x in self.settings.presets if x["id"] == pid), None)
+        with self._lock:
+            info = self.game_info(game)
+            names = dict(info.get("voice_names") or {})
+            if not name or (p and name == p.get("name")):
+                names.pop(pid, None)
+            else:
+                names[pid] = name[:60]
+            if names:
+                info["voice_names"] = names
+            else:
+                info.pop("voice_names", None)
+            self.save()
+
+    def remove_voice(self, game: str, pid: str) -> list[str]:
+        """Take a voice out of this game only. Its characters here need another voice;
+        returns their names (the caller re-casts them). Other games are untouched."""
+        with self._lock:
+            info = self.game_info(game)
+            gone = list(dict.fromkeys(list(info.get("removed_voices") or []) + [pid]))
+            info["removed_voices"] = gone
+            names = dict(info.get("voice_names") or {})
+            if names.pop(pid, None) is not None:
+                if names:
+                    info["voice_names"] = names
+                else:
+                    info.pop("voice_names", None)
+            users = [n for n, r in self.characters(game).items()
+                     if r.get("preset") == pid and not r.get("voice_override")]
+            self.save()
+            return users
+
+    def restore_voice(self, game: str, pid: str) -> None:
+        with self._lock:
+            info = self.game_info(game)
+            gone = [x for x in (info.get("removed_voices") or []) if x != pid]
+            if gone:
+                info["removed_voices"] = gone
+            else:
+                info.pop("removed_voices", None)
+            self.save()
+
+    def voice_used_anywhere(self, pid: str) -> bool:
+        return any(r.get("preset") == pid and not r.get("voice_override")
+                   for chars in self.settings.voices.values() for r in chars.values()
+                   if isinstance(r, dict))
 
     def design(self, game: str, speaker: str) -> dict:
         """Effective voice design (preset + character + global accent)."""
@@ -612,6 +706,8 @@ class Config:
                     b["portrait"] = a["portrait"]
             if a.get("main_cast") is True and b.get("main_cast") is not True:
                 b["main_cast"] = True
+            if a.get("profile") and not b.get("profile"):    # dst's own profile wins
+                b["profile"] = a["profile"]
             rules = self.game_fixups(game)
             if not any(r.get("find", "").lower() == src.lower() for r in rules):
                 rules.append({"find": src, "replace": dst, "whole_word": True,

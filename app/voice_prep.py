@@ -36,10 +36,10 @@ def shown_as_someone_else(p: Plan, known: set[str], seen: set[str]) -> bool:
     return p.name not in known and any(i in seen for i in p.ids)
 
 
-def plan(script, speaker_tag: Callable[[str], tuple[str, str]], read_narrator: bool,
-         min_lines: int = MIN_LINES, min_mood: int = MIN_MOOD) -> list[Plan]:
-    """The characters worth a voice ahead, most lines first, each with the moods its
-    lines use (most-used first). speaker_tag: "X (thinking)" -> ("X", hint)."""
+def lines_by_speaker(script, speaker_tag: Callable[[str], tuple[str, str]],
+                     read_narrator: bool):
+    """({character: [(text, mood hint)]}, {character: [line ids]}) in script order.
+    speaker_tag: "X (thinking)" -> ("X", hint)."""
     texts: dict[str, list[tuple[str, str]]] = {}
     ids: dict[str, list[str]] = {}
     names: dict[str, tuple[str, str]] = {}
@@ -54,6 +54,14 @@ def plan(script, speaker_tag: Callable[[str], tuple[str, str]], read_narrator: b
         if name:
             texts.setdefault(name, []).append((ln.text, hint))
             ids.setdefault(name, []).append(ln.id)
+    return texts, ids
+
+
+def plan(script, speaker_tag: Callable[[str], tuple[str, str]], read_narrator: bool,
+         min_lines: int = MIN_LINES, min_mood: int = MIN_MOOD) -> list[Plan]:
+    """The characters worth a voice ahead, most lines first, each with the moods its
+    lines use (most-used first). speaker_tag: "X (thinking)" -> ("X", hint)."""
+    texts, ids = lines_by_speaker(script, speaker_tag, read_narrator)
     out = []
     for name, items in texts.items():
         if len(items) < min_lines:
