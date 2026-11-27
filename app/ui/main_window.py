@@ -2066,7 +2066,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
 
     def _reload_characters(self):
         chars = self.cfg.met_characters(self.game)
-        self.chars.load(chars, self._designs())
+        unmet = {n: r for n, r in self.cfg.characters(self.game).items() if r.get("unmet")}
+        designs = self._designs()
+        designs.update({n: self.cfg.design(self.game, n) for n in unmet})
+        self.chars.load(chars, designs, unmet)
         if hasattr(self, "presets_view"):          # (a voice may have changed hands)
             self._cast_selection_changed(self.chars.md.current())
         if hasattr(self, "cast"):

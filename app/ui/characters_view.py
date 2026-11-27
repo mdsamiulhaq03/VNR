@@ -817,7 +817,8 @@ class LazyCards:
 
 TILE = (176, 236)                  # Cast grid tile (w, h)
 STATUS_CHIP = {"ready": ("ready", "OK"), "making": ("making voice", "WARN"),
-               "failed": ("failed · retry", "DANGER"), "": ("voice not made", "TEXT_3")}
+               "failed": ("failed · retry", "DANGER"), "": ("voice not made", "TEXT_3"),
+               "unmet": ("not met yet", "TEXT_3")}
 
 
 class PortraitTile(QWidget):
@@ -838,6 +839,7 @@ class PortraitTile(QWidget):
         self.subtitle, self.lines = subtitle, lines
         self.marks = marks                     # (icon, role, tooltip)
         self.status: str | None = None
+        self.unmet = bool(rec.get("unmet"))    # in the script, hasn't spoken yet
         from PySide6.QtGui import QPixmap
         img = portrait_file(rec)
         pm = QPixmap(str(img)) if img else QPixmap()
@@ -885,6 +887,8 @@ class PortraitTile(QWidget):
         card.addRoundedRect(r, 14, 14)
         p.fillPath(card, QColor(theme.CARD))
         pic = QRectF(r.x(), r.y(), r.width(), self._pic_h())
+        if self.unmet:
+            p.setOpacity(0.62)
         p.save()
         p.setClipPath(card)
         col = QColor(theme.resolve(self.colour) if self.colour else theme.ACCENT)
@@ -909,12 +913,17 @@ class PortraitTile(QWidget):
             p.setOpacity(1.0)
         p.restore()
         hover = self.underMouse()
-        p.setPen(QPen(QColor(theme.ACCENT if hover else theme.BORDER), 1.5 if hover else 1))
+        pen = QPen(QColor(theme.ACCENT if hover else theme.BORDER_HOVER if self.unmet
+                          else theme.BORDER), 1.5 if hover else 1)
+        if self.unmet and not hover:
+            pen.setStyle(Qt.DashLine)
+        p.setPen(pen)
         p.setBrush(Qt.NoBrush)
         p.drawPath(card)
         # status chip, top left
-        if self.status is not None:
-            text, role = STATUS_CHIP.get(self.status, STATUS_CHIP[""])
+        if self.status is not None or self.unmet:
+            text, role = STATUS_CHIP["unmet" if self.unmet else self.status] \
+                if (self.unmet or self.status in STATUS_CHIP) else STATUS_CHIP[""]
             f = QFont(theme.SANS)
             f.setPixelSize(10)
             f.setWeight(QFont.DemiBold)
@@ -1045,6 +1054,7 @@ class CharactersView(QWidget):
         self._chars: dict[str, dict] = {}
         self._designs: dict[str, dict] = {}
         self._tiles: dict[str, PortraitTile] = {}
+        self._unmet: dict[str, dict] = {}
         self._clashes: dict = {}
         # Ctrl+V anywhere on the Cast page: the picture becomes the shown character's
         # portrait (the search box keeps its own paste).
@@ -1118,7 +1128,7 @@ class CharactersView(QWidget):
             self.md.key_filter = None
         else:
             def keep(name):
-                rec = self._chars.get(name) or {}
+                rec = self._chars.get(name) or self._unmet.get(name) or {}
                 return matches_filter(key, name, rec) and \
                     char_matches(name, rec, chosen, self.presets)
             self.md.key_filter = keep
@@ -1186,8 +1196,15 @@ class CharactersView(QWidget):
         m.exec(self.b_filters.mapToGlobal(self.b_filters.rect().bottomLeft()))
 
     def _show_count(self, shown: int, total: int):
-        self.lbl_count.setText(f"{shown} of {total}" if shown != total else
-                               (f"{total} characters" if total != 1 else "1 character"))
+        n_unmet = len(self._unmet)
+        met = total - n_unmet
+        if shown != total:
+            text = f"{shown} of {total}"
+        else:
+            text = f"{met} character{'s' if met != 1 else ''}"
+            if n_unmet:
+                text += f" · {n_unmet} not met yet"
+        self.lbl_count.setText(text)
         none = total > 0 and shown == 0
         if none:
             q = self.md.search.text().strip()
@@ -1251,7 +1268,7 @@ class CharactersView(QWidget):
     def _group_chosen(self, _i):
         self.group = self.cb_group.currentData()
         self.group_changed.emit(self.group)
-        self.load(self._chars, self._designs)
+        self.load(self._chars, self._designs, self._unmet)
 
     def set_sources(self, presets: list[dict], vs_profiles: list[dict], sapi_voices: list[str]):
         """Voices that aren't presets (for the picker's "Other" section) and the presets
@@ -1270,7 +1287,7 @@ class CharactersView(QWidget):
         self.sources = src
         sig = repr(presets)                  # by value: presets are edited in place
         if self._chars and sig != getattr(self, "_presets_sig", None):
-            self.load(self._chars, self._designs)   # groups and labels follow the presets
+            self.load(self._chars, self._designs, self._unmet)   # groups and labels follow the presets
         self._presets_sig = sig
 
     def group_of(self, name: str, rec: dict) -> str:
@@ -1352,6 +1369,15 @@ class CharactersView(QWidget):
         if isinstance(rec.get("ai_suggest"), dict) and rec["ai_suggest"].get("preset") and \
                 rec["ai_suggest"]["preset"] != rec.get("preset"):
             marks.append(("wand-sparkles", "WARN", "The AI suggests another voice: open the card"))
+        if rec.get("unmet"):
+            st = None
+            if self.status_of is not None:
+                try:
+                    st = self.status_of(name)
+                except Exception:
+                    st = None
+            subtitle = ("voice ready from the script" if st == "ready"
+                        else "voice made from the script")
         t = PortraitTile(name, rec, subtitle, n_lines, marks,
                          lambda _=False, n=name: self.preview.emit(n))
         if marks:
@@ -1375,8 +1401,12 @@ class CharactersView(QWidget):
             except RuntimeError:                 # replaced meanwhile
                 pass
 
-    def load(self, chars: dict[str, dict], designs: dict[str, dict]):
+    def load(self, chars: dict[str, dict], designs: dict[str, dict],
+             unmet: dict[str, dict] | None = None):
+        """unmet: characters in the game's script who haven't spoken yet (their voice is
+        made ahead): shown last, dimmed, in the grid only."""
         self._tiles = {}
+        self._unmet = dict(unmet or {}) if self.md.grid else {}
         self._chars, self._designs = chars, designs
         self._presets_sig = repr(list(self.presets.values()))
         self._update_merge_button()
@@ -1406,6 +1436,10 @@ class CharactersView(QWidget):
                     self.md.add_header(gname)
                     last = gname
             self._add(name, chars[name], designs.get(name, {}))
+        if self._unmet:
+            self.md.add_header("Not met yet", len(self._unmet))
+            for name in sorted(self._unmet, key=str.lower):
+                self._add(name, self._unmet[name], designs.get(name, {}))
         self.update_counts()
         self._apply_filters()                # the search and filters stay as they were
         if keep in self.cards:
@@ -1419,7 +1453,8 @@ class CharactersView(QWidget):
                     search_text(name, rec, self.presets, self.group_of(name, rec)))
 
     def _build(self, name: str) -> "CharacterCard":
-        rec = self._latest.pop(name, None) or self._chars.get(name, {})
+        rec = self._latest.pop(name, None) or self._chars.get(name) or \
+            getattr(self, "_unmet", {}).get(name, {})
         design = self._designs.get(name, {})
         card = CharacterCard(name, rec, self.presets)
         card.update_rec(rec, design)
