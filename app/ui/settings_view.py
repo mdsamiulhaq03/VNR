@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFram
 from .. import voices
 from ..config import DEFAULT_HOTKEYS
 from ..sources import preprocess
+from . import theme
+from .components import button, icon_button, label
 
 MODES = [("learn", "Auto + learned text colour (recommended)"), ("auto", "Auto"),
          ("color", "Text colour only (pick it below)"), ("off", "Off")]
@@ -122,7 +124,7 @@ def _tip_of(control) -> str:
     else:
         kids = [control.itemAt(i).widget() for i in range(control.count())]
     for k in kids:
-        if k is not None and k.toolTip():
+        if k is not None and k.toolTip() and not isinstance(k, QPushButton):
             return k.toolTip()
     return ""
 
@@ -283,6 +285,79 @@ SECTIONS = [  # (nav title, icon, description), in the order the groups are buil
 ]
 
 
+class QualityCards(QWidget):
+    """Speed / quality as three cards (Fast · Balanced · Best, with the time a sentence
+    takes). The combo box stays the value (and keeps its signal); it's just not shown."""
+
+    CARDS = [("fast", "Fast", "~1 s a sentence"), ("balanced", "Balanced", "~1.5 s a sentence"),
+             ("best", "Best", "~3 s a sentence")]
+
+    def __init__(self, combo: QComboBox):
+        super().__init__()
+        self.setObjectName("transparent")
+        self.combo = combo
+        combo.setParent(self)
+        combo.hide()
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(8)
+        self.cards: dict[str, QPushButton] = {}
+        for key, title, sub in self.CARDS:
+            b = QPushButton(f"{title}\n{sub}")
+            b.setObjectName("choiceCard")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setAccessibleName(f"{title}: {sub}")
+            b.clicked.connect(lambda _=False, k=key: self._pick(k))
+            self.cards[key] = b
+            h.addWidget(b)
+        self.setToolTip(combo.toolTip())
+        combo.currentIndexChanged.connect(lambda _i: self._sync())
+        self._sync()
+
+    def _pick(self, key: str):
+        i = self.combo.findData(key)
+        if i >= 0:
+            self.combo.setCurrentIndex(i)
+        self._sync()
+
+    def _sync(self):
+        cur = self.combo.currentData()
+        for k, b in self.cards.items():
+            b.setChecked(k == cur)
+
+
+class VsStatusCard(QFrame):
+    """Voice page, top: is VoiceStudio connected (and on what), with Start when it's
+    off."""
+
+    def __init__(self, start):
+        super().__init__()
+        self.setObjectName("settingsGroup")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(20, 14, 20, 14)
+        h.setSpacing(12)
+        from .components import ColorDot
+        self.dot = ColorDot("TEXT_3", 10)
+        h.addWidget(self.dot)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        self.title = label("VoiceStudio", "rowTitle")
+        self.detail = label("", "footnote", wrap=True)
+        col.addWidget(self.title)
+        col.addWidget(self.detail)
+        h.addLayout(col, 1)
+        self.b_start = button("Start VoiceStudio", "play", "primary", slot=start)
+        self.b_start.hide()
+        h.addWidget(self.b_start)
+
+    def set(self, text: str, role: str, detail: str, offline: bool):
+        self.title.setText({"VoiceStudio": "VoiceStudio connected"}.get(text, text))
+        self.detail.setText(detail)
+        self.dot.set_color(role)
+        self.b_start.setVisible(offline)
+
+
 class SettingsView(QWidget):
     ocr_options_changed = Signal()
     hotkeys_changed = Signal()
@@ -298,6 +373,8 @@ class SettingsView(QWidget):
     appearance_changed = Signal()        # accent, reading size, density, motion
     emotion_changed = Signal(bool)       # Voice > Emotion master switch
     ai_changed = Signal()                # AI casting settings
+    start_vs_requested = Signal()        # Voice: Start VoiceStudio (status card)
+    test_line_requested = Signal()       # Voice: hear a test line
     ai_recast = Signal()                 # "Re-cast this game with AI"
     _ai_result = Signal(str, bool)       # (test message, ok) from the test thread
     _ai_models = Signal(str, list)       # (provider, model names) from a thread
@@ -641,7 +718,8 @@ class SettingsView(QWidget):
         self.cb_quality.setToolTip("Time until the voice starts: the first sentence of a line "
                                    "(the rest is made while it plays). Long sentences take a "
                                    "little longer; a slower graphics card takes longer too.")
-        vf.addRow("Speed / quality:", self.cb_quality)
+        self.quality_cards = QualityCards(self.cb_quality)
+        vf.addRow("Speed / quality:", self.quality_cards)
         self.cb_quick = QCheckBox("Quick start (Best): first sentence faster (about 1.7 s "
                                   "instead of 3 s)")
         self.cb_quick.setToolTip("The rest of the line uses Best quality, made while the "
@@ -1444,7 +1522,7 @@ class SettingsView(QWidget):
         nl.addSpacing(6)
         items = list(zip(SECTIONS, groups)) + [(("About", "info", ""), None)]
         for i, ((title, icon, desc), grp) in enumerate(items):
-            b = QPushButton(title)
+            b = QPushButton(title.replace("&", "&&"))
             b.setObjectName("nav")
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
@@ -1465,12 +1543,20 @@ class SettingsView(QWidget):
                 pl.addWidget(label(desc, "muted", wrap=True))
             pl.addSpacing(12)
             if grp is not None:
+                if title == "Voice":
+                    self.vs_card = VsStatusCard(self.start_vs_requested.emit)
+                    self.vs_card.setMaximumWidth(720)
+                    pl.addWidget(self.vs_card)
+                    pl.addSpacing(8)
                 grp.setTitle("")
                 grp.setMaximumWidth(720)
                 grp.setObjectName("settingsGroup")    # a card of rows
                 if grp is not getattr(self, "logs", None):
                     _rows_from(grp)
                 pl.addWidget(grp)
+                if title == "Voice":
+                    pl.addSpacing(8)
+                    pl.addWidget(self._test_card())
             else:
                 self._about(pl)
             pl.addStretch(1)
@@ -1483,6 +1569,29 @@ class SettingsView(QWidget):
         root.addWidget(nav_box)
         root.addWidget(self.stack, 1)
         self.show_section(0)
+
+    def _test_card(self) -> QFrame:
+        """Voice: hear a test line with these settings."""
+        c = QFrame()
+        c.setObjectName("settingsGroup")
+        c.setMaximumWidth(720)
+        h = QHBoxLayout(c)
+        h.setContentsMargins(16, 12, 20, 12)
+        h.setSpacing(12)
+        b = icon_button("play", "Hear a test line", lambda: self.test_line_requested.emit(),
+                        size=16)
+        b.setObjectName("roundPrimary")
+        b.setIcon(theme.icon("play", "ON_ACCENT", 16))
+        b.setFixedSize(40, 40)
+        h.addWidget(b)
+        h.addWidget(label("Hear a test line with these settings", "rowTitle"), 1)
+        h.addWidget(label("changes are saved at once", "footnote"))
+        return c
+
+    def set_vs_status(self, text: str, role: str, detail: str, offline: bool):
+        """The Voice page's status card (the window's VoiceStudio light, in words)."""
+        if hasattr(self, "vs_card"):
+            self.vs_card.set(text, role, detail, offline)
 
     def show_section(self, i: int):
         self.stack.setCurrentIndex(i)

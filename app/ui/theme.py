@@ -699,10 +699,10 @@ QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
 QGroupBox {{ background: transparent; border: none; margin-top: 22px; padding: 8px 0 0 0;
     font-size: {FS_BASE}px; font-weight: 600; color: {TEXT}; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 0; padding: 0; color: {TEXT}; }}
-QGroupBox#settingsGroup {{ background: {CARD}; border: 1px solid {card_border};
+QGroupBox#settingsGroup, QFrame#settingsGroup {{ background: {CARD}; border: 1px solid {card_border};
     border-radius: {RADIUS_LG}px; margin-top: 0; padding: 0; font-size: {FS_SM}px;
     font-weight: 400; }}
-QGroupBox#settingsGroup QLabel {{ background: transparent; }}
+QGroupBox#settingsGroup QLabel, QFrame#settingsGroup QLabel {{ background: transparent; }}
 QMessageBox {{ background: {PANEL}; }}
 QMessageBox QLabel {{ color: {TEXT}; }}
 QProgressBar {{ background: {HOVER}; border: none; border-radius: 3px;
@@ -746,6 +746,11 @@ QLabel#strong {{ font-weight: 600; }}
 QLabel#bannerTitle {{ font-family: "{HEAD}"; font-size: 32px; font-weight: 700; color: {TEXT};
     letter-spacing: -0.4px; }}
 QFrame#recordTile {{ background: {ELEVATED}; border: none; border-radius: 10px; }}
+QPushButton#choiceCard {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 12px;
+    padding: 8px 14px; min-height: 40px; text-align: left; font-weight: 500; color: {TEXT}; }}
+QPushButton#choiceCard:hover {{ border-color: {BORDER_HOVER}; }}
+QPushButton#choiceCard:checked {{ background: {ACCENT_SOFT}; border: 1.5px solid {ACCENT};
+    color: {TEXT}; }}
 QLabel#strong[tone="ok"] {{ color: {OK}; }}
 QLabel#headline {{ font-size: {FS_MD}px; font-weight: 600; letter-spacing: -0.1px; }}
 QLabel#stat {{ font-size: {FS_XL}px; font-weight: 600; color: {TEXT}; letter-spacing: -0.3px; }}

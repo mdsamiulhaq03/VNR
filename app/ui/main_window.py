@@ -275,6 +275,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             QApplication.instance().setQuitOnLastWindowClosed(False)
             self._apply_tray()
         self.settings_view.tray_changed.connect(self._apply_tray)
+        self.settings_view.start_vs_requested.connect(self._start_voicestudio)
+        self.settings_view.test_line_requested.connect(lambda: self._preview(NARRATOR))
         self.settings_view.prepare_ahead_changed.connect(self._prepare_ahead_changed)
         self._build_chat_head()
         self._build_subtitles()
@@ -2864,6 +2866,12 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             when = time.strftime("%H:%M", time.localtime(vs.last_error_at))
             lines.append(f"Last error ({when}): {vs.last_error[:160]}")
         self.st_vs.set(state[0], state[1], pulse=state[2], tip="\n".join(lines))
+        if hasattr(self, "settings_view"):
+            detail = " · ".join(x for x in (self.cfg.settings.voicestudio_url.replace(
+                "http://", ""), info.get("device", "")) if x) if ok else (lines[0] if lines
+                                                                         else "")
+            self.settings_view.set_vs_status(state[0], state[1], detail,
+                                             offline=not ok and not st.starting)
 
     def _vs_menu(self, at):
         m = QMenu(self)
