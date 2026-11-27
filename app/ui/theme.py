@@ -769,6 +769,9 @@ QWidget#listPane {{ background: {BG}; border: none; }}
 QListWidget#tileGrid {{ background: transparent; border: none; padding: 4px; }}
 QListWidget#tileGrid::item {{ border-radius: 16px; padding: 0; background: transparent; }}
 QListWidget#tileGrid::item:selected {{ background: {ACCENT_SOFT}; }}
+QFrame#voiceTile {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 14px; }}
+QFrame#voiceTile:hover {{ border-color: {ACCENT}; }}
+QLabel#usedBy {{ font-size: {FS_XS}px; color: {OK}; }}
 QScrollArea#drawer {{ background: {PANEL}; border-left: 1px solid {BORDER}; }}
 QScrollArea#drawer > QWidget > QWidget {{ background: {PANEL}; }}
 QWidget#navPane QScrollArea, QWidget#navPane QScrollArea > QWidget > QWidget {{ background: {PANEL}; }}

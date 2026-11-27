@@ -413,7 +413,7 @@ class PresetCard(QWidget):
         self.pid = p["id"]
         self._loading = True
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(28, 22, 28, 22)
+        outer.setContentsMargins(20, 18, 20, 20)        # (a drawer beside the gallery)
         outer.setSpacing(0)
         body = QWidget()
         body.setObjectName("transparent")
@@ -504,7 +504,6 @@ class PresetCard(QWidget):
                                 "neutral voice plays until it's ready)")
         self.cb_mood.setAccessibleName("Emotion")
         self.cb_mood.setMaximumWidth(150)
-        cmp.addWidget(self.cb_mood)
         cmp.addStretch(1)
         lay.addLayout(cmp)
         act = QHBoxLayout()
@@ -520,6 +519,7 @@ class PresetCard(QWidget):
                                 slot=lambda: self.prepare.emit(self.pid))
         act.addWidget(self.b_prepare)
         act.addStretch(1)
+        act.addWidget(self.cb_mood)                   # the mood the samples are heard in
         lay.addLayout(act)
 
         # Personality: what she's like, how she sounds, what the engine can really do
@@ -749,6 +749,111 @@ STATUS = {
 }
 
 
+VOICE_TILE = (224, 150)            # Voices gallery tile (w, h)
+
+
+class _MiniWave(QWidget):
+    """A small, still waveform: each voice's own shape (from its id)."""
+
+    def __init__(self, key: str, tone: str):
+        super().__init__()
+        import hashlib
+        self.setFixedHeight(26)
+        h = hashlib.md5(key.encode("utf-8")).digest()
+        self.amp = [0.2 + (h[i % len(h)] / 255) * 0.8 for i in range(40)]
+        self.tone = tone
+
+    def paintEvent(self, _e):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QPainter
+        p = QPainter(self)
+        col = QColor(theme.resolve(self.tone))
+        col.setAlphaF(0.75)
+        n = max(8, (self.width() + 2) // 5)
+        for i in range(n):
+            a = self.amp[i % len(self.amp)]
+            bh = max(3.0, a * self.height())
+            p.fillRect(QRectF(i * 5, (self.height() - bh) / 2, 3, bh), col)
+
+
+class VoiceTile(QFrame):
+    """A voice in the gallery: ▶, its name and what it's like, a ★, its own little
+    waveform, who uses it in this game, and its state (AI, Current, Ready / Failed…)."""
+
+    def __init__(self, view: "PresetsView", p: dict, status: str):
+        super().__init__()
+        self.setObjectName("voiceTile")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFixedSize(*VOICE_TILE)
+        pid = p["id"]
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 10)
+        lay.setSpacing(8)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        play = icon_button("play", f"Hear {p.get('name', 'this voice')}",
+                           lambda _=False: view.preview.emit(pid), size=14)
+        play.setObjectName("roundPrimary")
+        from . import theme as _t
+        play.setIcon(_t.icon("play", "ON_ACCENT", 14))
+        play.setFixedSize(36, 36)
+        top.addWidget(play, 0, Qt.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(1)
+        g = p.get("gender")
+        sub = (f"{nice(p.get('age', ''))}, {nice(p.get('pitch', '')).lower()}, "
+               f"{nice(p.get('accent', '').replace(' accent', '')) or 'any accent'}")
+        self.t = ElidedLabel(p.get("name", ""), "strong")
+        self.s = ElidedLabel(p.get("note") or sub, "footnote")
+        self.s.setToolTip(sub)
+        col.addWidget(self.t)
+        col.addWidget(self.s)
+        top.addLayout(col, 1)
+        self.star = icon_button("star", "Add to favourites", checkable=True, size=14)
+        on = pid in view.favorites
+        self.star.setChecked(on)
+        view._paint_star(self.star, on)
+        self.star.toggled.connect(lambda v: view.favorite.emit(pid, v))
+        view._stars[pid] = self.star
+        top.addWidget(self.star, 0, Qt.AlignTop)
+        lay.addLayout(top)
+        lay.addWidget(_MiniWave(pid, "MALE" if g == "male" else "ACCENT"))
+        foot = QHBoxLayout()
+        foot.setSpacing(6)
+        users = view.used.get(pid, [])
+        if users:
+            who = users[0] if len(users) == 1 else f"{users[0]} +{len(users) - 1}"
+            u = ElidedLabel(f"● {who} uses this", "usedBy")
+            u.setToolTip("Used by " + ", ".join(users))
+        else:
+            u = label("Not used in this game", "footnote")
+        foot.addWidget(u, 1)
+        if p.get("ai_made"):
+            ai = label("AI", "pill")
+            set_tone(ai, "accent")
+            ai.setToolTip("Made by AI casting" + (" for this game" if p.get("_made_here")
+                                                  else ""))
+            foot.addWidget(ai)
+        cur_pid, who = view.current_for
+        if who and cur_pid == pid:
+            pill = label("Current", "pill")
+            set_tone(pill, "accent")
+            pill.setToolTip(f"{who}'s voice (the character selected on the Cast page)")
+            foot.addWidget(pill)
+        text, tone, tip = STATUS.get(status, STATUS[""])
+        badge = label("Generating…" if status == "making" else text, "pill")
+        set_tone(badge, tone)
+        badge.setToolTip(tip)
+        foot.addWidget(badge)
+        if status == "failed":
+            foot.addWidget(icon_button("refresh-cw", f"Try making {p.get('name', 'this voice')} "
+                                       "again", lambda _=False: view.retry.emit(pid), size=14))
+        lay.addLayout(foot)
+        if p.get("_own_name"):
+            self.t.setToolTip(f"Renamed in this game (its own name: {p['_own_name']})")
+        self.trail = foot          # (ListRow's API)
+
+
 class PresetsView(QWidget):
     changed = Signal(str, dict)
     reroll = Signal(str)
@@ -785,8 +890,9 @@ class PresetsView(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         self.md = MasterDetail("Search: name, personality, 'tsundere', 'breathy'…",
                                ("audio-lines", "Pick a voice",
-                                "Choose a voice on the left to hear it and edit it."))
-        self.md.setSizes([340, 700])           # room for the status badges
+                                "Choose a voice to hear it and edit it."))
+        # Design "Casting Gallery": voices as cards in a grid; the editor is a drawer.
+        self.md.grid_mode(QSize(*VOICE_TILE), 460)
         lay.addWidget(self.md)
         self.favorites: set[str] = set()
         self.backend = ""                      # "VoiceStudio · OmniVoice"
@@ -1020,6 +1126,10 @@ class PresetsView(QWidget):
             status = "ready"
         elif status is False:
             status = ""
+        if not hasattr(self, "_stars"):
+            self._stars = {}
+        if self.md.grid:
+            return VoiceTile(self, p, status)
         g = p.get("gender")
         ic = IconLabel("mars" if g == "male" else "venus", "MALE" if g == "male" else "FEMALE", 14)
         ic.setToolTip("Male voice" if g == "male" else "Female voice")
