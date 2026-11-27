@@ -9,19 +9,181 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QTimer, QPoint, Qt, Signal
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame, QLabel,
-                               QListWidget, QListWidgetItem, QStackedWidget, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame, QHBoxLayout,
+                               QLabel, QListWidget, QListWidgetItem, QPushButton,
+                               QStackedWidget, QStyle, QVBoxLayout, QWidget)
 
 from ..config import NARRATOR
 from . import theme
-from .components import EmptyState, SearchField, button, confirm_destructive, icon_button
+from .components import (EmptyState, SearchField, button, chip, confirm_destructive,
+                         dot_icon, icon_button)
 from .dashboard import _COLOUR, _HEADER, _MOOD, _SPEAKER, _TIME, _LineDelegate, line_menu
 
 MAX_ENTRIES = 2000
 SESSION_GAP = 10 * 60          # a new session heading after this long without a line
+
+
+class _ChatDelegate(_LineDelegate):
+    """History as a chat log (design "Chat Log"): each line a bubble beside a dot in the
+    speaker's colour, the name (and mood) on top in their colour, the time on the right;
+    narration centred in italic; each session a centred heading between two rules; on
+    hover a toolbar: hear it again, bookmark, copy, more."""
+
+    DOT, BUBBLE_PAD = 26, 12
+    TOOLS = (("replay", "play", "Hear it again"), ("bookmark", "star", "Bookmark (Quotes)"),
+             ("copy", "copy", "Copy   Ctrl+C"), ("more", "ellipsis", "More: fix pronunciation, "
+                                                "wrong speaker, wrong mood…"))
+
+    def _bubble_w(self) -> int:
+        vw = self.view.viewport().width()
+        return max(160, min(int(vw * 0.72), vw - self.DOT - 3 * self.PAD_X - 60))
+
+    def _text_width(self) -> int:
+        return self._bubble_w() - 2 * self.BUBBLE_PAD
+
+    def sizeHint(self, option, index):                 # noqa: N802
+        if index.data(_HEADER):
+            return QSize(10, 44)
+        data = index.data(_SPEAKER)
+        if not data:
+            return QSize(10, 40)
+        speaker, text = data
+        body, name, narr = self._fonts(option)
+        if speaker == NARRATOR:
+            w = max(120, self.view.viewport().width() - 160)
+            r = QFontMetrics(narr).boundingRect(QRect(0, 0, w, 10000), Qt.TextWordWrap, text)
+            return QSize(w, r.height() + 20)
+        r = QFontMetrics(body).boundingRect(QRect(0, 0, self._text_width(), 10000),
+                                            Qt.TextWordWrap, text)
+        return QSize(self._bubble_w(), r.height() + QFontMetrics(name).height() + 2 +
+                     2 * 10 + 10)
+
+    def _fit_w(self, index, option) -> int:
+        """The bubble's width: its text's (and name's), up to the widest bubble."""
+        speaker, text = index.data(_SPEAKER)
+        body, name, _narr = self._fonts(option)
+        mood = index.data(_MOOD) or ""
+        tw = QFontMetrics(body).boundingRect(QRect(0, 0, self._text_width(), 10000),
+                                             Qt.TextWordWrap, text).width()
+        nw = QFontMetrics(name).horizontalAdvance(speaker + (f"  ·  {mood}" if mood else ""))
+        return min(self._bubble_w(), max(tw, nw + 56) + 2 * self.BUBBLE_PAD + 2)
+
+    def _bubble(self, r: QRect, index, option) -> QRect:
+        h = self.sizeHint(option, index).height() - 10
+        return QRect(r.left() + self.PAD_X + self.DOT + 10, r.top() + 5,
+                     self._fit_w(index, option), h)
+
+    def tool_rects(self, rect: QRect, bubble_w: int | None = None) -> dict:
+        n = len(self.TOOLS)
+        w = n * self.TOOL + 6
+        x = min(rect.right() - w - 6, rect.left() + self.PAD_X + self.DOT + 10 +
+                (bubble_w or self._bubble_w()) + 8)
+        box = QRect(x, rect.top() + 6, w, self.TOOL + 2)
+        out = {"_box": box}
+        for i, (key, _ic, _tip) in enumerate(self.TOOLS):
+            out[key] = QRect(box.left() + 3 + i * self.TOOL, box.top() + 1, self.TOOL,
+                             self.TOOL)
+        return out
+
+    def paint(self, p, option, index):
+        if index.data(_HEADER):                        # a session: ─── Today · 19:02 ───
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing)
+            f = QFont(option.font)
+            f.setPixelSize(theme.FS_XS)
+            f.setWeight(QFont.DemiBold)
+            p.setFont(f)
+            r = option.rect
+            text = index.data(_HEADER)
+            tw = QFontMetrics(f).horizontalAdvance(text) + 24
+            pill = QRectF(r.center().x() - tw / 2, r.center().y() - 11, tw, 22)
+            p.setPen(QColor(theme.BORDER))
+            y = int(pill.center().y())
+            p.drawLine(r.left() + 24, y, int(pill.left()) - 10, y)
+            p.drawLine(int(pill.right()) + 10, y, r.right() - 24, y)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(theme.ELEVATED))
+            p.drawRoundedRect(pill, 11, 11)
+            p.setPen(QColor(theme.TEXT_2))
+            p.drawText(pill, Qt.AlignCenter, text)
+            p.restore()
+            return
+        data = index.data(_SPEAKER)
+        if not data:
+            return super().paint(p, option, index)
+        speaker, text = data
+        body, name, narr = self._fonts(option)
+        r = option.rect
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        hover = bool(option.state & QStyle.State_MouseOver)
+        sel = bool(option.state & QStyle.State_Selected)
+        playing = self.playing == (speaker, text)
+        if speaker == NARRATOR:
+            p.setFont(narr)
+            p.setPen(QColor(theme.TEXT_2))
+            box = r.adjusted(80, 6, -80, -6)
+            if hover or sel or playing:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(theme.HOVER))
+                p.drawRoundedRect(QRectF(box).adjusted(-10, -2, 10, 2), 8, 8)
+                p.setPen(QColor(theme.TEXT_2))
+            p.drawText(box, Qt.TextWordWrap | Qt.AlignHCenter | Qt.AlignVCenter, text)
+        else:
+            col = QColor(theme.resolve(index.data(_COLOUR) or "") or theme.ACCENT)
+            dot = QRectF(r.left() + self.PAD_X, r.top() + 8, self.DOT, self.DOT)
+            p.setPen(Qt.NoPen)
+            p.setBrush(col)
+            p.drawEllipse(dot)
+            b = QRectF(self._bubble(r, index, option))
+            bg = QColor(theme.CARD)
+            p.setBrush(bg)
+            edge = QColor(col)
+            edge.setAlphaF(0.55 if (hover or sel or playing) else 0.22)
+            p.setPen(QPen(edge, 1.5 if playing else 1))
+            p.drawRoundedRect(b.adjusted(0.5, 0.5, -0.5, -0.5), 14, 14)
+            x = int(b.left()) + self.BUBBLE_PAD
+            y = int(b.top()) + 8
+            nh = QFontMetrics(name).height()
+            mood = index.data(_MOOD) or ""
+            p.setFont(name)
+            p.setPen(col)
+            label_ = speaker + (f"  ·  {mood}" if mood else "")
+            iw = int(b.width()) - 2 * self.BUBBLE_PAD
+            p.drawText(QRect(x, y, iw, nh), Qt.AlignLeft | Qt.AlignVCenter, label_)
+            if index.data(_TIME):
+                small = QFont(name)
+                small.setWeight(QFont.Normal)
+                small.setPixelSize(theme.FS_XS)
+                p.setFont(small)
+                p.setPen(QColor(theme.TEXT_3))
+                p.drawText(QRect(x, y, iw, nh), Qt.AlignRight | Qt.AlignVCenter,
+                           time.strftime("%H:%M", time.localtime(index.data(_TIME))))
+            p.setFont(body)
+            p.setPen(QColor(theme.TEXT))
+            # (wrapped at the width it was measured at, so it breaks the same way)
+            p.drawText(QRect(x, y + nh + 2, self._text_width(), int(b.bottom()) - y - nh),
+                       Qt.TextWordWrap | Qt.AlignLeft, text)
+        if hover:
+            tools = self.tool_rects(r, None if speaker == NARRATOR
+                                    else self._fit_w(index, option))
+            box = QRectF(tools["_box"])
+            p.setPen(QPen(QColor(theme.BORDER_HOVER), 1))
+            p.setBrush(QColor(theme.CARD))
+            p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+            for key, ic, _tip in self.TOOLS:
+                t = tools[key]
+                active = getattr(self.view, "_tool_hover", "") == key
+                if active:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(theme.HOVER))
+                    p.drawRoundedRect(QRectF(t).adjusted(2, 2, -2, -2), 6, 6)
+                pm = theme.pixmap(ic, "TEXT" if active else "TEXT_2", 15)
+                p.drawPixmap(t.left() + (t.width() - 15) // 2,
+                             t.top() + (t.height() - 15) // 2, pm)
+        p.restore()
 
 
 class HistoryView(QWidget):
@@ -50,8 +212,10 @@ class HistoryView(QWidget):
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)   # Shift / Ctrl
         self.list.setMouseTracking(True)
         self.list.font_px = theme.FS_BASE
-        self.list.setItemDelegate(_LineDelegate(self.list))
+        self.delegate = _ChatDelegate(self.list)
+        self.list.setItemDelegate(self.delegate)
         self.list.itemDoubleClicked.connect(self._replay_item)
+        self.list.viewport().installEventFilter(self)       # the hover toolbar's clicks
         self.table = self.list                     # (older callers)
         self.empty = EmptyState("history", "Nothing read yet",
                                 "Every line you hear this session is listed here. "
@@ -75,6 +239,15 @@ class HistoryView(QWidget):
         self._bookmarks: list[dict] = []
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._line_menu)
+        chips = QWidget()
+        chips.setObjectName("transparent")
+        self.chip_row = QHBoxLayout(chips)
+        self.chip_row.setContentsMargins(4, 4, 4, 6)
+        self.chip_row.setSpacing(6)
+        self.chip_row.addStretch(1)
+        self._chips: dict[str, QPushButton] = {}
+        self._said: dict[str, int] = {}
+        lay.addWidget(chips)
         lay.addWidget(self.stack)
         self.sticky = QLabel(self.list.viewport())
         self.sticky.setObjectName("stickyHead")
@@ -202,6 +375,7 @@ class HistoryView(QWidget):
             self.stack.setCurrentWidget(self.list)
         if hasattr(self, "who") and self.who.findData(speaker) < 0:
             self.who.addItem("Narrator" if speaker == NARRATOR else speaker, speaker)
+        self._count_speaker(speaker, colour)
         self._apply_filter(it)
         if at_bottom and not self._scroll_due:
             # Once per event-loop pass, not per row: a scroll lays out every row.
@@ -209,6 +383,81 @@ class HistoryView(QWidget):
             QTimer.singleShot(0, self, self._scroll_end)
 
     _scroll_due = False
+
+    CHIPS = 6                      # the most heard speakers, one click away
+
+    def _count_speaker(self, speaker: str, colour: str):
+        """Keep the chips row: Everyone, the speakers heard most (in their colour)."""
+        if speaker == NARRATOR:
+            return
+        self._said[speaker] = self._said.get(speaker, 0) + 1
+        top = sorted(self._said, key=lambda n: -self._said[n])[:self.CHIPS]
+        if "" not in self._chips:
+            b = chip("Everyone", checkable=True, slot=lambda _=False: self._chip(""))
+            b.setChecked(True)
+            self._chips[""] = b
+            self.chip_row.insertWidget(0, b)
+        if speaker in top and speaker not in self._chips:
+            b = chip(speaker, checkable=True, tip=f"Only {speaker}'s lines",
+                     slot=lambda _=False, n=speaker: self._chip(n))
+            if colour:
+                b.setIcon(dot_icon(colour, 10))
+            self._chips[speaker] = b
+            self.chip_row.insertWidget(len(self._chips) - 1, b)
+        for n in [n for n in self._chips if n and n not in top]:
+            self._chips.pop(n).deleteLater()
+
+    def _chip(self, name: str):
+        if hasattr(self, "who"):
+            i = self.who.findData(name)
+            self.who.setCurrentIndex(max(0, i))
+        self._sync_chips()
+
+    def _sync_chips(self):
+        cur = self.who.currentData() if hasattr(self, "who") else ""
+        for n, b in self._chips.items():
+            b.blockSignals(True)
+            b.setChecked(n == (cur or ""))
+            b.blockSignals(False)
+
+    # ---- the hover toolbar
+    def _hit(self, pos):
+        it = self.list.itemAt(pos)
+        if it is None or not it.data(_SPEAKER):
+            return None, ""
+        rect = self.list.visualItemRect(it)
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        o = QStyleOptionViewItem()
+        o.initFrom(self.list)
+        o.font = self.list.font()
+        bw = None if it.data(_SPEAKER)[0] == NARRATOR else             self.delegate._fit_w(self.list.indexFromItem(it), o)
+        for key, r in self.delegate.tool_rects(rect, bw).items():
+            if key != "_box" and r.contains(pos):
+                return it, key
+        return it, ""
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        if obj is self.list.viewport():
+            t = e.type()
+            if t == QEvent.MouseMove:
+                _it, key = self._hit(e.position().toPoint())
+                if key != getattr(self.list, "_tool_hover", ""):
+                    self.list._tool_hover = key
+                    self.list.viewport().update()
+            elif t == QEvent.MouseButtonPress and e.button() == Qt.LeftButton:
+                it, key = self._hit(e.position().toPoint())
+                if key:
+                    sp, text = it.data(_SPEAKER)
+                    if key == "replay":
+                        self.replay_requested.emit(sp, text)
+                    elif key == "more":
+                        line_menu(self, e.globalPosition().toPoint(), sp, text,
+                                  self.line_action.emit)
+                    else:
+                        self.line_action.emit(key, sp, text)
+                    return True
+        return False
 
     def _scroll_end(self):
         self._scroll_due = False
@@ -351,6 +600,8 @@ class HistoryView(QWidget):
             self._apply_filter()
 
     def _apply_filter(self, only=None):
+        if only is None:
+            self._sync_chips()
         q = (self.search.text() if hasattr(self, "search") else getattr(self, "_q", ""))
         q = q.strip().lower()
         who = self.who.currentData() if hasattr(self, "who") else ""
