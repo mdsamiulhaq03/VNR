@@ -82,6 +82,8 @@ _NOT_SPEAKERS = frozenset("""
 _FIRST_ARG = re.compile(r"""^\s*(?:_{1,2}\(\s*)?(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|None)""")
 _COLOUR = re.compile(r"""\bcolor\s*=\s*["'](#[0-9a-fA-F]{3,8})["']""")
 _SAY = re.compile(r'''^(?:(\w+)(?:\s+[\w-]+)*\s+)?"((?:[^"\\]|\\.)*)"(.*)$''')
+# Ren'Py also takes the speaker as a string: `"Sect Mate" "text"` (any attributes between).
+_SAY_NAMED = re.compile(r'''^"((?:[^"\\]|\\.)*)"(?:\s+[\w-]+)*\s+"((?:[^"\\]|\\.)*)"(.*)$''')
 _SAY_TAIL = re.compile(r"^\s*((with|id)\s+[\w.()]+\s*)*(\(.*\))?\s*$")
 _TEXT_TAG = re.compile(r"\{[^{}]*\}")
 _VAR = re.compile(r"\[[^\[\]]+\]|%\(\w+\)[sdif]")   # [name] or old-style %(name)s
@@ -136,10 +138,20 @@ def parse(sources: dict[str, str]) -> Script:
                 continue
             if in_python or not s or s.startswith("#") or s.endswith(":"):
                 continue
-            m = _SAY.match(s)
-            if not m:
-                continue
-            tag, body, tail = m.group(1) or "", m.group(2), m.group(3)
+            n = _SAY_NAMED.match(s)
+            if n:                                    # `"Name" "text"`: a synthetic tag
+                name = " ".join(strip_tags(_unescape(n.group(1))).split())
+                tag = '"' + name + '"'
+                if tag not in out.chars:
+                    # "???", "...", "[mc]": the game decides; learned from the hook
+                    real = name if re.search(r"\w", name) and not _VAR.search(name) else ""
+                    out.chars[tag] = CharDef(tag, real)
+                body, tail = n.group(2), n.group(3)
+            else:
+                m = _SAY.match(s)
+                if not m:
+                    continue
+                tag, body, tail = m.group(1) or "", m.group(2), m.group(3)
             if tag == "narrator" and tag not in out.chars:
                 tag = ""                             # Ren'Py's built-in narrator
             if tag and tag not in out.chars and (tag in _NOT_SPEAKERS or in_screen):

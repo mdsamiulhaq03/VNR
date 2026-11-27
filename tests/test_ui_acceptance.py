@@ -449,7 +449,7 @@ def test_appearance_prefs_apply_live(win, app):  # noqa: F811
         sv._accent("")
         sv.cb_read_px.setCurrentIndex(sv.cb_read_px.findData(21))
         sv.seg_density.set_value("comfortable", emit=True)
-    assert theme.ACCENT == "#3B82F6" and theme.FS_READ == 21
+    assert theme.ACCENT == theme._DEFAULT[theme.MODE]["ACCENT"] and theme.FS_READ == 21
 
 
 def test_hotkey_conflicts_are_flagged(win, app):  # noqa: F811

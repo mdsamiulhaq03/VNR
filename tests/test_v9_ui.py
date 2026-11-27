@@ -11,8 +11,8 @@ from app.config import NARRATOR
 def test_icons_and_fonts(app):
     from app.ui import theme
     assert theme.load_fonts()
-    assert theme.SANS in ("Inter", "SF Pro Text")      # SF Pro when installed, else Inter
-    assert theme.MONO in ("Cascadia Mono", "Consolas")  # key caps only
+    assert theme.SANS == "Inter"                        # bundled (OFL)
+    assert theme.HEAD == "Outfit" and theme.MONO == "JetBrains Mono"
     d = theme.asset_dir("icons")
     names = [f[:-4] for f in os.listdir(d) if f.endswith(".svg")]
     assert len(names) >= 60
@@ -46,10 +46,10 @@ def test_pages_and_shortcuts(win, app):
 
 
 def test_sidebar_and_inspector_toggle(win, app):
-    win.sidebar.set_compact(True)
-    assert win.sidebar.width() == 56 and not win.sidebar.items[0].text()
+    win.sidebar.set_compact(True)                # the rail: always 64 px of icons
+    assert win.sidebar.width() == 64 and not win.sidebar.items[0].text()
     win.sidebar.set_compact(False)
-    assert win.sidebar.items[0].text() == "Read"
+    assert win.sidebar.width() == 64 and win.sidebar.items[0].accessibleName() == "Read"
     was = win.inspector.isVisible()
     win._toggle_inspector()
     assert win.inspector.isVisible() != was and win.cfg.settings.inspector_open != was

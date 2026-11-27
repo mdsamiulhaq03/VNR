@@ -218,6 +218,73 @@ def test_setting_off_keeps_the_old_single_prefetch(win, monkeypatch):
         win._matcher = None
 
 
+MEET_SCRIPT = ('define m = Character("Mila")\nlabel start:\n    m "One."\n'
+               '    "Sect Mate" "Two, from someone new."\n    m "Three."\n')
+
+
+def test_unmet_speaker_is_made_ahead_and_stays_hidden(win, monkeypatch):
+    sc = parse({"script.rpy": MEET_SCRIPT})
+    win._matcher, win._matcher_game = Matcher(sc), win.game
+    calls = []
+    monkeypatch.setattr(win.queue, "prefetch",
+                        lambda line, background=False, **kw: calls.append(
+                            (line.speaker, line.text, kw.get("tier"))))
+    monkeypatch.setattr(win, "_speak", lambda n, t, h="": None)
+    monkeypatch.setattr(win.bank, "enabled", lambda: True)
+    warmed = []
+    monkeypatch.setattr(win.bank, "prewarm", lambda d: warmed.append(d))
+    win.cfg.character(win.game, "Mila")
+    win.cfg.settings.read_names = False
+    win.ocr._running = True
+    try:
+        win._on_hook_line("Mila", "One.", "game/" + sc.lines[0].id, {"how": "screen"})
+        assert ("Sect Mate", "Two, from someone new.", "bg") in calls
+        assert warmed == [win.cfg.design(win.game, "Sect Mate")]   # their voice first
+        assert win.cfg.characters(win.game)["Sect Mate"].get("unmet")
+        assert "Sect Mate" not in win.cfg.met_characters(win.game)   # hidden until met
+    finally:
+        win.ocr._running = False
+        win._matcher = None
+
+
+def test_unmet_speaker_heard_under_another_name_is_not_added(win, monkeypatch):
+    sc = parse({"script.rpy": MEET_SCRIPT})
+    win._matcher, win._matcher_game = Matcher(sc), win.game
+    calls = []
+    monkeypatch.setattr(win.queue, "prefetch",
+                        lambda line, background=False, **kw: calls.append(line.speaker))
+    monkeypatch.setattr(win, "_speak", lambda n, t, h="": None)
+    monkeypatch.setattr(win.bank, "enabled", lambda: True)
+    win.playlog.mark_seen(win.game, sc.lines[1].id)       # heard before, as someone else
+    win.cfg.character(win.game, "Mila")
+    win.ocr._running = True
+    try:
+        win._on_hook_line("Mila", "One.", "game/" + sc.lines[0].id, {"how": "screen"})
+        assert "Sect Mate" not in calls
+        assert "Sect Mate" not in win.cfg.characters(win.game)
+    finally:
+        win.ocr._running = False
+        win._matcher = None
+
+
+def test_unmet_speaker_not_added_with_prepare_ahead_off(win, monkeypatch):
+    sc = parse({"script.rpy": MEET_SCRIPT})
+    win._matcher, win._matcher_game = Matcher(sc), win.game
+    monkeypatch.setattr(win.queue, "prefetch", lambda line, background=False, **kw: None)
+    monkeypatch.setattr(win, "_speak", lambda n, t, h="": None)
+    monkeypatch.setattr(win.bank, "enabled", lambda: True)
+    win.cfg.settings.prepare_ahead = False
+    win.cfg.character(win.game, "Mila")
+    win.ocr._running = True
+    try:
+        win._on_hook_line("Mila", "One.", "game/" + sc.lines[0].id, {"how": "screen"})
+        assert "Sect Mate" not in win.cfg.characters(win.game)
+    finally:
+        win.cfg.settings.prepare_ahead = True
+        win.ocr._running = False
+        win._matcher = None
+
+
 # --------------------------------------------------------------- the main cast
 def _cast_script():
     rows = ['define m = Character("Mila")', 'define mt = Character("Mila (thinking)")',

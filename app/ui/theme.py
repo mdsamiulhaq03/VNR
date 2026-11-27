@@ -19,41 +19,44 @@ from PySide6.QtCore import QByteArray, QEvent, QObject, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QIconEngine, QPainter,
                            QPalette, QPixmap)
 from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox,
-                               QApplication, QComboBox, QScrollBar, QStyleFactory, QWidget)
+                               QApplication, QComboBox, QProxyStyle, QScrollBar,
+                               QStyleFactory, QWidget)
 
 # ---------------------------------------------------------------- palettes
-# One system, two themes. Dark: four flat surface layers (bg -> panel -> card -> hover)
-# separated by elevation and hairlines, no shadows, no pure black. Light: the same layers
-# as cool neutral greys with white panels and cards. One accent (#3B82F6) in both.
-# BORDER is the solid colour 7% white gives over the panel (painting code needs hex).
+# AB 1 "Stage + Console" (design canvas): a dusk-violet dark with one pink accent.
+# Dark: flat surface layers (bg -> panel -> card -> hover) separated by hairlines.
+# Light: the same roles as lavender-tinted greys with white panels and cards; the pink
+# is deepened so text on it and it on white both pass 4.5:1.
+# BORDER is the solid colour an 8% white hairline gives over the panel (painting code
+# needs hex).
 PALETTES: dict[str, dict[str, str]] = {
     "light": {
-        "BG": "#F5F6F8", "BG_2": "#FAFBFC", "PANEL": "#FFFFFF", "ELEVATED": "#F1F2F5",
-        "CARD": "#FFFFFF", "HOVER": "#EBEDF0", "BORDER": "#E3E5EA", "BORDER_HOVER": "#CDD1D8",
-        "TEXT": "#12141A", "TEXT_2": "#5B6170", "TEXT_3": "#656B7A",   # 4.5:1+ on every surface
-        "ACCENT": "#3B82F6", "ACCENT_HOVER": "#2F74E8", "ACCENT_PRESSED": "#2563EB",
-        "ACCENT_SOFT": "rgba(59, 130, 246, 0.12)", "ON_ACCENT": "#FFFFFF",
-        "OK": "#16A34A", "WARN": "#D97706", "DANGER": "#DC2626",
+        "BG": "#F6F4FA", "BG_2": "#FAF9FC", "PANEL": "#FFFFFF", "ELEVATED": "#F1EEF6",
+        "CARD": "#FFFFFF", "HOVER": "#EBE7F2", "BORDER": "#E4E0EC", "BORDER_HOVER": "#CFC9DA",
+        "TEXT": "#17131F", "TEXT_2": "#5B5470", "TEXT_3": "#635C76",   # 4.5:1+ on every surface
+        "ACCENT": "#C2185B", "ACCENT_HOVER": "#AD1457", "ACCENT_PRESSED": "#9C1350",
+        "ACCENT_SOFT": "rgba(194, 24, 91, 0.10)", "ON_ACCENT": "#FFFFFF",
+        "OK": "#15803D", "WARN": "#B45309", "DANGER": "#DC2626",
         "DANGER_SOFT": "rgba(220, 38, 38, 0.08)",
-        "FEMALE": "#DB2777", "MALE": "#0284C7", "UNKNOWN": "#959AA5",
-        "NAME": "#DB2777", "DIALOGUE": "#3B82F6",
-        "SIDEBAR": "#FFFFFF", "GLASS": "rgba(255, 255, 255, 0.94)",
-        "SHADOW": "rgba(15, 23, 42, 0.12)", "SCRIM": "rgba(15, 23, 42, 0.25)",
-        "SELECTION": "#DBE8FD", "SCROLL": "#CDD1D8", "SCROLL_HOVER": "#A9AFB9",
+        "FEMALE": "#C2185B", "MALE": "#0369A1", "UNKNOWN": "#8A8499",
+        "NAME": "#0284C7", "DIALOGUE": "#C2185B",
+        "SIDEBAR": "#FFFFFF", "GLASS": "rgba(255, 255, 255, 0.95)",
+        "SHADOW": "rgba(23, 19, 31, 0.14)", "SCRIM": "rgba(23, 19, 31, 0.28)",
+        "SELECTION": "#F8D3E4", "SCROLL": "#CFC9DA", "SCROLL_HOVER": "#A9A1B8",
     },
     "dark": {
-        "BG": "#0E0E11", "BG_2": "#121216", "PANEL": "#16161A", "ELEVATED": "#1D1D22",
-        "CARD": "#1D1D22", "HOVER": "#25252B", "BORDER": "#26262B", "BORDER_HOVER": "#34343B",
-        "TEXT": "#ECECF1", "TEXT_2": "#9A9AA5", "TEXT_3": "#8B8B96",   # 4.5:1+ on every surface
-        "ACCENT": "#3B82F6", "ACCENT_HOVER": "#5B9BFF", "ACCENT_PRESSED": "#2F6FD6",
-        "ACCENT_SOFT": "rgba(59, 130, 246, 0.18)", "ON_ACCENT": "#FFFFFF",
+        "BG": "#0B0A12", "BG_2": "#0F0D17", "PANEL": "#13101C", "ELEVATED": "#1A1626",
+        "CARD": "#1A1626", "HOVER": "#241F33", "BORDER": "#2A2537", "BORDER_HOVER": "#3E3650",
+        "TEXT": "#F4F1FA", "TEXT_2": "#B8B2C8", "TEXT_3": "#A39CB5",   # 4.5:1+ on every surface
+        "ACCENT": "#F472B6", "ACCENT_HOVER": "#F9A8D4", "ACCENT_PRESSED": "#EC4899",
+        "ACCENT_SOFT": "rgba(244, 114, 182, 0.18)", "ON_ACCENT": "#1A0B14",
         "OK": "#22C55E", "WARN": "#F59E0B", "DANGER": "#EF4444",
         "DANGER_SOFT": "rgba(239, 68, 68, 0.14)",
-        "FEMALE": "#F472B6", "MALE": "#38BDF8", "UNKNOWN": "#6B6B75",
-        "NAME": "#F472B6", "DIALOGUE": "#3B82F6",
-        "SIDEBAR": "#16161A", "GLASS": "rgba(29, 29, 34, 0.96)",
-        "SHADOW": "rgba(0, 0, 0, 0.50)", "SCRIM": "rgba(0, 0, 0, 0.45)",
-        "SELECTION": "#1E3A66", "SCROLL": "#34343B", "SCROLL_HOVER": "#4A4A53",
+        "FEMALE": "#F472B6", "MALE": "#7DD3FC", "UNKNOWN": "#6E6782",
+        "NAME": "#7DD3FC", "DIALOGUE": "#F472B6",
+        "SIDEBAR": "#0B0A12", "GLASS": "rgba(20, 17, 29, 0.96)",
+        "SHADOW": "rgba(0, 0, 0, 0.55)", "SCRIM": "rgba(6, 5, 10, 0.55)",
+        "SELECTION": "#4A2140", "SCROLL": "#2E2939", "SCROLL_HOVER": "#453E55",
     },
 }
 # Roles an icon colour can stand for (first match wins when a hex value is shared).
@@ -75,11 +78,12 @@ WHITE = "#FFFFFF"
 SURFACE = SURFACE_2 = MUTED = ACCENT_2 = BADGE = ""
 
 SANS = "Inter"
-MONO = "Cascadia Mono"
-RADIUS = 10         # controls
-RADIUS_LG = 12      # cards
-RADIUS_SHEET = 12   # dialogs
-RADIUS_POP = 10     # menus, popovers
+HEAD = "Outfit"     # headings (page titles, names, big numbers)
+MONO = "JetBrains Mono"
+RADIUS = 12         # controls
+RADIUS_LG = 16      # cards
+RADIUS_SHEET = 22   # dialogs
+RADIUS_POP = 14     # menus, popovers
 # Type scale (px) and spacing grid (8 px; 4 px only inside controls).
 FS_XS, FS_SM, FS_BASE, FS_MD, FS_LG, FS_XL = 12, 13, 14, 16, 20, 24
 FS_READ = 21        # the line being read
@@ -258,27 +262,25 @@ _fonts_loaded = False
 
 
 def load_fonts() -> bool:
-    """SF Pro when it's installed, else the bundled Inter (OFL), else Segoe UI."""
-    global _fonts_loaded, SANS, MONO
+    """The bundled fonts (OFL): Inter for text, Outfit for headings, JetBrains Mono for
+    numbers. Segoe UI / Consolas when a file is missing."""
+    global _fonts_loaded, SANS, MONO, HEAD
     if _fonts_loaded:
-        return SANS in ("Inter", "SF Pro Text")
+        return SANS == "Inter"
     _fonts_loaded = True
     fams = set()
     d = asset_dir("fonts")
     for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        if f.lower().startswith("inter") and f.lower().endswith(".ttf"):
+        low = f.lower()
+        if low.endswith(".ttf") and low.startswith(("inter", "outfit", "jetbrainsmono")):
             i = QFontDatabase.addApplicationFont(os.path.join(d, f))
             if i >= 0:
                 fams.update(QFontDatabase.applicationFontFamilies(i))
-    installed = set(QFontDatabase.families())
-    if "SF Pro Text" in installed:
-        SANS = "SF Pro Text"
-    elif "Inter" in fams or "Inter" in installed:
-        SANS = "Inter"
-    else:
-        SANS = "Segoe UI Variable Text"
-    MONO = "Cascadia Mono" if "Cascadia Mono" in installed else "Consolas"
-    return SANS in ("Inter", "SF Pro Text")
+    installed = set(QFontDatabase.families()) | fams
+    SANS = "Inter" if "Inter" in installed else "Segoe UI Variable Text"
+    HEAD = "Outfit" if "Outfit" in installed else SANS
+    MONO = "JetBrains Mono" if "JetBrains Mono" in installed else "Consolas"
+    return SANS == "Inter"
 
 
 def mono(size: float = 9.5, weight=QFont.Normal) -> QFont:
@@ -486,18 +488,22 @@ QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER_HOVER};
             padding: 6px 8px; border-radius: 8px; font-size: {FS_XS}px; }}
 
 /* ---- text: 12 / 13 / 14 / 16 / 20 / 24 px ---- */
-QLabel#pageTitle {{ font-size: {FS_LG}px; font-weight: 600; color: {TEXT}; letter-spacing: -0.2px; }}
+QLabel#pageTitle {{ font-family: "{HEAD}"; font-size: {FS_XL}px; font-weight: 700; color: {TEXT}; letter-spacing: -0.2px; }}
 QLabel#pageSubtitle {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
-QLabel#title {{ font-size: {FS_MD}px; font-weight: 600; color: {TEXT}; letter-spacing: -0.1px; }}
-QLabel#section {{ font-size: {FS_BASE}px; font-weight: 600; color: {TEXT}; }}
+QLabel#title {{ font-family: "{HEAD}"; font-size: {FS_MD}px; font-weight: 600; color: {TEXT}; letter-spacing: -0.1px; }}
+QLabel#section {{ font-family: "{HEAD}"; font-size: {FS_BASE}px; font-weight: 600; color: {TEXT}; }}
 QLabel#muted, QLabel#hint {{ color: {TEXT_2}; }}
 QLabel#faint {{ color: {TEXT_3}; }}
 QLabel#footnote {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
+QLabel#statusLine {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
+QLabel#statusLine[tone="ok"] {{ color: {OK}; }}
+QLabel#statusLine[tone="warn"] {{ color: {WARN}; }}
+QLabel#statusLine[tone="danger"] {{ color: {DANGER}; }}
 QLabel#mono {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
 QLabel#path {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT_2}; }}
 QLabel#number {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
-QLabel#brand {{ font-size: {FS_BASE}px; font-weight: 600; color: {TEXT}; }}
-QLabel#speaker {{ font-size: {FS_MD}px; font-weight: 600; letter-spacing: -0.1px; }}
+QLabel#brand {{ font-family: "{HEAD}"; font-size: {FS_BASE}px; font-weight: 600; color: {TEXT}; }}
+QLabel#speaker {{ font-family: "{HEAD}"; font-size: {FS_MD}px; font-weight: 600; letter-spacing: -0.1px; }}
 QLabel#dialogue {{ font-size: {FS_LG}px; color: {TEXT}; }}
 QLabel#transcript {{ color: {TEXT_2}; }}
 QLabel#kbd {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT};
@@ -545,7 +551,7 @@ QPushButton#primary[tone="danger"]:hover {{ background: {DANGER}; border-color: 
 QPushButton#danger {{ background: transparent; color: {DANGER}; border: 1px solid transparent; }}
 QPushButton#danger:hover {{ background: {DANGER_SOFT}; }}
 QPushButton#danger:focus {{ border: 1px solid {DANGER}; }}
-QPushButton#dangerSolid {{ background: {DANGER}; color: {ON_ACCENT}; border: 1px solid {DANGER};
+QPushButton#dangerSolid {{ background: {DANGER}; color: {WHITE}; border: 1px solid {DANGER};
     font-weight: 600; }}
 QPushButton#dangerSolid:hover {{ border-color: {TEXT_3}; }}
 QPushButton#ghost, QToolButton#ghost {{ background: transparent; border: 1px solid transparent;
@@ -574,6 +580,17 @@ QPushButton#nav:hover {{ background: {HOVER}; color: {TEXT}; }}
 QPushButton#nav:checked {{ background: {ACCENT_SOFT}; color: {TEXT}; font-weight: 600;
     border-left: 3px solid {ACCENT}; border-top-left-radius: 2px; border-bottom-left-radius: 2px; }}
 QPushButton#nav:focus {{ background: {HOVER}; }}
+QPushButton#rail {{ background: transparent; border: none; border-radius: 12px; padding: 0;
+    min-height: 40px; max-height: 40px; min-width: 40px; max-width: 40px; }}
+QPushButton#rail:hover {{ background: {HOVER}; }}
+QPushButton#rail:checked {{ background: {ACCENT_SOFT}; }}
+QPushButton#rail:focus {{ border: 1px solid {ACCENT}; }}
+QPushButton#gameRow {{ background: transparent; border: none; border-radius: 10px;
+    padding: 0; text-align: left; min-height: 40px; }}
+QPushButton#gameRow:hover, QPushButton#gameRow:focus {{ background: {HOVER}; }}
+QPushButton#roundPrimary {{ background: {ACCENT}; border: none; border-radius: 18px; padding: 0;
+    min-height: 36px; max-height: 36px; min-width: 36px; max-width: 36px; }}
+QPushButton#roundPrimary:hover {{ background: {ACCENT_HOVER}; }}
 QPushButton#dropzone {{ background: {PANEL}; border: 1.5px dashed {BORDER_HOVER};
     border-radius: {RADIUS_LG}px; color: {TEXT_2}; }}
 QPushButton#dropzone:hover {{ border-color: {ACCENT}; color: {ACCENT}; }}
@@ -702,6 +719,27 @@ QFrame#nowCard {{ border: 1px solid {card_border}; border-radius: {RADIUS_LG}px;
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {hero_tint},
                                 stop:0.6 {CARD}, stop:1 {CARD}); }}
 QFrame#nowCard QLabel#dialogue {{ font-size: {FS_READ}px; }}
+/* ---- the stage (Read page, AB 1): painted pieces sit on the blurred cover ---- */
+QWidget#stage, QWidget#stageLayer {{ background: transparent; }}
+QFrame#dialogueBox {{ background: transparent; border: none; }}
+QFrame#dialogueBox QLabel#dialogue {{ font-size: {FS_READ + 1}px; }}
+QWidget#voiceConsole {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 18px; }}
+QLabel#consoleKey {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT_2}; }}
+QLabel#consoleVal {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT}; }}
+QLabel#consoleVal[tone="ok"] {{ color: {OK}; }}
+QLabel#consoleVal[tone="warn"] {{ color: {WARN}; }}
+QLabel#consoleVal[tone="danger"] {{ color: {DANGER}; }}
+QFrame#controlPill {{ background: {GLASS}; border: 1px solid {BORDER}; border-radius: 30px; }}
+QFrame#controlPill QPushButton#icon {{ min-width: 40px; max-width: 40px; min-height: 40px;
+    max-height: 40px; border-radius: 20px; padding: 0; }}
+QPushButton#bigPlay {{ background: {TEXT}; border: none; border-radius: 24px; padding: 0;
+    min-width: 48px; max-width: 48px; min-height: 48px; max-height: 48px; }}
+QPushButton#bigPlay:hover {{ background: {ACCENT_HOVER}; }}
+QPushButton#pillChip {{ background: {HOVER}; border: none; border-radius: 18px;
+    padding: 0 14px; min-height: 36px; max-height: 36px; color: {TEXT}; }}
+QPushButton#pillChip:checked {{ background: {ACCENT_SOFT}; color: {ACCENT}; }}
+QPushButton#pillChip[mono="true"] {{ font-family: "{MONO}"; background: transparent;
+    color: {TEXT_2}; }}
 
 /* ---- named pieces (formerly inline styles) ---- */
 QLabel#strong {{ font-weight: 600; }}
@@ -709,7 +747,7 @@ QLabel#strong[tone="ok"] {{ color: {OK}; }}
 QLabel#headline {{ font-size: {FS_MD}px; font-weight: 600; letter-spacing: -0.1px; }}
 QLabel#stat {{ font-size: {FS_XL}px; font-weight: 600; color: {TEXT}; letter-spacing: -0.3px; }}
 QLabel#statLabel {{ font-size: {FS_XS}px; font-weight: 600; color: {TEXT_2}; letter-spacing: 1.2px; }}
-QLabel#statValue {{ font-size: {FS_XL + 6}px; font-weight: 600; color: {TEXT}; letter-spacing: -0.6px; }}
+QLabel#statValue {{ font-family: "{HEAD}"; font-size: {FS_XL + 6}px; font-weight: 700; color: {TEXT}; letter-spacing: -0.6px; }}
 QLabel#statUnit {{ font-size: {FS_SM}px; color: {TEXT_2}; }}
 QLabel#statFoot {{ font-size: {FS_XS}px; color: {TEXT_3}; }}
 QLabel#body {{ color: {TEXT}; }}
@@ -840,11 +878,46 @@ class NoWheelChanges(QObject):
             if w is not None:
                 QApplication.sendEvent(w.verticalScrollBar(), event)
             return True                      # never let the control itself change
-        if t == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow() \
+        if t == QEvent.Show and isinstance(obj, QWidget) and _has_title_bar(obj) \
                 and obj.property("_vnr_bar") != MODE:
             obj.setProperty("_vnr_bar", MODE)
             style_title_bar(obj)
         return False
+
+
+def _has_title_bar(w: QWidget) -> bool:
+    """A window with a native title bar to colour: not a menu, tooltip or frameless
+    overlay (each colouring is five DWM calls, and one can block for a moment)."""
+    if not w.isWindow():
+        return False
+    f = w.windowFlags()
+    kind = f & Qt.WindowType_Mask
+    return not (f & Qt.FramelessWindowHint) and kind not in (
+        Qt.Popup, Qt.ToolTip, Qt.SplashScreen, Qt.Drawer, Qt.Sheet)
+
+
+def _guarded(w: QWidget) -> bool:
+    """Widgets NoWheelChanges watches: the controls a stray wheel would change, and
+    windows with a title bar."""
+    return _has_title_bar(w) or (isinstance(w, (QComboBox, QAbstractSpinBox,
+                                                QAbstractSlider))
+                                 and not isinstance(w, QScrollBar))
+
+
+class _Style(QProxyStyle):
+    """Fusion. Each widget is polished once when it's first shown, and that is where
+    NoWheelChanges is put on the few widgets it's for: as an app-wide event filter it
+    ran Python for every event of every widget (about a second per big page)."""
+
+    def __init__(self, guard: QObject):
+        super().__init__(QStyleFactory.create("Fusion"))
+        self._guard = guard
+
+    def polish(self, arg):
+        r = super().polish(arg)
+        if isinstance(arg, QWidget) and _guarded(arg):
+            arg.installEventFilter(self._guard)      # installed once (Qt never doubles it)
+        return r
 
 
 def _restyle(app: QApplication) -> None:
@@ -859,7 +932,11 @@ def apply(app: QApplication, pref: str = "system") -> None:
     first frame is already in the right theme)."""
     global PREF, notifier
     load_fonts()
-    app.setStyle(QStyleFactory.create("Fusion"))
+    if getattr(app, "_no_wheel", None) is None:
+        app._no_wheel = NoWheelChanges(app)
+    if not getattr(app, "_vnr_style", False):        # (app.style() is a stylesheet wrapper)
+        app._vnr_style = True
+        app.setStyle(_Style(app._no_wheel))
     PREF = pref if pref in MODES else "system"
     _set_tokens(resolve_mode(PREF))
     f = QFont(SANS, 10)
@@ -868,9 +945,6 @@ def apply(app: QApplication, pref: str = "system") -> None:
     _restyle(app)
     if notifier is None:
         notifier = _Notifier()
-    if getattr(app, "_no_wheel", None) is None:
-        app._no_wheel = NoWheelChanges(app)
-        app.installEventFilter(app._no_wheel)
     if not getattr(app, "_vnr_scheme_hooked", False):
         app._vnr_scheme_hooked = True
         try:

@@ -413,14 +413,23 @@ class SpeechQueue:
 
     # ---- prefetch ----
     def prefetch(self, line: Line, background: bool = False, whole: bool = False,
-                 stale: Callable[[], bool] | None = None, tier: str = "") -> None:
+                 stale: Callable[[], bool] | None = None, tier: str = "",
+                 on_state: Callable[[str], None] | None = None) -> None:
         """Start making the first sentence of a line that is probably coming (the OCR is
         still confirming it, or it's the next line of the game's script). Nothing is
         played; say() later finds the audio ready, or waits for this request instead of
         sending a second one. background: a guess, so it waits for the line being read.
         whole: make every request of the line, not just the first. stale: once true, the
         requests not sent yet are dropped (the guess was wrong). tier: "bg" (= background)
-        or "idle" (only while VoiceStudio has nothing else to do)."""
+        or "idle" (only while VoiceStudio has nothing else to do). on_state (any thread):
+        "queued", then "ready" / "dropped" / "failed"; "no voice" when the character's
+        voice isn't made yet; nothing when no request is sent at all."""
+        def state(s: str):
+            if on_state is not None:
+                try:
+                    on_state(s)
+                except Exception:
+                    pass
         if self.primary is None:
             return
         # Never block the caller (the UI thread) on a /health request.
@@ -431,12 +440,14 @@ class SpeechQueue:
             return                                   # skipping: guesses pile up
         override = (line.char or {}).get("voice_override") or ""
         if override.startswith(SAPI_PREFIX):
+            state("ready")
             return                                   # Windows voices are instant anyway
         d = self.direct(line)
         profile_id = ""
         if self.bank is not None and line.design and not override:
             profile_id = self.bank.cached(line.design)
             if not profile_id and self.bank.enabled():
+                state("no voice")
                 return                               # its voice isn't made yet
         base_id = profile_id
         profile_id = self._variant(line, d, profile_id)
@@ -490,20 +501,25 @@ class SpeechQueue:
                     for say, o in jobs:
                         if self._stop or gone():
                             self.dropped += 1
+                            state("dropped")
                             return
                         cur["key"] = self._key(engine, voice, o, say, speed)
                         try:
                             self._synth(engine, voice, o, say, speed)
                         except TTSCancelled:
                             self.dropped += 1
+                            state("dropped")
                             return                   # the guess was wrong: stop here
                         except Exception:
+                            state("failed")
                             return                   # say() will retry and report
+                    state("ready")
             finally:
                 with self._pf_lock:
                     self._pf_live -= 1
         with self._pf_lock:
             self._pf_live += 1
+        state("queued")
         threading.Thread(target=job, name="prefetch", daemon=True).start()
 
     def _prepared(self, engine: TTSEngine, opts: dict, text: str,

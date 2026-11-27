@@ -7,7 +7,9 @@ from __future__ import annotations
 import copy
 
 import threading
+import time
 from PySide6.QtCore import QTimer
+from ... import applog, winapi
 from ... import presets as presets_mod
 from ... import voices
 from ...config import NARRATOR
@@ -349,6 +351,131 @@ class VoicesMixin:
         self._picker.cancelled.connect(lambda: was_visible and self.show())
         QTimer.singleShot(200, self._picker.show)
 
+    # ---- portrait from the speaker's face (hotkey / floating button / auto) ----
+    AUTO_FACE_WAIT_S = 10.0       # auto: one try per character this often...
+    AUTO_FACE_TRIES = 3           # ...and this many tries per session at most
+
+    def _grab_speaker_face(self, auto: bool = False):
+        """Find the face(s) on the game screen and make one the portrait of whoever is
+        speaking now. One face: used straight away. More: a quick picker (not in auto
+        mode). None: the drag-a-box grab (not in auto mode)."""
+        name = getattr(self, "_cur_speaker", None)
+        if not self.game or not name or name == NARRATOR:
+            if not auto:
+                self._toast("No one is speaking right now: wait for a character's line",
+                            color=theme.WARN)
+            return
+        if getattr(self, "_face_busy", False):
+            return
+        picker = getattr(self, "_face_picker", None)
+        if picker is not None and not auto:          # pressed again: cancel the picker
+            try:
+                if picker.isVisible():
+                    picker.close()
+                    return
+            except RuntimeError:
+                pass
+        try:
+            hwnd = self._resolve_hwnd()
+            rect = winapi.client_rect_screen(hwnd) if hwnd else None
+        except Exception:
+            rect = None
+        if not rect or rect[2] < 64 or rect[3] < 64:
+            if not auto:
+                self._toast("Can't see the game window: is it open (and not minimized)?",
+                            color=theme.WARN)
+            return
+        self._face_busy = True
+        if not auto:
+            self._set_status(f"Looking for {name}'s face…")
+
+        def job():
+            crops, err = [], None
+            try:
+                from ... import faces
+                from ...sources.capture import Capturer
+                cap = Capturer()
+                try:
+                    img = cap._grab_screen(tuple(rect))
+                finally:
+                    cap.close()
+                found = faces.find(img)
+                if not auto or len(found) == 1:      # (bust portrait, face close-up)
+                    crops = [(faces.crop(img, f), faces.crop(img, f, faces.THUMB_SCALE, 0.25))
+                             for f in found[:9]]
+                else:
+                    crops = [None] * len(found)          # auto: only the count matters
+            except Exception as e:
+                err = str(e) or type(e).__name__
+            try:
+                self.bridge.faces_found.emit(name, crops, err, auto)
+            except RuntimeError:                         # the window closed meanwhile
+                pass
+        threading.Thread(target=job, name="faces", daemon=True).start()
+
+    def _on_faces_found(self, name: str, crops, err, auto: bool):
+        self._face_busy = False
+        crops = list(crops or [])
+        if auto:
+            if len(crops) == 1 and crops[0] is not None and \
+                    not self.cfg.character(self.game, name).get("portrait"):
+                self._save_face(name, crops[0][0], quiet=True)
+            return
+        if err:
+            self._toast(f"Couldn't look for faces: {err}", color=theme.WARN)
+            return
+        if not crops:
+            self._toast(f"No face found: drag a box around {name}'s face instead",
+                        color=theme.WARN)
+            self._grab_portrait(name)
+            return
+        if len(crops) == 1:
+            self._save_face(name, crops[0][0])
+            return
+        from ..face_picker import FacePicker
+        old = getattr(self, "_face_picker", None)
+        if old is not None:
+            try:
+                old.close()
+            except RuntimeError:
+                pass
+        self._face_picker = FacePicker(name, [thumb for _bust, thumb in crops])
+        self._face_picker.picked.connect(lambda i: self._save_face(name, crops[i][0]))
+        self._face_picker.destroyed.connect(lambda *_: setattr(self, "_face_picker", None))
+        self._face_picker.popup(self._game_rect_logical())
+
+    def _save_face(self, name: str, img, quiet: bool = False):
+        from ... import portraits
+        try:
+            pid = portraits.save(self.cfg.path.parent, img)
+        except Exception as e:                       # PIL / disk
+            if not quiet:
+                self._toast(f"Couldn't save the portrait: {e}", color=theme.WARN)
+            return
+        self._set_portrait(name, pid)
+        self._update_chat_head()
+        if not quiet:
+            self._toast(f"New portrait for {name}")
+        else:
+            applog.log("app", f"portrait for {name} from the face on screen (auto)")
+
+    def _auto_face_soon(self, name: str):
+        """Settings → auto portraits: a character with no portrait just spoke; look for
+        exactly one face on screen a moment later (the scene has been drawn by then)."""
+        if not getattr(self.cfg.settings, "auto_portrait", False) or name == NARRATOR:
+            return
+        if self.cfg.character(self.game, name).get("portrait"):
+            return
+        tries = self.__dict__.setdefault("_auto_face_tries", {})
+        key = (self.game, name)
+        n, last = tries.get(key, (0, 0.0))
+        now = time.monotonic()
+        if n >= self.AUTO_FACE_TRIES or now - last < self.AUTO_FACE_WAIT_S:
+            return
+        tries[key] = (n + 1, now)
+        QTimer.singleShot(400, lambda: getattr(self, "_cur_speaker", None) == name and
+                          self._grab_speaker_face(auto=True))
+
     def _set_main(self, name: str, on: bool):
         """Main characters: only ever by hand. Out of Main is "automatic" again (None),
         so the background voice prep of big characters keeps working."""
@@ -573,6 +700,8 @@ class VoicesMixin:
         now = bool(cur) and self._making(cur)
         if hasattr(self, "av"):
             self.av.set_busy(now)
+        if hasattr(self, "stage_portrait"):
+            self.stage_portrait.set_busy(now)
         self._update_chat_head(busy=now)
         if not full:
             return

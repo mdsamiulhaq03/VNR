@@ -130,7 +130,7 @@ def button(text: str = "", icon: str = "", kind: str = "", tip: str = "",
     b.setAccessibleName((text or tip).strip())
     if icon:
         col = {"primary": "ON_ACCENT", "danger": "DANGER", "ghost": "ACCENT",
-               "dangerSolid": "ON_ACCENT"}.get(kind, "TEXT")
+               "dangerSolid": "#FFFFFF"}.get(kind, "TEXT")
         b.setIcon(theme.icon(icon, col, 16))
         b.setIconSize(QSize(15, 15))
     if tip:

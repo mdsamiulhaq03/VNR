@@ -50,7 +50,9 @@ from .components import (Avatar, Banner, CollapsibleSection, ColorDot, Dialog, E
 from .dashboard import (AreaPreview, CastList, EdgeBar, StartSteps, LevelMeter, ProgressEdge, ReadingLabel,
                         StatsLabel, Toast, Transcript, character_menu, fade_in, match_sentence,
                         sentence_html, stats_chips)
-from .shell import FadeStack, Page, Sidebar, StatusSegment, TabsAdapter, ToolRow
+from .shell import FadeStack, GameTile, Page, Sidebar, StatusSegment, TabsAdapter, ToolRow
+from .stage import (ControlPill, DialogueBox, NameTag, SentenceWave, StageBackdrop,
+                    StagePortrait, VoiceConsole)
 from .fixups_view import FixupsView
 from .history_view import HistoryView
 from .presets_view import PresetsView
@@ -83,6 +85,7 @@ class Bridge(QObject):
     hook_line = Signal(str, str, str, object)     # speaker, text, line id, extra (game hook)
     hook_named = Signal(str, str, str, object)    # same, the name read from the screen (OCR)
     hook_live = Signal(bool)                      # the game hook started / stopped talking
+    faces_found = Signal(str, object, object, bool)   # speaker, face crops (PIL), error, auto
     script_ready = Signal(str, object)            # game, its Matcher (or None)
     prep_plan = Signal(str, object)               # game, voice_prep.plan() result
     prep_progress = Signal(int, int)              # main-cast voices made, of how many
@@ -251,6 +254,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
                                port=int(os.environ.get("VNR_HOOK_PORT") or renpy_hook.PORT))
         self.bridge.hook_line.connect(self._on_hook_line)
         self.bridge.hook_named.connect(self._on_hook_named)
+        self.bridge.faces_found.connect(self._on_faces_found)
         self.bridge.hook_live.connect(self._on_hook_live)
         self.bridge.script_ready.connect(self._on_script_ready)
         self.bridge.prep_plan.connect(self._on_prep_plan)
@@ -315,40 +319,20 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         for ic, text, sc in nav:
             self.sidebar.add(ic, text, sc)
 
-        # Game switcher at the bottom of the sidebar.
-        self.game_box = QWidget()
-        self.game_box.setObjectName("transparent")
-        gl = QVBoxLayout(self.game_box)
-        gl.setContentsMargins(2, 8, 2, 8)
-        gl.setSpacing(6)
-        gh = QHBoxLayout()
-        gh.setSpacing(2)
-        gh.addWidget(section("Game"), 1)
-        gh.addWidget(icon_button("play", "Play: start the game", lambda: self._launch_game(),
-                                 size=15))
-        b_gmenu = icon_button("ellipsis", "Game actions", size=15)
-        b_gmenu.clicked.connect(lambda: self._game_menu(b_gmenu))
-        gh.addWidget(b_gmenu)
-        gl.addLayout(gh)
-        # The full name (the whole row is the picker; elided with a tooltip if long).
-        self.cb_recent = QComboBox()
-        self.cb_recent.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.cb_recent.setMinimumContentsLength(4)
-        self.cb_recent.setIconSize(QSize(18, 18))
-        self.cb_recent.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        # The current game: a cover tile on top of the rail; it opens the game switcher.
+        self.game_tile = GameTile()
+        self.game_tile.clicked.connect(self._open_game_switcher)
+        self.sidebar.top.addWidget(self.game_tile, 0, Qt.AlignHCenter)
+        # The games list behind the switcher (also the Screenshot page's game menu).
+        # Never shown: the switcher draws it.
+        self.cb_recent = QComboBox(root)
         self.cb_recent.setAccessibleName("Current game")
         self.cb_recent.activated.connect(self._recent_chosen)
         self.cb_recent.currentIndexChanged.connect(lambda _i: self._game_tip())
-        gl.addWidget(self.cb_recent)
-        self.sidebar.bottom.addWidget(self.game_box)
-        self.sidebar.bottom.addWidget(hline())
-        self.sidebar.bottom.addSpacing(4)
+        self.cb_recent.hide()
         self.sidebar.add("settings", "Settings", "Ctrl+,", bottom=True)
-        # Reading status (Stopped / Reading / Paused); the theme lives in Settings.
-        # The reading state is shown once, in the status bar (click it to start / stop);
-        # the sidebar's own "Stopped" pill said the same thing twice.
-        self.sidebar.compact_hide = [self.game_box]
-        self.sidebar.compact_show = []
+        # The reading state is shown once, in the status bar (click it to start / stop),
+        # and as the dot on the game tile.
         self._reading_look = None
         self._update_reading_state()
 
@@ -490,6 +474,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.games_view.continue_requested.connect(self._continue_game)
         self.games_view.folder_requested.connect(self._game_folder_dialog)
         self.games_view.hook_requested.connect(self._toggle_hook)
+        self.games_view.hook_names_requested.connect(self._set_hook_name_ocr)
         self.games_view.character_requested.connect(self._show_cast_character)
         self.games_view.preview_requested.connect(lambda g, n: self._preview(n, g))
         self.games_view.delete_requested.connect(self._delete_game)
@@ -675,12 +660,70 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         tip = (f"{text}: click to {'stop' if text != 'Stopped' else 'start'} reading"
                + (f" ({key})" if key else ""))
         self.st_state.set(text, theme.resolve(role), pulse=pulse, tip=tip)
+        if hasattr(self, "game_tile"):
+            self.game_tile.set_dot("" if text == "Stopped" else role)
 
     def _game_tip(self):
         i = self.cb_recent.currentIndex()
         details = self.cb_recent.itemData(i, Qt.ToolTipRole) if i >= 0 else ""
         self.cb_recent.setToolTip(f"{details}\nSwitch game: restores its window, reading "
                                   "areas and characters" if details else "Switch game")
+        if hasattr(self, "game_tile"):
+            name = self.cb_recent.itemData(i) if i >= 0 else None
+            cover = self._cover_file(name) if name else None
+            self.game_tile.set_game(name or "", cover)
+            if hasattr(self, "stage_bg"):
+                self.stage_bg.set_cover(cover)
+
+    def _update_console(self):
+        """The Voice console (every 200 ms; it only reads, and repaints on change)."""
+        c = getattr(self, "console", None)
+        if c is None or not c.isVisible():
+            return
+        if getattr(self, "_hook_live", False):
+            c.set_source("hook live", "ok")
+        elif getattr(self, "ocr", None) is not None and self.ocr.running:
+            c.set_source("OCR", "")
+        else:
+            c.set_source("stopped", "")
+        c.set_timing(latency.last_marks, latency.history)
+        chars = self.cfg.characters(self.game)
+        c.set_up_next(list(getattr(self, "up_next", []) or []),
+                      lambda n: theme.char_colour(chars.get(n)) if n in chars else "")
+
+    def _cover_file(self, game: str) -> str | None:
+        from pathlib import Path
+        from .. import covers
+        try:
+            got = covers.cached(Path(self.cfg.path).parent, game)
+        except Exception:
+            got = None
+        return str(got) if got else None
+
+    def _open_game_switcher(self):
+        """The game tile: the current game, the others, Game setup and All games."""
+        from .game_switcher import GameItem, GameSwitcher
+        tips = {self.cb_recent.itemData(i): self.cb_recent.itemData(i, Qt.ToolTipRole)
+                for i in range(self.cb_recent.count())}
+        items = [GameItem(n, self._cover_file(n), float(info.get("last_played") or 0),
+                          tips.get(n) or "")
+                 for n, info in self.cfg.recent_games()]
+        cur = next((g for g in items if g.name == self.game), None)
+        text, role, _pulse = self._reading_state()
+        hook = bool(self.cfg.game_info(self.game).get("hook")) if self.game else False
+        status = (f"{text}{' · game hook' if hook else ''}", role)
+
+        def pick(name: str):
+            i = self.cb_recent.findData(name)
+            if i >= 0:
+                self.cb_recent.setCurrentIndex(i)
+                self._recent_chosen(i)
+        sw = GameSwitcher(self, cur, status, items, pick=pick,
+                          play=lambda: self._launch_game(),
+                          more=lambda _p: self._game_menu(self.game_tile),
+                          setup=self._open_setup,
+                          all_games=lambda: self.tabs.setCurrentWidget(self.games_view))
+        sw.popup_at(self.game_tile)
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -742,6 +785,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             a = src.addAction(text, lambda k=key: self._set_text_source(self.game, k))
             a.setCheckable(True)
             a.setChecked(cur == key)
+        nm = m.addAction(theme.icon("scan-text", "TEXT_2", active="ON_ACCENT"),
+                         "Speaker names from the name area (OCR)")
+        nm.setCheckable(True)
+        nm.setChecked(bool(info.get("hook_name_ocr")))
+        nm.setToolTip("For a game whose hook shows everyone as the narrator: read each "
+                      "speaker's name from the name area on screen (blank = narrator)")
+        nm.toggled.connect(lambda on: self._set_hook_name_ocr(self.game, on))
         emo = m.addMenu(theme.icon("sparkles", "TEXT_2", active="ON_ACCENT"), "Emotion")
         cur_e = info.get("emotion")
         for key, text in ((None, "Use the setting (Settings > Voices)"),
@@ -835,43 +885,44 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.read_body = self.read_split
         page.set_body(self.read_split)
 
-        ws = QWidget()
-        ws.setObjectName("workspace")
+        # The stage (design AB 1): the game's cover, blurred, behind everything on this
+        # side; the speaker's big portrait beside the line in a VN dialogue box.
+        ws = StageBackdrop()
+        self.stage_bg = ws
         wl = QVBoxLayout(ws)
         wl.setContentsMargins(0, 0, 0, 0)
         wl.setSpacing(0)
         live = QWidget()
-        live.setObjectName("workspace")
+        live.setObjectName("stageLayer")
         ll = QVBoxLayout(live)
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(0)
-        # The line being read: who speaks (in their colour), their voice as a chip, the
-        # line in reading type (21 px, 1.6 line-height, ~70 characters wide), a live
-        # waveform while it's spoken and a progress line along the bottom edge.
+        # The line being read: the name tag in the speaker's colour on the box's top
+        # edge, the mood as a chip, the line in reading type (~70 characters wide) and
+        # a waveform cut into the line's sentences.
         now = QWidget()
-        now.setObjectName("workspace")
+        now.setObjectName("stageLayer")
         nl = QVBoxLayout(now)
-        nl.setContentsMargins(24, 24, 24, 8)
+        nl.setContentsMargins(28, 20, 28, 8)
         nl.setSpacing(0)
-        card = QFrame()
-        card.setObjectName("nowCard")
+        card = DialogueBox()
         self.now_card = card
-        self.speaker_edge = EdgeBar(card)          # the speaker's colour, on the left edge
+        self.speaker_edge = EdgeBar(card)          # (the colour is on the tag and border now)
+        self.speaker_edge.hide()
         card.installEventFilter(self)
-        card.setAttribute(Qt.WA_StyledBackground, True)
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(24, 20, 24, 0)
-        cl.setSpacing(14)
+        cl.setContentsMargins(20, 0, 24, 16)
+        cl.setSpacing(12)
         who = QHBoxLayout()
         who.setSpacing(14)
-        self.av = Avatar(NARRATOR, 48)
+        self.av = Avatar(NARRATOR, 48)             # (kept for its state; the portrait shows)
+        self.av.hide()
         who.addWidget(self.av)
         wv = QVBoxLayout()
         wv.setSpacing(4)
         top = QHBoxLayout()
         top.setSpacing(8)
-        self.lbl_speaker = QLabel("Nobody yet")
-        self.lbl_speaker.setObjectName("speaker")
+        self.lbl_speaker = NameTag("Nobody yet")
         top.addWidget(self.lbl_speaker)
         self.mood_pill = label("", "pill")
         self.mood_pill.setProperty("tone", "accent")
@@ -887,16 +938,15 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         top.addWidget(self.skip_pill)
         top.addStretch(1)
         wv.addLayout(top)
-        vr = QHBoxLayout()
-        vr.setSpacing(0)
+        # The voice is named under the portrait; this label keeps the full description
+        # (the Voices page preview writes to it too).
         self.lbl_voice = ElidedLabel("", "pill")
         self.lbl_voice.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.lbl_voice.hide()
-        vr.addWidget(self.lbl_voice)
-        vr.addStretch(1)
-        wv.addLayout(vr)
+        wv.addWidget(self.lbl_voice)
         who.addLayout(wv, 1)
-        self.meter = LevelMeter()
+        self.meter = LevelMeter()                  # (the waveform shows the level now)
+        self.meter.hide()
         who.addWidget(self.meter, 0, Qt.AlignVCenter)
         cl.addLayout(who)
         self.lbl_text = ReadingLabel("Pick your game, press F6 in the game to mark the name "
@@ -916,8 +966,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         # (in place of "Nobody yet" and a paragraph of instructions).
         self.start_steps = StartSteps()
         cl.addWidget(self.start_steps)
-        cl.addSpacing(8)
-        self.progress = ProgressEdge()
+        self.wave = SentenceWave()
+        self.wave.hide()                           # until the first line
+        cl.addWidget(self.wave)
+        self.progress = ProgressEdge()             # (its value drives the mini player)
+        self.progress.hide()
         cl.addWidget(self.progress)
         # VoiceStudio offline: say so, with the two ways out (start it / Windows voices)
         self.vs_banner = Banner("VoiceStudio isn't running, so the character voices can't "
@@ -932,8 +985,14 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.vs_banner.hide()
         nl.insertWidget(0, self.vs_banner)
         nl.insertSpacing(1, 12)
-        nl.addWidget(card)
-        ll.addWidget(now)
+        stage = QHBoxLayout()
+        stage.setSpacing(24)
+        self.stage_portrait = StagePortrait()
+        self.stage_portrait.hide()                 # until the first line
+        stage.addWidget(self.stage_portrait, 0, Qt.AlignBottom)
+        stage.addWidget(card, 1, Qt.AlignBottom)
+        nl.addLayout(stage, 1)
+        ll.addWidget(now, 3)
         # Transcript: search and a character filter.
         tr_head = QHBoxLayout()
         tr_head.setContentsMargins(28, 14, 28, 6)
@@ -992,53 +1051,64 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         page.setAcceptDrops(True)
         page.installEventFilter(self)
 
-        # Playback bar: [pause | stop | replay]  volume  speed (1x 1.25x 1.5x)
+        # The controls float in a pill at the bottom of the stage:
+        # [replay (pause) stop] | [mute volume] | [Auto-advance] [speed]
         tb = QWidget()
-        tb.setObjectName("transport")
+        tb.setObjectName("stageLayer")
         tl = QHBoxLayout(tb)
-        tl.setContentsMargins(20, 8, 20, 8)
-        tl.setSpacing(4)
+        tl.setContentsMargins(20, 6, 20, 14)
+        tl.setSpacing(0)
+        pill = ControlPill()
+        self.control_pill = pill
         self.btn_pause = icon_button("pause", "Pause / resume   F11", self._toggle_pause)
+        self.btn_pause.setObjectName("bigPlay")
+        self.btn_pause.setIcon(theme.icon("pause", "BG", 18))
         b_stop = icon_button("square", "Stop speaking   F8", self.queue.stop)
         b_replay = icon_button("rotate-ccw", "Replay last line   F10", self.queue.replay)
         self.btn_mute = icon_button("volume-x" if s.muted else "volume-2", "Mute",
                                     checkable=True)
         self.btn_mute.setChecked(s.muted)
         self.btn_mute.toggled.connect(self._mute)
-        for w in (self.btn_pause, b_stop, b_replay):
-            tl.addWidget(w)
-        tl.addSpacing(8)
-        tl.addWidget(vline())
-        tl.addSpacing(8)
-        tl.addWidget(self.btn_mute)
+        pill.add(b_replay, self.btn_pause, b_stop)
+        pill.divider()
         self.sl_vol = QSlider(Qt.Horizontal, minimum=0, maximum=100, value=int(s.volume * 100))
         self.sl_vol.setToolTip("Volume")
         self.sl_vol.setAccessibleName("Volume")
-        self.sl_vol.setMinimumWidth(60)
-        self.sl_vol.setMaximumWidth(120)
+        self.sl_vol.setFixedWidth(96)
         self.sl_vol.valueChanged.connect(self._volume)
-        tl.addWidget(self.sl_vol)
-        # Now playing: who speaks, how far into the line, how loud (the card may be
-        # scrolled away or the inspector open; this bar is always on screen)
-        tl.addSpacing(8)
-        tl.addWidget(vline())
-        tl.addSpacing(10)
+        pill.add(self.btn_mute, self.sl_vol)
+        pill.divider()
+        self.pill_auto = QPushButton("Auto-advance")
+        self.pill_auto.setObjectName("pillChip")
+        self.pill_auto.setCheckable(True)
+        self.pill_auto.setCursor(Qt.PointingHandCursor)
+        self.pill_auto.setToolTip("Go to the next line by itself once a line has been read  F7")
+        self.pill_auto.setChecked(s.auto_advance)
+        self.pill_auto.toggled.connect(lambda on: self.cb_auto.setChecked(on))
+        self.cb_auto.toggled.connect(lambda on: (self.pill_auto.blockSignals(True),
+                                                 self.pill_auto.setChecked(on),
+                                                 self.pill_auto.blockSignals(False)))
+        self.pill_speed = QPushButton(f"{s.speed:.2f}×")
+        self.pill_speed.setObjectName("pillChip")
+        self.pill_speed.setProperty("mono", True)
+        self.pill_speed.setCursor(Qt.PointingHandCursor)
+        self.pill_speed.setToolTip("Speaking speed")
+        self.pill_speed.clicked.connect(lambda: self._open_speed_pop(self.pill_speed))
+        pill.add(self.pill_auto, self.pill_speed)
+        # Now playing in the old bar: kept (hidden) for the code that updates it.
+        np = QWidget(tb)
+        np.hide()
+        npl = QHBoxLayout(np)
         self.bar_av = Avatar(NARRATOR, 22)
-        tl.addWidget(self.bar_av)
         self.bar_name = ElidedLabel("", "footnote")
-        self.bar_name.setMaximumWidth(140)
-        tl.addWidget(self.bar_name)
-        tl.addSpacing(6)
         self.bar_progress = ProgressEdge(4, track=True)
-        self.bar_progress.setMinimumWidth(60)
-        self.bar_progress.setMaximumWidth(240)
         self.bar_progress.setAccessibleName("Line progress")
-        tl.addWidget(self.bar_progress, 1, Qt.AlignVCenter)
-        tl.addSpacing(6)
         self.bar_meter = LevelMeter(12, 18)
-        tl.addWidget(self.bar_meter, 0, Qt.AlignVCenter)
         for w in (self.bar_av, self.bar_name, self.bar_progress, self.bar_meter):
+            npl.addWidget(w)
             w.hide()                           # until the first line
+        tl.addStretch(1)
+        tl.addWidget(pill)
         tl.addStretch(1)
         wl.addWidget(tb)
         self.read_split.addWidget(ws)
@@ -1050,6 +1120,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         il = QVBoxLayout(insp)
         il.setContentsMargins(16, 16, 16, 12)
         il.setSpacing(14)
+        # Voice console: this line's timing, the last lines' delay, the lines made ahead.
+        self.console = VoiceConsole()
+        self.console.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        il.addWidget(self.console)
         # While the game hook delivers the text, the areas don't matter: one row says so
         # and folds Live area + Areas away (the user can still open them).
         self.hook_row = QWidget()
@@ -1179,14 +1253,21 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.lbl_prep.hide()
         sec_cast.extra.addWidget(self.lbl_prep)
         il.addWidget(sec_cast, 3)
-        self.inspector = insp
-        self.read_split.addWidget(insp)
+        # The panel scrolls when it's taller than the window (never squeezes the console).
+        side = QScrollArea()
+        side.setObjectName("inspectorScroll")
+        side.setWidgetResizable(True)
+        side.setFrameShape(QFrame.NoFrame)
+        side.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        side.setWidget(insp)
+        self.inspector = side
+        self.read_split.addWidget(side)
         self.read_split.setStretchFactor(0, 1)
         self.read_split.setStretchFactor(1, 0)
-        insp.setMinimumWidth(260)
+        side.setMinimumWidth(260)
         self.read_split.setSizes([700, int(s.inspector_width or 320)])
         self.read_split.splitterMoved.connect(self._inspector_moved)
-        insp.setVisible(bool(s.inspector_open))
+        side.setVisible(bool(s.inspector_open))
 
         return page
 
@@ -1199,10 +1280,12 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.chip_custom.setChecked(not preset)
         self.chip_custom.setText("Custom…" if preset else f"{v:.2f}×")
         self.chip_custom.setAccessibleName("Custom speed" + ("" if preset else f": {v:.2f}×"))
+        if hasattr(self, "pill_speed"):
+            self.pill_speed.setText(f"{v:.2f}×")
 
-    def _open_speed_pop(self):
+    def _open_speed_pop(self, anchor=None):
         self._sync_speed_chips()                 # a click toggled it: show the real state
-        self.speed_pop.open_below(self.chip_custom, focus=self.sl_speed)
+        self.speed_pop.open_below(anchor or self.chip_custom, focus=self.sl_speed)
 
     def _filter_to_speaker(self, name: str):
         """A name on a transcript line was clicked: only their lines (again: everyone)."""
@@ -1518,7 +1601,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         if not hasattr(self, "start_steps"):
             return
         first = getattr(self, "_last_shown", None) is None
-        for w in (self.av, self.lbl_speaker, self.meter, self.lbl_text):
+        for w in (self.lbl_speaker, self.lbl_text, self.wave, self.stage_portrait):
             w.setVisible(not first)
         self.start_steps.setVisible(first)
         if not first:
@@ -2311,7 +2394,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         from .characters_view import portrait_file
         face = portrait_file(rec)
         self.av.set_image(face)
-        self.speaker_edge.set_colour(ring)         # one colour per speaker, everywhere
+        self.speaker_edge.colour = ring            # (shown on the tag and the box now)
         self.bar_av.set_name(name, 22, ring)
         self.bar_av.set_image(face)
         self.bar_name.setText("Narrator" if name == NARRATOR else name)
@@ -2327,7 +2410,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         else:
             label = design.get("label") if rec.get("preset") else "Custom voice"
             self.lbl_voice.setText(f"{label}: {voices.instruct(design)}")
-        self.lbl_voice.setVisible(bool(self.lbl_voice.text()))
+        # The stage: the name tag and the box's border in their colour, their portrait.
+        voice_name = ov.split(":", 1)[-1] if ov else (
+            design.get("label") if rec.get("preset") else "Custom voice")
+        self.lbl_speaker.set_colour(ring)
+        self.now_card.set_colour(ring)
+        self.stage_portrait.set_speaker("Narrator" if name == NARRATOR else name, ring, face,
+                                        voice_name or "")
         mood = ""
         # The mood is shown only when it is acted out: Emotion off (Settings, this game or
         # this character) means the neutral voice, and no mood label either.
@@ -2345,6 +2434,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self._shown_sentence = -2
         self.lbl_text.setText(text)
         if new_line:
+            self.wave.set_parts(self._shown_parts)
             self.progress.set_value(0.0)
             self.bar_progress.set_value(0.0)
         self._float_line(None)
@@ -2373,6 +2463,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         uid = getattr(self, "_speaking_uid", None)
         if not (isinstance(tag, tuple) and len(tag) == 3 and tag[0] == uid):
             if not self.player.is_playing() and self.progress.value() > 0:
+                self.wave.finish()
                 self.progress.set_value(1.0)          # finished: full, all text plain
                 self.bar_progress.set_value(1.0)
                 if self._shown_sentence != -1:
@@ -2382,6 +2473,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             return
         _uid, i, n = tag
         self.progress.set_value((i + frac) / max(1, n))
+        spoken_ = self.queue.sentences.get(uid) or []
+        j_ = match_sentence(spoken_[i], self._shown_parts) if i < len(spoken_) else -1
+        level = self.player.level if not self.player.paused else 0.0
+        if len(self._shown_parts) > 1 and j_ >= 0:
+            self.wave.set_position(j_, frac, level)
+        else:                                         # one sentence: the line's progress
+            self.wave.set_position(0, self.progress.value(), level)
         self.bar_progress.set_value(self.progress.value())
         mp = getattr(self, "chat_head", None)
         if mp is not None and hasattr(mp, "set_progress"):
@@ -2437,6 +2535,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         on = self.player.is_playing() and not self.player.paused
         self.meter.push(self.player.level if on else 0.0)
         self.bar_meter.push(self.player.level if on else 0.0)
+        self._update_console()
         if self.tabs.currentWidget() is self.presets_view:      # Voices page preview
             m = self.presets_view.meter()
             if m is not None:
@@ -2496,7 +2595,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
                 self.clock.tick(time.time(), False)
             self._update_timer(self.clock.counting and not self.player.paused)
         self.btn_pause.setIcon(theme.icon("play" if self.player.paused else "pause",
-                                          "TEXT_2", 16, active="TEXT"))
+                                          "BG", 18))
         if hasattr(self, "tray"):
             self.tray.update_state()
         self._update_chat_head()
@@ -2537,6 +2636,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             "advance": (hk.get("advance", "F7"), self._toggle_auto),
             "areas": (hk.get("areas", "F6"), self._pick_areas_sequence),
             "subtitles": (hk.get("subtitles", ""), self._toggle_subtitles),
+            "face": (hk.get("face", ""), lambda: self._grab_speaker_face()),
         }
         hk = {a: seq for a, (seq, _fn) in actions.items()}
         errors = self.hotkeys.set(actions)
@@ -2545,7 +2645,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         parts = [f"{hk[a]} {label}" for a, label in
                  (("toggle", "start/stop"), ("replay", "replay"), ("pause", "pause"),
                   ("stop", "stop"), ("advance", "auto-advance"), ("areas", "areas"),
-                  ("subtitles", "subtitles"))
+                  ("subtitles", "subtitles"), ("face", "portrait"))
                  if hk.get(a)]
         self.lbl_keys.setText("   ".join(parts) if parts else "")
         self._fit_status_keys()

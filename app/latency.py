@@ -26,6 +26,9 @@ _out: "queue.SimpleQueue[str]" = queue.SimpleQueue()
 _writer: threading.Thread | None = None
 on_result: Callable[[float, str], None] = lambda total, text: None   # UI hook
 last_total: float | None = None
+last_marks: list = []             # [(stage, secs, note)] of the last spoken line
+history: list[float] = []         # the last totals, oldest first (Voice console bars)
+HISTORY = 24
 
 
 def log_path() -> Path:
@@ -67,6 +70,9 @@ def audio_started() -> None:
         _cur["marks"].append(("audio", total, ""))
         marks, text = list(_cur["marks"]), _cur["text"]
         last_total = total
+        last_marks[:] = marks
+        history.append(total)
+        del history[:-HISTORY]
     line = format_line(total, marks, text)
     _out.put(line)
     try:

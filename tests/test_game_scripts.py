@@ -123,6 +123,51 @@ def test_parse_spaced_character_and_unknown_tags():
     assert lr.speaker(sc, "zz") == "Zed"
 
 
+QUOTED = '''\
+define o = Character("Orion")
+label start:
+    o "Who goes there?"
+    "Sect Mate" "Just me, senior brother."
+    "Sect Mate" happy "We were told to {b}wait{/b} here." with dissolve
+    "???" "You two, follow me."
+    "[mcname]" "Coming."
+    "..." "..."
+    "Narration with no speaker."
+    o "Fine."
+'''
+
+
+def test_parse_quoted_speaker():
+    # Cross Realms writes most side characters as `"Sect Mate" "text"`: those lines
+    # were dropped, so they were never made ahead and broke "the next line".
+    from app.game_scripts.renpy_script import Learned
+    sc = parse({"script.rpy": QUOTED, "tl/x/script.rpy": '"Sect Mate" "Salut."'})
+    got = [(sc.speaker(ln.tag), ln.text) for ln in sc.lines]
+    assert got == [("Orion", "Who goes there?"),
+                   ("Sect Mate", "Just me, senior brother."),
+                   ("Sect Mate", "We were told to wait here."),
+                   ("", "You two, follow me."),
+                   ("", "Coming."),
+                   ("", "Narration with no speaker."),
+                   ("Orion", "Fine.")]
+    mate = sc.lines[1]
+    assert mate.tag == '"Sect Mate"' and sc.lines[2].tag == mate.tag
+    assert sc.next_line(sc.lines[0].id).id == mate.id          # chains through both forms
+    assert sc.next_line(mate.id).id == sc.lines[2].id
+    assert sc.next_line(sc.lines[2].id).tag == '"???"'
+    unknown = sc.lines[3]                                      # "???": named by the hook
+    lr = Learned()
+    assert lr.learn(sc, unknown.id, "???", unknown.text)
+    assert lr.speaker(sc, unknown.tag) == "???"
+    assert all(ln.text != "Salut." for ln in sc.lines)
+
+
+def test_match_quoted_speaker_line():
+    sc = parse({"script.rpy": QUOTED})
+    m = Matcher(sc).match("Just me, senor brother.", "Sect Mate")
+    assert m is not None and m.line.text == "Just me, senior brother."
+
+
 def test_load_folder_from_archive(tmp_path):
     (tmp_path / "game").mkdir()
     _write_rpa(tmp_path / "game" / "scripts.rpa", {"script.rpy": SCRIPT.encode()})
@@ -193,7 +238,9 @@ def test_hook_python_compiles():
 
 
 def _run_hook(who_obj, screen_who=None, events=("begin", "show_done"),
-              what="Hi {i}there{/i}."):
+              what="Hi {i}there{/i}.", old_renpy=None):
+    """old_renpy: the store's _last_say_who expression on a Ren'Py without
+    renpy.last_say() (7.4 and older); it evaluates to who_obj."""
     """Run the hook's code with a fake Ren'Py; returns the packets VN Reader gets."""
     rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     rx.bind(("127.0.0.1", 0))
@@ -225,6 +272,11 @@ def _run_hook(who_obj, screen_who=None, events=("begin", "show_done"),
                 raise KeyError(name)
             return screen_who
 
+    if old_renpy is not None:
+        del FakeRenpy.last_say
+        FakeRenpy.store = type("S", (), {"_last_say_who": old_renpy or None})
+        FakeRenpy.python = type("P", (), {"py_eval": staticmethod(
+            lambda e: who_obj if e == old_renpy else None)})
     cfg = type("C", (), {"all_character_callbacks": [], "periodic_callbacks": [],
                          "name": "Studio Hearts"})()
     exec(body, {"renpy": FakeRenpy, "config": cfg})
@@ -276,6 +328,16 @@ def test_hook_falls_back_to_renpys_own_name():
 def test_hook_marks_a_name_it_cant_work_out():
     (p,) = _says(_run_hook(_Char(TypeError("not a name"))))
     assert p["who"] == "" and p["odd"] and p["how"] == "none"
+
+
+def test_hook_on_old_renpy_without_last_say():
+    # e.g. Grandma's House (Ren'Py 7.4.8): only _last_say_who = "a" is there
+    (p,) = _says(_run_hook(_Char("Amelia"), old_renpy="a"))
+    assert (p["who"], p["how"], p["odd"]) == ("Amelia", "renpy", False)
+    (p,) = _says(_run_hook(_Char("ignored"), screen_who="Thomas", old_renpy="mc"))
+    assert p["who"] == "Thomas"
+    (p,) = _says(_run_hook(_Char("ignored"), old_renpy=""))      # narration: who is None
+    assert p["who"] == "" and not p["odd"]
 
 
 def test_hook_sends_each_line_once():

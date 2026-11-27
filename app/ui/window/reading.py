@@ -172,6 +172,11 @@ class ReadingMixin:
         extra = extra if isinstance(extra, dict) else {}
         name = (who or "").strip()
         applog.log("hook", f"{line_id}: {name or '-'} | {applog.short(text, 70)!r}")
+        if self.cfg.game_info(self.game).get("hook_name_ocr"):
+            # the user's choice for this game: the name box on screen decides the speaker
+            # (blank = narrator); OCR names are never learned as the script's names
+            self._hook_name_by_ocr(text, line_id, extra, self.NAME_OCR_DELAY)
+            return
         if extra.get("odd") or looks_wrong(name):
             if self._text_source() == "hook":          # never OCR: the narrator reads it
                 self._on_hook_named("", text, line_id, extra)
@@ -231,6 +236,7 @@ class ReadingMixin:
         self._ahead_token += 1
         tok = self._ahead_token
         whole = self.cfg.settings.prepare_ahead
+        self.up_next = []                    # the Voice console's "Up next" (UI reads it)
         cur = lid
         for i in range(self.AHEAD if whole else 1):
             try:
@@ -243,11 +249,16 @@ class ReadingMixin:
             line = self._ahead_line(nxt)
             if line is None:
                 continue
+            item = {"name": line.speaker, "text": line.text, "state": "queued"}
+            self.up_next.append(item)
+            on_state = (lambda st, it=item, t=tok:
+                        t == self._ahead_token and it.__setitem__("state", st))
             if not whole:
-                self.queue.prefetch(line, background=True,
+                self.queue.prefetch(line, background=True, on_state=on_state,
                                     stale=lambda t=tok: t != self._ahead_token)
                 continue
             self.queue.prefetch(line, whole=True, tier="bg" if i == 0 else "idle",
+                                on_state=on_state,
                                 stale=lambda t=tok: t != self._ahead_token)
             applog.log("speech", f"ahead +{i + 1} ({'next line' if i == 0 else 'quiet time'})"
                                  f": {line.speaker} | {applog.short(line.text, 60)!r}")
@@ -267,9 +278,41 @@ class ReadingMixin:
         if name == NARRATOR and not self.cfg.settings.read_narrator:
             return None
         name, hint = self._speaker_tag(name)
-        if name not in self.cfg.characters(self.game) or self._not_read(name, text):
+        if name not in self.cfg.characters(self.game) and not self._meet_ahead(name, nxt.tag):
+            return None
+        if self._not_read(name, text):
             return None
         return self._make_line(name, text, hint)
+
+    def _meet_ahead(self, name: str, tag: str) -> bool:
+        """A script speaker not in the Cast yet (often a side character's first line):
+        with "prepare ahead" on, add them now, hidden until they speak ("unmet", like
+        voice prep's main cast), so their first line is made ahead instead of after the
+        click. Not when lines of theirs were already heard under another name."""
+        if not (self.cfg.settings.prepare_ahead and self.bank.enabled()):
+            return False
+        game = self.game
+        skip = getattr(self, "_ahead_skip", None)
+        if skip is None or skip[0] != game:
+            skip = self._ahead_skip = (game, set())
+        if name in skip[1]:
+            return False
+        try:
+            seen = set(self.playlog.game(game).get("seen") or [])
+        except Exception:
+            seen = set()
+        if seen and any(ln.tag == tag and ln.id in seen for ln in self._matcher.script.lines):
+            skip[1].add(name)                  # the game shows them differently
+            return False
+        rec = self.cfg.character(game, name)
+        rec["unmet"] = True                    # hidden on the Cast until their first line
+        self.cfg.save_soon()
+        if not rec.get("voice_override"):
+            # The line can only be made once the voice exists: start the voice now; the
+            # next look-ahead (they stay within AHEAD lines) then makes the line.
+            self.bank.prewarm(self.cfg.design(game, name))
+        applog.log("speech", f"ahead: {name} not met yet, voice made ahead")
+        return True
 
     # ---- quiet time: voices made before they're needed ----
     def _start_voice_prep(self):
@@ -479,7 +522,9 @@ class ReadingMixin:
             base = aliases.get(base.lower(), base)
         return base, hint
 
-    def _hook_name_by_ocr(self, text: str, line_id: str, extra: dict):
+    NAME_OCR_DELAY = 0.12  # s: the hook can be quicker than the name box is drawn
+
+    def _hook_name_by_ocr(self, text: str, line_id: str, extra: dict, delay: float = 0.0):
         """Read the speaker's name from the name area on screen (background thread)."""
         spec, opts = self.ocr.spec, self.ocr.opts
         if not spec.name:
@@ -492,6 +537,8 @@ class ReadingMixin:
 
         def job():
             name = ""
+            if delay > 0:
+                time.sleep(delay)
             try:
                 cap = Capturer()
                 try:
@@ -577,6 +624,7 @@ class ReadingMixin:
         self._line_source_was = self._line_source
         self._mood_demo.clear()                       # a game line ends a mood demo
         self.history.stop_playing()                   # ...and History's Play all
+        self._cur_speaker = name                      # the portrait hotkey's character
         prev = self.cfg.characters(self.game).get(name)
         new = prev is None or bool(prev.get("unmet"))   # (made ahead: first line now)
         rec = self.cfg.character(self.game, name)
@@ -613,6 +661,8 @@ class ReadingMixin:
             self._update_stats()
         self.preview.set_name_on_top(name != NARRATOR)
         self._show_line(name, text, rec, design, mood_hint)
+        if auto_advance and not skipping and not rec.get("portrait"):
+            self._auto_face_soon(name)
         mood = ""
         if self.cfg.settings.expressive and not skipping and                 self.cfg.emotion_on(self.game, name):
             mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
