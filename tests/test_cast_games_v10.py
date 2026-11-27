@@ -122,7 +122,7 @@ def test_voice_list_refresh_does_not_rebuild_the_cast(win, app, monkeypatch):
     v.load({"A": {"gender": "female", "preset": presets[0]["id"]}}, {"A": {}})
     loads = []
     real = v.load
-    monkeypatch.setattr(v, "load", lambda c, d, u=None: (loads.append(1), real(c, d, u)))
+    monkeypatch.setattr(v, "load", lambda c, d: (loads.append(1), real(c, d)))
     v.set_sources(presets, [{"id": "x", "name": "Mine"}], ["sapi:Zira"])
     assert loads == []                           # only the voice list changed
     edited = [dict(p) for p in presets]

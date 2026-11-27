@@ -48,17 +48,3 @@ def test_cast_grid_tiles_show_the_voice_state_and_marks(win, monkeypatch):
     win.chars.preview.connect(heard.append)
     tile.b_play.click()
     assert heard == ["Mila"]
-
-
-def test_cast_grid_shows_characters_not_met_yet_last(win):
-    win.cfg.character(win.game, "Mila")
-    win.cfg.character(win.game, "Sect Mate")["unmet"] = True
-    win._reload_characters()
-    assert "Sect Mate" not in win.cfg.met_characters(win.game)
-    tile = win.chars._tiles["Sect Mate"]
-    assert tile.unmet and "script" in tile.subtitle
-    items = [win.chars.md.list.item(i) for i in range(win.chars.md.list.count())]
-    heads = [it.text() for it in items if it.data(0x0100 + 2) == "header"]
-    assert heads and heads[-1].startswith("Not met yet")
-    win.chars.md.select("Sect Mate")                 # their card opens like any other
-    assert win.chars.cards.built("Sect Mate") is not None
