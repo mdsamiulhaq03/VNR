@@ -743,6 +743,9 @@ QPushButton#pillChip[mono="true"] {{ font-family: "{MONO}"; background: transpar
 
 /* ---- named pieces (formerly inline styles) ---- */
 QLabel#strong {{ font-weight: 600; }}
+QLabel#bannerTitle {{ font-family: "{HEAD}"; font-size: 32px; font-weight: 700; color: {TEXT};
+    letter-spacing: -0.4px; }}
+QFrame#recordTile {{ background: {ELEVATED}; border: none; border-radius: 10px; }}
 QLabel#strong[tone="ok"] {{ color: {OK}; }}
 QLabel#headline {{ font-size: {FS_MD}px; font-weight: 600; letter-spacing: -0.1px; }}
 QLabel#stat {{ font-size: {FS_XL}px; font-weight: 600; color: {TEXT}; letter-spacing: -0.3px; }}

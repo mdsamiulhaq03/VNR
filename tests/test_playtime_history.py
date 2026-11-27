@@ -100,3 +100,18 @@ def test_search_icon_is_centred(app, h):
     assert abs(centre - f.rect().center().y()) <= 1
     assert f.placeholderText() == "Search lines"
     f.close()
+
+
+def test_month_calendar_steps_months_and_drives_the_chart(app, tmp_path):
+    from app.ui.games_view import MonthCalendar, PlayTimeHistory
+    log = _log(tmp_path, {"2026-10-05": 3600.0, "2026-11-20": 600.0})
+    hist = PlayTimeHistory(log, "Eden", today=TODAY)
+    cal = MonthCalendar(log, "Eden", today=TODAY)
+    cal.month_changed.connect(hist.set_month)
+    assert (cal.year, cal.month) == (2026, 11) and not cal.b_next.isEnabled()
+    cal._step(1)                                  # back to October
+    assert (cal.year, cal.month) == (2026, 10) and (hist.year, hist.month) == (2026, 10)
+    assert not cal.b_prev.isEnabled()             # nothing before October
+    cal.resize(220, 200)
+    days = [d for d, _r in cal.grid._cells()]
+    assert len(days) == 31 and days[0] == date(2026, 10, 1)
