@@ -911,6 +911,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.speaker_edge.hide()
         card.installEventFilter(self)
         cl = QVBoxLayout(card)
+        self._card_lay = cl
         cl.setContentsMargins(20, 0, 24, 16)
         cl.setSpacing(12)
         who = QHBoxLayout()
@@ -1603,6 +1604,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         first = getattr(self, "_last_shown", None) is None
         for w in (self.lbl_speaker, self.lbl_text, self.wave, self.stage_portrait):
             w.setVisible(not first)
+        # No name tag on the box's edge yet: the steps start below the edge.
+        self._card_lay.setContentsMargins(20, DialogueBox.TAG_OVERLAP + 16 if first else 0,
+                                          24, 16)
         self.start_steps.setVisible(first)
         if not first:
             return
