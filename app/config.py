@@ -10,7 +10,8 @@ from pathlib import Path
 NARRATOR = "(narrator)"
 
 DEFAULT_HOTKEYS = {"toggle": "F9", "replay": "F10", "pause": "F11", "stop": "F8",
-                   "advance": "F7", "areas": "F6", "subtitles": "Ctrl+Shift+T"}
+                   "advance": "F7", "areas": "F6", "subtitles": "Ctrl+Shift+T",
+                   "face": "Ctrl+Shift+F"}
 
 DEFAULT_IGNORE_WORDS = ["Back", "History", "Skip", "Auto", "Save", "Load", "Q.Save", "Q.Load",
                         "QSave", "QLoad", "Prefs", "Settings", "Menu", "Log", "Config", "Hide",
@@ -108,6 +109,7 @@ class Settings:
     skip_threshold_ms: int = 700          # lines faster than this: the player is skipping
     quiet_skip: bool = True               # don't speak (or prepare) lines while skipping
     new_character_popup: bool = True      # a card over the game when someone new speaks
+    auto_portrait: bool = False           # no portrait yet + one face on screen: use it
     skip_short: int = 0                   # don't read lines shorter than this (0 = all)
     audio_cache_mb: int = 24              # voice audio kept in memory (replays, ahead)
     # Bookmarked lines (History > Quotes): {"game", "speaker", "text", "t", "note"}
@@ -128,11 +130,13 @@ class Settings:
     show_chat_head: bool = True           # floating control bubble, always on top
     chat_head_pos: list[int] | None = None   # its top-left, logical px (None = right edge)
     float_style: str = "bubble"           # floating control: "bubble" or "mini" (mini-player)
+    float_in_capture: bool = False        # bubble / mini-player seen by screen share & shots
     mini_player_pos: list[int] | None = None
     show_subtitles: bool = False          # floating subtitles over the game
     subtitle_pos: list[int] | None = None
     subtitle_opacity: float = 0.75        # of the subtitles' background (text stays solid)
     subtitles_v1: int = 1                 # 0 in older settings: add the subtitles hotkey
+    face_v1: int = 1                      # 0 in older settings: add the face hotkey
     setup_done: bool = False              # the first-launch setup guide was shown
     # Built-in preset ids already offered once (new ones get added to old settings, but
     # a preset the user deleted is never brought back).
@@ -272,6 +276,11 @@ class Config:
             s.hotkeys = {**s.hotkeys, "subtitles": s.hotkeys.get("subtitles")
                          or DEFAULT_HOTKEYS["subtitles"]}
             s.subtitles_v1 = 1
+            self._migrated = True
+        if not data.get("face_v1"):                # new hotkey: add it, keep the rest
+            s.hotkeys = {**s.hotkeys, "face": s.hotkeys.get("face")
+                         or DEFAULT_HOTKEYS["face"]}
+            s.face_v1 = 1
             self._migrated = True
         if not data.get("ocr_mode_v8"):            # the old default "auto" -> "learn"
             if s.ocr_mode == "auto":

@@ -1,7 +1,7 @@
 """Character portraits (optional): a small square picture shown instead of the initials.
 
 A portrait comes from the game screen (drag a box), a dropped image file, or the
-clipboard (Ctrl+V). It is centre-cropped to a square, kept as a 128 px PNG in
+clipboard (Ctrl+V). It is centre-cropped to a square, kept as a 256 px PNG in
 %APPDATA%\\VNReader\\portraits and named by a random id stored in the character's record
 ("portrait"), so renaming or merging a character never moves a file, and the picture
 stays when the game's folder is deleted for a new version.
@@ -13,7 +13,7 @@ import re
 import uuid
 from pathlib import Path
 
-SIZE = 128
+SIZE = 256              # sharp on high-DPI screens; shown smaller
 _ID = re.compile(r"^[0-9a-f]{16}$")
 
 

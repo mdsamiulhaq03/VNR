@@ -167,7 +167,8 @@ app/
   diagnostics.py            troubleshooting report, RAM/GPU info, log statistics, redaction
   jsonfile.py               safe reading of settings/playlog (damaged files are kept aside)
   covers.py                 game cover art (menu background -> cached JPEG next to settings)
-  portraits.py              optional character portraits (128 px PNG, random id in rec["portrait"])
+  portraits.py              optional character portraits (256 px PNG, random id in rec["portrait"])
+  faces.py                  face finder for portraits: SCRFD-2.5g + anime YOLO (onnxruntime, CPU), bust crop
   applog.py                 in-memory ring buffer + vnreader.log writer
   backup.py                 zip backup/restore of settings.json + playlog.json, auto-backups
   export.py                 History export as txt / md / srt
@@ -221,6 +222,7 @@ app/
     logs_view.py            Settings -> Logs live viewer
     setup_wizard.py         first-launch 4-step guide
     region_picker.py        full-screen overlay to drag a rectangle
+    face_picker.py          "Whose face is X?" card when several faces are found
     chat_head.py            floating "bubble" control over the game
     mini_player.py          floating mini-player strip over the game
     subtitle_window.py      floating subtitles over the game (Ctrl+Shift+T)
@@ -285,7 +287,7 @@ joins are bounded: closing never waits for VoiceStudio.
 
 **Thread to UI** always goes through `Bridge(QObject)` signals (queued connections):
 `lines`, `candidate`, `preview`, `status`, `tags`, `line_done`, `voices`, `health`,
-`voice_ready`, `shot`, `detected`, `moods_ready`, `latency`, `hook_line`, `hook_named`,
+`voice_ready`, `shot`, `detected`, `moods_ready`, `latency`, `hook_line`, `hook_named`, `faces_found`,
 `hook_live`, `script_ready`, `prep_plan`, `vs_started`. Background code must never touch widgets
 directly. Emitting after the window closed raises `RuntimeError`; callers catch it.
 
@@ -348,9 +350,12 @@ Important details of the OCR loop:
 
 ```text
 game: zz_vnreader_hook.rpy -> UDP JSON {"t":"say","who","what","id":"file:line","how","odd","dyn"}
-                              and heartbeat {"t":"hb","v":2,"game":config.name} every 1 s
+                              and heartbeat {"t":"hb","v":4,"game":config.name} every 1 s
+  speaker: renpy.last_say().who (Ren'Py 7.5+/8), else py_eval(store._last_say_who) (7.4 and older)
 HookSource.feed -> Bridge.hook_line -> MainWindow._on_hook_line
   ignored unless reading is on, not auto-paused, and text_source == "auto"
+  per-game "hook_name_ocr" on -> always _hook_name_by_ocr (after NAME_OCR_DELAY; blank = narrator,
+                    nothing learned); toggled from the game menu / Games page ⋯ menu
   name looks wrong (code, placeholder) or "odd" -> _hook_name_by_ocr (read the name area)
   _speak_hook_line: _speaker_tag, absorb_broken (old "<function ...>" records), mark_seen,
                     _show_and_speak, then _prefetch_next(line id)
@@ -684,6 +689,18 @@ Ctrl+V on the Cast page. They follow rename/merge and are deleted with the chara
 or game. New speakers get `ui/new_character_popup.py`: a no-focus, capture-hidden card
 over the game (swap gender, Voice…, Main); new speakers met while skipping come as one
 card when skipping ends. Setting: `new_character_popup`.
+
+**Portrait from the speaker's face** (hotkey `face`, default Ctrl+Shift+F, and a button
+on the bubble / mini-player): `_grab_speaker_face` (window/voices.py) grabs the game's
+client area on a `faces` thread, `faces.find` runs SCRFD-2.5g (realistic / 3D faces) and
+the deepghs anime YOLO (anime / Koikatsu-style) and merges them (NMS), then
+`faces.crop` makes a square bust (hair to chest, `BUST_SCALE` face-heights wide). Back
+on the UI via `bridge.faces_found`: one face is saved for `_cur_speaker` (set in
+`_show_and_speak`); several open `FacePicker` (close-ups, click one; pressing the hotkey
+again cancels); none falls back to the drag-a-box grab. Setting `auto_portrait` (off):
+a speaker with no portrait gets one 400 ms after their line when exactly one face is on
+screen (one try per 10 s, 3 per session). Models live in `assets/models` (not in git:
+`python tools/get_face_models.py`) and are bundled into the exe.
 
 ### 8.4 `VoiceBank` (`app/voice_bank.py`)
 
@@ -1285,6 +1302,9 @@ window's HWND.
   - It's frameless and top-most, never focused, invisible to capture, and draggable.
   - Settings: `show_subtitles`, `subtitle_pos`, `subtitle_opacity`; hotkey
     Ctrl+Shift+T.
+- Setting `float_in_capture` (off): the bubble, its control pill and the mini-player
+  are visible to screen sharing / screenshots (`winapi.set_capture_hidden`, applied in
+  `_apply_chat_head`). Subtitles and popups always stay hidden from capture.
 - The bubble and mini-player show "Paused: the game isn't in front" / "Skipping…" with
   Resume. The mini-player keeps stop / mute / reading switch for hover, and has every
   control in its menu.

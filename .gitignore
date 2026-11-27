@@ -24,3 +24,8 @@ dist-new/
 
 # Secrets (Gemini API key for AI casting)
 .env
+
+# Face finder models (downloaded by tools/get_face_models.py, bundled into the exe)
+assets/models/*.onnx
+
+.claude/settings.local.json

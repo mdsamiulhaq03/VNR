@@ -416,6 +416,23 @@ class GamesMixin:
             self._load_script(game)
             self._sync_ocr_pause()
 
+    def _set_hook_name_ocr(self, game: str, on: bool):
+        """Per game: take each hook line's speaker from the name area on screen (OCR);
+        a blank name area = the narrator. For games whose hook gives no usable names."""
+        info = self.cfg.game_info(game)
+        if on:
+            info["hook_name_ocr"] = True
+        else:
+            info.pop("hook_name_ocr", None)
+        self.cfg.save()
+        if on and game == self.game and not self.ocr.spec.name:
+            self._status_msg("Speaker names will come from the name area: set it with F6 "
+                             "first (until then every line is the narrator)", 8000)
+        elif game == self.game:
+            self._status_msg("Speaker names: " + ("from the name area (OCR)" if on
+                                                  else "from the game"), 4000)
+        self._refresh_games_view()
+
     def _refresh_games_view(self):
         if hasattr(self, "games_view") and self.tabs.currentWidget() is self.games_view:
             self.games_view.refresh()

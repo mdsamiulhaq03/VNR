@@ -60,7 +60,7 @@ class ControlPill(QWidget):
         spec = [("toggle", "play", False), ("pause", "pause", False),
                 ("replay", "rotate-ccw", False), ("stop", "x", False), None,
                 ("auto", "arrow-right", True), ("mute", "volume-2", True), None,
-                ("open", "app-window", False)]
+                ("face", "scan-face", False), ("open", "app-window", False)]
         for item in spec:
             if item is None:
                 lay.addWidget(vline())
@@ -109,6 +109,7 @@ class ControlPill(QWidget):
             b[name].setToolTip(self._tip(f"{tip}: {'on' if on else 'off'}",
                                          "advance" if name == "auto" else ""))
         self._icon(b["mute"], "volume-x" if muted else "volume-2")
+        b["face"].setToolTip(self._tip("Portrait from the speaker's face", "face"))
         b["open"].setToolTip("Open VN Reader")
 
     def set_note(self, note: str):
@@ -248,6 +249,11 @@ class ChatHead(QWidget):
             ag = QGuiApplication.primaryScreen().availableGeometry()
             self.move(ag.right() - self.width(), ag.top() + ag.height() // 3)
         self.snap(animate=False, notify=False)
+
+    def set_capture_hidden(self, hidden: bool):
+        """Seen by screen sharing / screenshots or not (the bubble and its controls)."""
+        for w in (self, self.pill):
+            winapi.set_capture_hidden(int(w.winId()), hidden)
 
     def set_shown(self, on: bool):
         if on:

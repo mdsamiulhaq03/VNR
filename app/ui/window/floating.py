@@ -50,6 +50,7 @@ class FloatingMixin:
             "hide": lambda: self._set_chat_head(False),
             "quit": lambda: self.quit_app(),
             "resume": lambda: self._resume_held(),
+            "face": lambda: self._grab_speaker_face(),
         }
         self._float_actions = actions
         old = getattr(self, "chat_head", None)
@@ -162,6 +163,8 @@ class FloatingMixin:
 
     def _apply_chat_head(self):
         if hasattr(self, "chat_head"):
+            self.chat_head.set_capture_hidden(
+                not getattr(self.cfg.settings, "float_in_capture", False))
             self.chat_head.set_shown(self.cfg.settings.show_chat_head)
         if hasattr(self, "tray"):
             self.tray.update_state()

@@ -1175,6 +1175,7 @@ class GamesView(QWidget):
     continue_requested = Signal(str)          # switch to this game and start reading
     folder_requested = Signal(str)            # open the game-folder dialog
     hook_requested = Signal(str)              # install / remove the hook
+    hook_names_requested = Signal(str, bool)  # game, on: speaker names from the name area
     character_requested = Signal(str, str)    # game, character: show in Cast
     delete_requested = Signal(str)            # delete this game (asks first)
     play_requested = Signal(str)              # start the game's .exe
@@ -1669,6 +1670,13 @@ class GamesView(QWidget):
             m.addAction(theme.icon("x" if on else "zap", "TEXT_2"),
                         "Remove game hook" if on else "Install game hook (exact text, no OCR)",
                         lambda: self.hook_requested.emit(g))
+        nm = m.addAction(theme.icon("scan-text", "TEXT_2"),
+                         "Speaker names from the name area (OCR)")
+        nm.setCheckable(True)
+        nm.setChecked(bool(info.get("hook_name_ocr")))
+        nm.setToolTip("For a game whose hook shows everyone as the narrator: read each "
+                      "speaker's name from the name area on screen (blank = narrator)")
+        nm.toggled.connect(lambda on: self.hook_names_requested.emit(g, on))
         if info.get("path") and Path(info["path"]).is_dir():
             m.addAction(theme.icon("external-link", "TEXT_2"), "Open the game folder",
                         lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(info["path"])))

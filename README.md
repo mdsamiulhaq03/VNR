@@ -200,6 +200,7 @@ Global (they work while the game has focus; change them in **Settings → Hotkey
 | `F8` | Stop speaking |
 | `F7` | Auto-advance on / off |
 | `F6` | Mark the name area, then the dialogue area |
+| `Ctrl+Shift+F` | Portrait from the speaker's face (also a button on the floating bubble / mini player) |
 
 In VN Reader's window:
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from .detect import game_root
 
 PORT = 47811
-VERSION = 3
+VERSION = 4
 FILE = "zz_vnreader_hook.rpy"
 MARKER = "# VN Reader hook"
 
@@ -91,15 +91,31 @@ init 999 python:
             pass
         return None, "none"
 
+    def _vnr_last_who():
+        """The Character that said the current line (None = narration).
+        Ren'Py 7.5+/8 have renpy.last_say(); older ones (e.g. 7.4) only keep the
+        speaker's expression ("mc") in _last_say_who."""
+        if hasattr(renpy, "last_say"):
+            try:
+                return getattr(renpy.last_say(), "who", None)
+            except Exception:
+                pass
+        try:
+            w = getattr(renpy.store, "_last_say_who", None)
+            if w is None:
+                return None
+            if isinstance(w, _vnr_strs):
+                return renpy.python.py_eval(w)
+            return w
+        except Exception:
+            return None
+
     def _vnr_flush():
         line = _vnr_line
         if line["sent"] or line["id"] is None:
             return
         line["sent"] = True
-        try:
-            c = getattr(renpy.last_say(), "who", None)
-        except Exception:
-            c = None
+        c = _vnr_last_who()
         who, how = (None, "none") if c is None else _vnr_name_of(c)
         odd = c is not None and who is None
         if who:

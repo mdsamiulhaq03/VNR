@@ -1,0 +1,11 @@
+Face finder models (assets/models), used for "portrait from the speaker's face".
+They are not kept in git: run  python tools/get_face_models.py  to download them.
+
+scrfd_2.5g.onnx
+  SCRFD-2.5g face detector, InsightFace (https://github.com/deepinsight/insightface).
+  File from https://huggingface.co/immich-app/buffalo_m (detection/model.onnx).
+  InsightFace pretrained models: non-commercial research use only.
+
+anime_face_s.onnx
+  Anime face detector face_detect_v1.4_s (YOLOv8), deepghs.
+  https://huggingface.co/deepghs/anime_face_detection - MIT License.

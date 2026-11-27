@@ -41,7 +41,8 @@ HOTKEY_LABELS = {"toggle": "Start / stop reading", "replay": "Replay last line",
                  "pause": "Pause / resume", "stop": "Stop speaking",
                  "advance": "Auto-advance on / off",
                  "areas": "Pick name + dialogue areas",
-                 "subtitles": "Subtitles on / off"}
+                 "subtitles": "Subtitles on / off",
+                 "face": "Portrait from the speaker's face"}
 ADVANCE_KEYS = [("enter", "Press Enter"), ("space", "Press Space"),
                 ("click", "Click the dialogue box"), ("ctrl", "Press Ctrl")]
 
@@ -412,6 +413,16 @@ class SettingsView(QWidget):
         style_row.addWidget(self.seg_float)
         style_row.addStretch(1)
         wf.addLayout(style_row)
+        self.cb_float_capture = QCheckBox("Show the floating controls in screen shares and "
+                                          "screenshots")
+        self.cb_float_capture.setToolTip(
+            "Off (default): Windows hides them from every capture, so the reader never "
+            "reads them and portraits never include them.\nOn: Discord, OBS and "
+            "screenshots see them. Keep them off the dialogue box, or the reader may "
+            "read them as text.")
+        self.cb_float_capture.setChecked(bool(getattr(s, "float_in_capture", False)))
+        self.cb_float_capture.toggled.connect(self._float_capture)
+        wf.addWidget(self.cb_float_capture)
         sub_row = QHBoxLayout()
         sub_row.setSpacing(10)
         self.cb_subtitles = QCheckBox("Show subtitles over the game")
@@ -709,6 +720,13 @@ class SettingsView(QWidget):
                                     "Main, without leaving the game")
         self.cb_new_char.toggled.connect(self._new_char_popup)
         af.addRow(self.cb_new_char)
+        self.cb_auto_face = QCheckBox("Fill in missing portraits from the speaker's face")
+        self.cb_auto_face.setChecked(bool(getattr(s, "auto_portrait", False)))
+        self.cb_auto_face.setToolTip("When a character with no portrait speaks and exactly "
+                                     "one face is on screen, it becomes their portrait. "
+                                     "The portrait hotkey / button works either way.")
+        self.cb_auto_face.toggled.connect(self._auto_portrait)
+        af.addRow(self.cb_auto_face)
         self.sp_short = QSpinBox(minimum=0, maximum=40, value=int(s.skip_short or 0),
                                  suffix=" characters")
         self.sp_short.setSpecialValueText("Off: read every line")
@@ -1334,6 +1352,15 @@ class SettingsView(QWidget):
 
     def _new_char_popup(self, on: bool):
         self.cfg.settings.new_character_popup = on
+        self.cfg.save()
+
+    def _float_capture(self, on: bool):
+        self.cfg.settings.float_in_capture = on
+        self.cfg.save()
+        self.chat_head_changed.emit()
+
+    def _auto_portrait(self, on: bool):
+        self.cfg.settings.auto_portrait = on
         self.cfg.save()
 
     def _names(self, on: bool):

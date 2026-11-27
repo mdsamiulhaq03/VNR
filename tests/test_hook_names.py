@@ -180,3 +180,76 @@ def test_game_hook_only_never_reads_the_screen(win, monkeypatch):
     finally:
         win.ocr._running = False
         win._set_text_source(win.game, "auto")
+
+
+def _fake_name_ocr(win, app, monkeypatch, read):
+    """OCR of the name area returns `read`; returns a function that waits for it."""
+    done = threading.Event()
+
+    class FakeOcr:
+        def read_name(self, img, opts):
+            return read
+
+    class FakeCap:
+        def grab_pair(self, spec):
+            return object(), object()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("app.ui.window.reading.Capturer", FakeCap)
+    monkeypatch.setattr("app.ui.window.reading.make_ocr", lambda opts: FakeOcr())
+    monkeypatch.setattr(type(win), "NAME_OCR_DELAY", 0.0)
+    orig = win._on_hook_named
+    monkeypatch.setattr(win, "_on_hook_named", lambda *a: (orig(*a), done.set()))
+    win.bridge.hook_named.disconnect()
+    win.bridge.hook_named.connect(win._on_hook_named)
+
+    def wait():
+        for _ in range(100):
+            app.processEvents()
+            if done.wait(0.02):
+                break
+        app.processEvents()
+    return wait
+
+
+def test_names_from_name_area_toggle(win, app, monkeypatch):
+    """Grandma's House style: the hook gives no names; with the per-game toggle on,
+    the name area decides, matched to known characters, and nothing is learned."""
+    said = _reading(win, monkeypatch)
+    win.cfg.character(win.game, "Amelia")
+    win.ocr.spec.name = [0, 0, 100, 30]
+    learned = []
+    monkeypatch.setattr(win, "_learn_script_line", lambda *a: learned.append(a))
+    try:
+        win._on_hook_line("", "Hello.", "game/a.rpy:1", {})          # toggle off
+        assert said == [(NARRATOR, "Hello.")]
+        win._set_hook_name_ocr(win.game, True)
+        assert win.cfg.game_info(win.game)["hook_name_ocr"] is True
+        wait = _fake_name_ocr(win, app, monkeypatch, "Ame1ia")
+        win._on_hook_line("", "Hi there.", "game/a.rpy:2", {})
+        wait()
+        assert said[-1] == ("Amelia", "Hi there.")
+        assert len(learned) == 1                                     # only the toggle-off line
+        wait = _fake_name_ocr(win, app, monkeypatch, "")
+        win._on_hook_line("Wrong", "The plane hangs in the air.", "game/a.rpy:3", {})
+        wait()
+        assert said[-1] == (NARRATOR, "The plane hangs in the air.")
+    finally:
+        win.ocr._running = False
+        win.ocr.spec.name = None
+        win._set_hook_name_ocr(win.game, False)
+    assert "hook_name_ocr" not in win.cfg.game_info(win.game)
+
+
+def test_names_from_name_area_without_area_is_narrator(win, monkeypatch):
+    said = _reading(win, monkeypatch)
+    win.ocr.spec.name = None
+    win.cfg.game_info(win.game)["hook_name_ocr"] = True
+    try:
+        win._on_hook_line("Zalton", "Hi.", "game/a.rpy:1", {})
+        assert said == [(NARRATOR, "Hi.")]
+    finally:
+        win.ocr._running = False
+        win.cfg.game_info(win.game).pop("hook_name_ocr", None)

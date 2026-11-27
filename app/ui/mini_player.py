@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QHBoxLayout, QLabe
                                QVBoxLayout, QWidget)
 
 from ..config import NARRATOR
+from .. import winapi
 from . import theme
 from .chat_head import _FLAGS, _overlay
 from .components import Avatar, button, icon_button, label
@@ -174,6 +175,7 @@ class MiniPlayer(QWidget):
         small("toggle", "scan-text", checkable=True)   # lit while reading
         small("auto", "arrow-right", checkable=True)
         small("replay", "rotate-ccw")
+        small("face", "scan-face")
         self.primary = _Primary()
         self.primary.clicked.connect(lambda _c=False: self._fire("pause"))
         self.buttons["pause"] = self.primary
@@ -237,6 +239,7 @@ class MiniPlayer(QWidget):
         b["mute"].setToolTip("Unmute" if self.muted else "Mute")
         b["toggle"].setToolTip(tip("Stop reading" if self.reading else "Start reading",
                                    "toggle"))
+        b["face"].setToolTip(tip("Portrait from the speaker's face", "face"))
         b["open"].setToolTip("Open VN Reader")
         self.setToolTip("Drag to move · Right-click for more")
 
@@ -259,6 +262,10 @@ class MiniPlayer(QWidget):
         else:                               # bottom centre of the main screen
             ag = QGuiApplication.primaryScreen().availableGeometry()
             self.move(ag.center().x() - self.width() // 2, ag.bottom() - self.height() - 24)
+
+    def set_capture_hidden(self, hidden: bool):
+        """Seen by screen sharing / screenshots or not."""
+        winapi.set_capture_hidden(int(self.winId()), hidden)
 
     def set_shown(self, on: bool):
         if on:

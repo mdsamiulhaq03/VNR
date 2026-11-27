@@ -378,6 +378,16 @@ def make_overlay(hwnd: int) -> bool:
         return False
 
 
+def set_capture_hidden(hwnd: int, hidden: bool) -> bool:
+    """Hide the window from screen capture (screenshots, screen sharing, OCR) or show
+    it again. Returns False when Windows refuses."""
+    try:
+        return bool(user32.SetWindowDisplayAffinity(
+            hwnd, WDA_EXCLUDEFROMCAPTURE if hidden else 0))
+    except (OSError, AttributeError):
+        return False
+
+
 HWND_TOPMOST = -1
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
 user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
