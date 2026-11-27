@@ -727,10 +727,11 @@ class VoicesMixin:
             return ""
 
     def _card_status(self, name: str, busy: bool | None = None):
+        st = self._voice_status(name)
+        self.chars.set_tile_status(name, st)     # the Cast grid's chip
         card = self.chars.cards.built(name)
         if card is None:
             return
-        st = self._voice_status(name)
         card.set_voice_status(st)
         card.avatar.set_busy(st == "making" if busy is None else busy)
 

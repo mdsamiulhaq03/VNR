@@ -28,3 +28,23 @@ def test_own_voices_have_no_badge(win):
     card = win.chars.cards["Orion"]
     win._card_status("Orion")
     assert card.voice_badge.isHidden()
+
+
+def test_cast_grid_tiles_show_the_voice_state_and_marks(win, monkeypatch):
+    from app.ui.characters_view import PortraitTile
+    rec = win.cfg.character(win.game, "Mila")
+    rec["main_cast"] = True
+    state = {"s": "making"}
+    monkeypatch.setattr(win.bank, "status", lambda design: state["s"])
+    win._reload_characters()
+    assert win.chars.md.grid
+    tile = win.chars._tiles["Mila"]
+    assert isinstance(tile, PortraitTile) and tile.status == "making"
+    assert any(icon == "star" for icon, _r, _t in tile.marks)       # in Main
+    state["s"] = "failed"
+    win._card_status("Mila")
+    assert tile.status == "failed"
+    heard = []
+    win.chars.preview.connect(heard.append)
+    tile.b_play.click()
+    assert heard == ["Mila"]

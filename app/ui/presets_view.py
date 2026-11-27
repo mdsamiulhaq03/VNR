@@ -196,6 +196,49 @@ class MasterDetail(QSplitter):
     def _on_theme(self, _mode: str):
         self.retheme()
 
+    grid = False                     # tiles in a wrapping grid (Cast) instead of rows
+    _tile = QSize(100, 48)
+
+    def grid_mode(self, tile: QSize, detail_width: int):
+        """The items as a grid of tiles (tile: each one's size) filling the page, and the
+        selected item's editor as a drawer on the right (detail_width wide). Group
+        headings span a whole row."""
+        self.grid = True
+        self._tile = QSize(tile)
+        lst = self.list
+        lst.setViewMode(QListWidget.IconMode)
+        lst.setFlow(QListWidget.LeftToRight)
+        lst.setWrapping(True)
+        lst.setResizeMode(QListWidget.Adjust)
+        lst.setMovement(QListWidget.Static)
+        lst.setSpacing(6)
+        lst.setUniformItemSizes(False)
+        lst.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        lst.setObjectName("tileGrid")
+        lst.viewport().installEventFilter(self)
+        self.widget(0).setMinimumWidth(tile.width() * 2 + 60)
+        drawer = self.widget(1)
+        drawer.setMinimumWidth(detail_width)
+        drawer.setMaximumWidth(detail_width + 120)
+        drawer.setObjectName("drawer")
+        drawer.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setStretchFactor(0, 1)
+        self.setStretchFactor(1, 0)
+        self.setSizes([900, detail_width])
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        if self.grid and obj is self.list.viewport() and e.type() == QEvent.Resize:
+            self._size_headers()
+        return False
+
+    def _size_headers(self):
+        w = max(100, self.list.viewport().width() - 2 * self.list.spacing() - 2)
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            if it.data(Qt.UserRole + 2) == "header":
+                it.setSizeHint(QSize(w, 32))
+
     def add_footer(self, w: QWidget):
         """Something under the list (a legend, a count)."""
         self.left_layout.addWidget(w)
@@ -227,6 +270,8 @@ class MasterDetail(QSplitter):
         it.setSizeHint(QSize(100, 32))
         it.setToolTip(t)
         self.list.addItem(it)
+        if self.grid:
+            self._size_headers()
 
     def _update_sticky(self):
         top = self.list.indexAt(QPoint(4, 2))
@@ -264,7 +309,7 @@ class MasterDetail(QSplitter):
         it = QListWidgetItem()
         it.setData(Qt.UserRole, key)
         it.setData(Qt.UserRole + 1, (search_text or str(key)).lower())
-        it.setSizeHint(QSize(100, 48))
+        it.setSizeHint(self._tile if self.grid else QSize(100, 48))
         self.list.addItem(it)
         self.list.setItemWidget(it, row)
         if callable(detail) and not isinstance(detail, QWidget):

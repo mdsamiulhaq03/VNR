@@ -348,6 +348,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.read_page = self._build_read_page()
 
         self.chars = CharactersView(s.cast_group)
+        self.chars.status_of = self._voice_status
         self.chars.set_sources(s.presets, [], [])
         self.chars.changed.connect(self._char_changed)
         self.chars.voice_chosen.connect(self._char_voice)

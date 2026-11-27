@@ -766,6 +766,11 @@ QLabel#swatch {{ border: 1px solid {BORDER_HOVER}; border-radius: 6px; }}
 QLabel#swatch[empty="true"] {{ border: 1px dashed {BORDER_HOVER}; background: transparent; }}
 QWidget#navPane {{ background: {PANEL}; border: none; border-right: 1px solid {BORDER}; }}
 QWidget#listPane {{ background: {BG}; border: none; }}
+QListWidget#tileGrid {{ background: transparent; border: none; padding: 4px; }}
+QListWidget#tileGrid::item {{ border-radius: 16px; padding: 0; background: transparent; }}
+QListWidget#tileGrid::item:selected {{ background: {ACCENT_SOFT}; }}
+QScrollArea#drawer {{ background: {PANEL}; border-left: 1px solid {BORDER}; }}
+QScrollArea#drawer > QWidget > QWidget {{ background: {PANEL}; }}
 QWidget#navPane QScrollArea, QWidget#navPane QScrollArea > QWidget > QWidget {{ background: {PANEL}; }}
 QLabel#stickyHead {{ background: {BG}; color: {TEXT_2}; font-size: {FS_XS}px; font-weight: 600;
     padding: 0 10px; border-bottom: 1px solid {BORDER}; }}
