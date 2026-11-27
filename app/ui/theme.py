@@ -746,6 +746,8 @@ QLabel#strong {{ font-weight: 600; }}
 QLabel#bannerTitle {{ font-family: "{HEAD}"; font-size: 32px; font-weight: 700; color: {TEXT};
     letter-spacing: -0.4px; }}
 QFrame#recordTile {{ background: {ELEVATED}; border: none; border-radius: 10px; }}
+QFrame#setupCard {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 14px; }}
+QFrame#setupCard QLabel {{ background: transparent; }}
 QPushButton#choiceCard {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 12px;
     padding: 8px 14px; min-height: 40px; text-align: left; font-weight: 500; color: {TEXT}; }}
 QPushButton#choiceCard:hover {{ border-color: {BORDER_HOVER}; }}
@@ -802,7 +804,8 @@ QLineEdit#titleEdit:focus {{ background: {PANEL}; border: 1px solid {ACCENT}; }}
 QDialog#sheet {{ background: transparent; }}
 QFrame#popover {{ background: {CARD}; border: 1px solid {BORDER_HOVER};
     border-radius: {RADIUS_POP}px; }}
-QLabel#subtitleName {{ font-size: {FS_SM}px; font-weight: 600; }}
+QLabel#popupName {{ font-family: "{HEAD}"; font-size: {FS_MD}px; font-weight: 700; }}
+QLabel#subtitleName {{ font-family: "{HEAD}"; font-size: {FS_LG}px; font-weight: 700; }}
 QLabel#subtitleText {{ font-size: {FS_READ}px; color: {TEXT}; }}
 QPushButton#castVoice {{ background: transparent; border: none; padding: 0; text-align: left;
     font-size: {FS_XS}px; color: {TEXT_2}; }}

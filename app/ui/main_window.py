@@ -1343,29 +1343,26 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
 
     # ------------------------------------------------------------ game setup
     def _build_setup_dialog(self):
+        """Game setup (design "Game setup" card layout): the game, its window, what's
+        ready, and the name / dialogue areas, each in its own card."""
         s = self.cfg.settings
         d = Dialog(self, "Game setup", "Pick the game's window (or its folder): VN Reader "
                    "picks the game by itself. Then mark where the name and dialogue appear.",
                    "settings")
-        d.setMinimumWidth(560)
-        form = QFormLayout()
-        form.setHorizontalSpacing(14)
-        form.setVerticalSpacing(10)
-        wr = QHBoxLayout()
-        self.cb_window = QComboBox()
-        self.cb_window.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.cb_window.setMinimumContentsLength(24)
-        self.cb_window.setToolTip("Pick the game window so the areas follow it when it moves "
-                                  "or resizes")
-        self.cb_window.activated.connect(self._window_chosen)
-        wr.addWidget(self.cb_window, 1)
-        wr.addWidget(icon_button("refresh-cw", "Refresh the window list",
-                                 self._refresh_windows, size=15))
-        wr.addWidget(button("Game folder…", "folder-open",
-                            tip="Pick the folder with the game's .exe: VN Reader picks the "
-                                "game and, for Ren'Py games, reads its script",
-                            slot=self._choose_game_folder))
-        form.addRow(label("Game window", "muted"), wr)
+        d.setMinimumWidth(720)
+
+        def card(title: str = ""):
+            c = QFrame()
+            c.setObjectName("setupCard")
+            v = QVBoxLayout(c)
+            v.setContentsMargins(16, 14, 16, 14)
+            v.setSpacing(10)
+            if title:
+                v.addWidget(label(title, "title"))
+            return c, v
+
+        # the game: its name (rename), language
+        c_game, gv = card()
         gr = QHBoxLayout()
         gr.setSpacing(10)
         self.lbl_setup_game = label("", "strong")
@@ -1380,34 +1377,64 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.ed_lang.setFixedWidth(84)
         self.ed_lang.editingFinished.connect(self._lang_changed)
         gr.addWidget(self.ed_lang)
-        form.addRow(label("Game", "muted"), gr)
+        gv.addLayout(gr)
+        d.content.addWidget(c_game)
+
+        # the game window (or folder), and reading while it's covered
+        c_win, wv = card("Game window")
+        wr = QHBoxLayout()
+        wr.setSpacing(8)
+        self.cb_window = QComboBox()
+        self.cb_window.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cb_window.setMinimumContentsLength(24)
+        self.cb_window.setToolTip("Pick the game window so the areas follow it when it moves "
+                                  "or resizes")
+        self.cb_window.activated.connect(self._window_chosen)
+        wr.addWidget(self.cb_window, 1)
+        wr.addWidget(icon_button("refresh-cw", "Refresh the window list",
+                                 self._refresh_windows, size=15))
+        wr.addWidget(button("Game folder…", "folder-open",
+                            tip="Pick the folder with the game's .exe: VN Reader picks the "
+                                "game and, for Ren'Py games, reads its script",
+                            slot=self._choose_game_folder))
+        wv.addLayout(wr)
         self.cb_bg = QCheckBox("Keep reading when other windows cover the game")
+        self.cb_bg.setToolTip("Off: reading holds while the game isn't in front")
         self.cb_bg.setChecked(s.background_capture)
         self.cb_bg.toggled.connect(self._bg_toggled)
-        form.addRow("", self.cb_bg)
-        d.content.addLayout(form)
-        d.content.addSpacing(6)
-        d.content.addWidget(section("Status"))
+        wv.addWidget(self.cb_bg)
+        d.content.addWidget(c_win)
+
+        # what's ready | the areas
+        two = QHBoxLayout()
+        two.setSpacing(12)
+        c_ready, rv = card("Ready to read")
         self.lbl_setup_areas = QLabel()
         self.lbl_setup_areas.setObjectName("checklist")
         self.lbl_setup_areas.setWordWrap(True)
-        d.content.addWidget(self.lbl_setup_areas)
-        ar = QHBoxLayout()
-        ar.addWidget(button("Auto-detect", "scan-text", "primary",
+        rv.addWidget(self.lbl_setup_areas)
+        rv.addStretch(1)
+        two.addWidget(c_ready, 1)
+        c_area, av = card("Name and dialogue areas")
+        av.addWidget(button("Auto-detect", "scan-text", "primary",
                             "Minimizes this window, waits 3 s, then finds the name and the "
                             "dialogue in the game by itself",
                             lambda: (d.accept(), self._auto_detect_areas())))
-        ar.addWidget(button("Pick both from the game", "crosshair", "",
+        ar = QHBoxLayout()
+        ar.setSpacing(6)
+        ar.addWidget(button("Pick both", "crosshair", "",
                             "Drag the NAME box, then the DIALOGUE box (F6 in the game)",
                             lambda: (d.accept(), self._pick_areas_sequence())))
-        ar.addWidget(button("Name area", "pencil", tip="Draw only the name area",
+        ar.addWidget(button("Name", "pencil", tip="Draw only the name area",
                             slot=lambda: (d.accept(), self._pick_region("name"))))
-        ar.addWidget(button("Dialogue area", "pencil", tip="Draw only the dialogue area",
+        ar.addWidget(button("Dialogue", "pencil", tip="Draw only the dialogue area",
                             slot=lambda: (d.accept(), self._pick_region("text"))))
-        ar.addWidget(button("Show", "eye", tip="Outline both areas on the screen",
-                            slot=self._flash_region))
-        ar.addStretch(1)
-        d.content.addLayout(ar)
+        av.addLayout(ar)
+        av.addWidget(button("Show the areas", "eye", "ghost",
+                            tip="Outline both areas on the screen", slot=self._flash_region),
+                     0, Qt.AlignLeft)
+        two.addWidget(c_area, 1)
+        d.content.addLayout(two)
         d.add_button("Done", "primary")
         self.setup_dlg = d
         self.setup_card = d                 # (older code paths)

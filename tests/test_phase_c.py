@@ -95,10 +95,10 @@ def test_mini_player_controls_follow_the_state(app):
     b = mp.buttons
     assert b["toggle"].isChecked() and b["auto"].isChecked() and not b["mute"].isChecked()
     assert mp.primary._icon == "pause" and mp.primary.isEnabled()
-    assert mp.lbl_name.text() == "Orion"
+    assert mp.lbl_name.text().endswith(">Orion</span>")    # the name, in their colour
     mp.update_state(True, True, False, True)
     assert mp.primary._icon == "play" and b["mute"].isChecked()
-    assert mp.lbl_name.text() == "Orion"                  # speaker kept when not given
+    assert mp.lbl_name.text().endswith(">Orion</span>")   # speaker kept when not given
     mp.update_state(False, False, False, False)
     assert not mp.primary.isEnabled()                     # nothing to pause
     for name in ("toggle", "replay", "stop", "mute", "open"):

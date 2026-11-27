@@ -1189,7 +1189,7 @@ class Toast(QFrame):
     def target(self) -> QPoint:
         p = self.parentWidget()
         return QPoint(max(8, (p.width() - self.width()) // 2),
-                      p.height() - self.height() - 64)
+                      p.height() - self.height() - 120)      # above the control pill
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -1246,6 +1246,8 @@ class Toast(QFrame):
         self.ic.set_icon("triangle-alert" if warn else "circle-check",
                          role or ("WARN" if warn else "OK"))
         self.lbl.setText(text)
+        fm = self.lbl.fontMetrics()                 # one line when it fits (no early wrap)
+        self.lbl.setMinimumWidth(min(fm.horizontalAdvance(text) + 4, 420))
         self.adjustSize()
         end = self.target()
         self.raise_()

@@ -213,7 +213,11 @@ class MiniPlayer(QWidget):
             self.speaker = speaker
             real = NARRATOR if speaker == "Narrator" else speaker
             self.av.set_name(real, ART, ring or "")
-            self.lbl_name.setText(speaker or "VN Reader")
+            import html as _h
+            col = theme.resolve(ring) if ring else theme.TEXT
+            self.lbl_name.setTextFormat(Qt.RichText)          # the name in their colour
+            self.lbl_name.setText(f"<span style='color:{col}'>"
+                                  f"{_h.escape(speaker or 'VN Reader')}</span>")
         b = self.buttons
         self.primary.set_glyph("play" if paused else "pause")
         self.primary.setEnabled(reading)

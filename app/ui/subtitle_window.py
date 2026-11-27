@@ -44,7 +44,10 @@ class SubtitleWindow(QWidget):
         self.lbl_text.setWordWrap(True)
         for w in (self.lbl_name, self.lbl_text):
             w.setAttribute(Qt.WA_TransparentForMouseEvents)
+            w.setAlignment(Qt.AlignHCenter | Qt.AlignTop)      # like film subtitles
             lay.addWidget(w)
+        from PySide6.QtWidgets import QSizePolicy
+        self.lbl_name.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self._top_timer = QTimer(self, interval=1500, timeout=self._stay_on_top)
         self.set_line("", "", "")
 
@@ -56,7 +59,12 @@ class SubtitleWindow(QWidget):
         col = theme.resolve(colour) if colour else theme.TEXT_2
         self.lbl_name.setText(f"<span style='color:{col}'>{_h.escape(speaker)}</span>")
         self.lbl_text.setText(html_text or "")
-        self.adjustSize()
+        lay = self.layout()                       # exactly as tall as the text needs
+        h = lay.heightForWidth(self.width()) if lay.hasHeightForWidth() else -1
+        if h > 0:
+            self.setFixedHeight(h)
+        else:
+            self.adjustSize()
 
     def set_opacity(self, v: float):
         self.opacity = max(0.2, min(1.0, float(v)))

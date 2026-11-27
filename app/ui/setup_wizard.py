@@ -109,12 +109,16 @@ class SetupWizard(QDialog):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
+        n = getattr(self, "_pages_made", 0) + 1          # pages are built in step order
+        self._pages_made = n
+        lay.addWidget(label(f"STEP {n} OF {len(STEPS)}", "statLabel"))
         head = QHBoxLayout()
         head.setSpacing(10)
         head.addWidget(IconLabel(icon, "ACCENT", 24))
         head.addWidget(label(title, "pageTitle"), 1)
         lay.addLayout(head)
-        lay.addWidget(label(text, "muted", wrap=True))
+        self._intro = label(text, "muted", wrap=True)     # (the page just built)
+        lay.addWidget(self._intro)
         lay.addSpacing(8)
         return w, lay
 
@@ -148,7 +152,7 @@ class SetupWizard(QDialog):
                             "Show a line of dialogue in the game. Then draw a box around the "
                             "speaker's name (or press Enter to skip it), and one around the "
                             "dialogue.")
-        self.lbl_areas_intro = lay.itemAt(1).widget()
+        self.lbl_areas_intro = self._intro
         # Ren'Py: the game hook sends the exact text and speaker, no areas needed.
         self.hook_box = QWidget()
         self.hook_box.setObjectName("transparent")

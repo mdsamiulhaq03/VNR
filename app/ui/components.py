@@ -1159,3 +1159,40 @@ class StatCard(QFrame):
         self.setAccessibleName(f"{caption}: {value} {unit}".strip())
         if tip:
             self.setToolTip(tip)
+
+
+class TimerEdge(QWidget):
+    """A thin bar along a floating card's bottom edge that shrinks as the card's own
+    close timer runs down (full while the timer is stopped, e.g. on hover). Still with
+    reduced motion."""
+
+    def __init__(self, timer: QTimer, colour: str = "ACCENT", height: int = 3):
+        super().__init__()
+        self.timer, self.colour = timer, colour
+        self.setFixedHeight(height)
+        self._tick = QTimer(self, interval=80, timeout=self._step)
+
+    def showEvent(self, e):
+        if not theme.reduced_motion():
+            self._tick.start()
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        self._tick.stop()
+        super().hideEvent(e)
+
+    def _step(self):
+        if self.isVisible():
+            self.update()
+
+    def fraction(self) -> float:
+        t = self.timer
+        if not t.isActive() or t.interval() <= 0 or theme.reduced_motion():
+            return 1.0
+        return max(0.0, min(1.0, t.remainingTime() / t.interval()))
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(theme.BORDER))
+        w = int(self.width() * self.fraction())
+        p.fillRect(0, 0, w, self.height(), QColor(theme.resolve(self.colour)))

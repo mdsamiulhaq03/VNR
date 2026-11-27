@@ -65,8 +65,11 @@ class FacePicker(QWidget):
             row.addWidget(b)
             self.buttons.append(b)
         lay.addLayout(row)
-        lay.addWidget(label("Click the right one", "footnote"))
+        lay.addWidget(label(f"Click the right one · closes by itself in "
+                            f"{self.SHOW_MS // 1000} s", "footnote"))
         self._timer = QTimer(self, singleShot=True, interval=self.SHOW_MS, timeout=self.close)
+        from .components import TimerEdge
+        lay.addWidget(TimerEdge(self._timer))
         self.setAttribute(Qt.WA_DeleteOnClose)
 
     def _choose(self, i: int):

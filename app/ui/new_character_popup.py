@@ -44,8 +44,17 @@ class NewCharacterPopup(QWidget):
         outer.addWidget(self.frame)
         self.setFixedWidth(self.WIDTH)
         self._body: QWidget | None = None
-        self._lay = QVBoxLayout(self.frame)
+        fl = QVBoxLayout(self.frame)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(0)
+        inner = QWidget()
+        inner.setObjectName("transparent")
+        self._lay = QVBoxLayout(inner)
         self._lay.setContentsMargins(14, 12, 10, 12)
+        fl.addWidget(inner)
+        from .components import TimerEdge
+        self.edge = TimerEdge(self._timer, "MALE")     # time left before it goes
+        fl.addWidget(self.edge)
 
     # ------------------------------------------------------------ content
     def add(self, name: str):
@@ -100,7 +109,10 @@ class NewCharacterPopup(QWidget):
         h.addWidget(av, 0, Qt.AlignTop)
         col = QVBoxLayout()
         col.setSpacing(2)
-        t = QLabel(f"New: <b>{html.escape(name)}</b>")
+        col.addWidget(label("FIRST LINE JUST NOW", "statLabel"))
+        col_ = theme.resolve(theme.char_colour(rec)) if theme.char_colour(rec) else theme.TEXT
+        t = QLabel(f"<span style='color:{col_}'>{html.escape(name)}</span>")
+        t.setObjectName("popupName")
         t.setTextFormat(Qt.RichText)
         col.addWidget(t)
         g = rec.get("gender", "unknown")
@@ -125,7 +137,8 @@ class NewCharacterPopup(QWidget):
                              tip="Choose another voice",
                              slot=lambda: self._act("voice", name)))
         in_main = rec.get("main_cast") is True
-        row.addWidget(button("In Main" if in_main else "Main", "star", "ghost",
+        row.addWidget(button("In Main" if in_main else "Add to Main", "star",
+                             "ghost" if in_main else "primary",
                              tip="Add to your Main characters (voice made ahead)",
                              slot=lambda: self._act("main", name)))
         row.addStretch(1)
