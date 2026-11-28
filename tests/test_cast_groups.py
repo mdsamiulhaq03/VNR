@@ -23,7 +23,8 @@ def _shown(win):
 # ---------------------------------------------------------------- groups
 def test_exactly_five_groups_and_one_gender_group_each():
     from app.ui.characters_view import FILTERS
-    assert [k for k, _t in FILTERS] == ["all", "male", "female", "unassigned", "main"]
+    assert [k for k, _t in FILTERS] == ["all", "main", "female", "male", "unassigned",
+                                        "attention"]               # (the Cast board's chips)
     for rec in ({"gender": "male"}, {"gender": "female"}, {"gender": "unknown"}, {}):
         hits = [k for k in ("male", "female", "unassigned") if matches_filter(k, "A", rec)]
         assert hits == [gender_group(rec)]
@@ -35,7 +36,7 @@ def test_main_is_only_by_hand_and_independent_of_gender():
     rec["main_cast"] = True
     assert matches_filter("main", "A", rec) and matches_filter("male", "A", rec)
     counts = filter_counts({"A": rec, "B": {"gender": "female"}, NARRATOR: {}})
-    assert counts == {"all": 3, "male": 1, "female": 1, "unassigned": 1, "main": 1}
+    assert {k: v for k, v in counts.items() if k != "attention"} ==         {"all": 3, "male": 1, "female": 1, "unassigned": 1, "main": 1}
 
 
 def test_move_between_groups_keeps_the_character_and_persists(win, monkeypatch):

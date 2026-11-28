@@ -45,7 +45,7 @@ def test_skipping_note_on_the_mini_player(win, monkeypatch):
     try:
         monkeypatch.setattr(type(win.ocr), "running", property(lambda s: True))
         win._set_skipping(True)
-        assert mp.note.text() == "Skipping…" and not mp.note_row.isHidden()
+        assert mp.note.text().endswith("Skipping…") and not mp.note_row.isHidden()
         assert mp.text.isHidden()
         win._set_skipping(False)
         assert mp.note_row.isHidden() and not mp.text.isHidden()

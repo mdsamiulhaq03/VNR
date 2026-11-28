@@ -10,14 +10,14 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
-                               QSizePolicy, QVBoxLayout, QWidget)
+                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from .. import profiles, voices
 from ..config import NARRATOR
 from ..presets import CATEGORIES, CATEGORY, category_of
 from . import theme
-from .components import (Avatar, CollapsibleSection, ColorDot, ElidedLabel, button,
-                         icon_button, label, section)
+from .components import (Avatar, CollapsibleSection, ColorDot, ElidedLabel, FlowLayout,
+                         button, chip, icon_button, label, section)
 from .components import set_tone
 from .presets_view import STATUS as VOICE_STATUS
 from .presets_view import (ListRow, MasterDetail, combo, form_label, gender_toggle,
@@ -38,8 +38,9 @@ __all__ = ["Avatar", "CharactersView", "CharacterCard", "CUSTOM", "voice_value"]
 
 
 SPEEDS = (0.8, 0.9, 1.0, 1.1, 1.2, 1.3)
-FILTERS = [("all", "All"), ("male", "Male"), ("female", "Female"),
-           ("unassigned", "Unassigned"), ("main", "Main")]
+FILTERS = [("all", "All"), ("main", "Main cast"), ("female", "Female"), ("male", "Male"),
+           ("unassigned", "No gender"), ("attention", "Needs attention")]
+CARD_MOODS = ["whisper", "happy", "sad", "angry", "seductive", "aroused"]
 GENDER_GROUPS = ("male", "female", "unassigned")
 
 
@@ -60,6 +61,10 @@ def matches_filter(key: str, name: str, rec: dict) -> bool:
         return gender_group(rec) == key
     if key == "main":
         return in_main(rec)
+    if key == "attention":                 # (the view adds same-voice and failed voices)
+        sg = rec.get("ai_suggest")
+        return isinstance(sg, dict) and bool(sg.get("preset")) and \
+            sg["preset"] != rec.get("preset")
     return True
 
 
@@ -207,6 +212,7 @@ class CharacterCard(QWidget):
     # ("file", path) a chosen / dropped file, ("clear", None). Portraits are optional.
     portrait = Signal(str, str, object)
     recast_ai = Signal(str)              # name: Recast with AI (a proposal first)
+    preview_mood = Signal(str, str)      # name, mood
     edit_profile = Signal(str)           # name: open the profile editor
     use_suggestion = Signal(str)         # name: take the AI's suggested voice
     dismiss_suggestion = Signal(str)
@@ -224,7 +230,7 @@ class CharacterCard(QWidget):
 
         top = QHBoxLayout()
         top.setSpacing(14)
-        self.avatar = Avatar(name, 64)
+        self.avatar = Avatar(name, 52)
         self.avatar.setCursor(Qt.PointingHandCursor)
         self.avatar.mousePressEvent = lambda e: (
             self._portrait_menu() if e.button() == Qt.LeftButton else None)
@@ -234,32 +240,34 @@ class CharacterCard(QWidget):
         self.setAcceptDrops(True)
         info = QVBoxLayout()
         info.setSpacing(3)
-        self.lbl_name = ElidedLabel("Narrator" if name == NARRATOR else name, "pageTitle")
-        self.lbl_sub = label("", "muted", wrap=True)          # gender, lines, role
+        self.lbl_name = QLabel("Narrator" if name == NARRATOR else name)
+        self.lbl_name.setObjectName("drawerName")
+        self.lbl_name.setTextFormat(Qt.RichText)
+        self.lbl_sub = label("", "muted", wrap=True)          # gender · age · main cast
         self.lbl_seen = label("", "footnote", wrap=True)      # first / last seen
         self.lbl_alias = label("", "footnote", wrap=True)     # also called
-        for w in (self.lbl_name, self.lbl_sub, self.lbl_seen, self.lbl_alias):
+        info.addStretch(1)
+        for w in (self.lbl_name, self.lbl_sub, self.lbl_alias):
             info.addWidget(w)
+        info.addStretch(1)
         top.addLayout(info, 1)
         lay.addLayout(top)
-        acts = QHBoxLayout()                          # under the name: the drawer is narrow
-        acts.setSpacing(8)
-        top = acts
+        acts = top                                    # ★ and ⋯ at the right of the name
         self.btn_moods = button("Moods", "audio-lines",
                                 tip="Hear this character in every mood: normal, seductive, "
                                     "aroused, whisper, happy, sad, angry (the first time, the "
                                     "mood voices are made first)",
                                 slot=lambda: self.preview_moods.emit(self.name))
-        top.addWidget(self.btn_moods)
-        self.btn_main = button("Main", "star", checkable=True,
+        self.btn_moods.setObjectName("link")       # (beside the MOODS heading)
+        self.btn_moods.setText("Hear all")
+        self.btn_main = button("", "star", "icon", checkable=True,
                                slot=lambda: self.main_toggled.emit(self.name))
-        top.addWidget(self.btn_main)
+        self.btn_main.setFixedSize(32, 32)
+        top.addWidget(self.btn_main, 0, Qt.AlignTop)
         b_more = icon_button("ellipsis", "Move, rename, merge or delete")
         b_more.clicked.connect(lambda: self.menu.emit(
             self.name, b_more.mapToGlobal(b_more.rect().bottomLeft())))
-        top.addWidget(b_more)
-        top.addStretch(1)
-        lay.addLayout(top)
+        top.addWidget(b_more, 0, Qt.AlignTop)
 
         # Three folding sections: Voice (what they sound like), Sound (how they're played)
         # and Identity (who they are). The same controls as before, grouped.
@@ -280,21 +288,31 @@ class CharacterCard(QWidget):
 
         # ---- the voice
         self.voice_box = QFrame()
-        self.voice_box.setObjectName("card")
-        col = QVBoxLayout(self.voice_box)             # text, then the buttons (a drawer)
-        col.setContentsMargins(16, 14, 14, 14)
-        col.setSpacing(10)
+        self.voice_box.setObjectName("voiceRow")
+        col = QVBoxLayout(self.voice_box)
+        col.setContentsMargins(10, 10, 10, 10)
+        col.setSpacing(6)
         vb = QHBoxLayout()
-        vb.setSpacing(8)
+        vb.setSpacing(10)
+        b_play = icon_button("play", "Hear this character's voice",
+                             lambda: self.preview.emit(self.name), size=14)
+        b_play.setObjectName("roundLight")
+        b_play.setIcon(theme.icon("play", "BG", 14))
+        b_play.setFixedSize(40, 40)
+        vb.addWidget(b_play, 0, Qt.AlignVCenter)
         txt = QVBoxLayout()
-        txt.setSpacing(3)
+        txt.setSpacing(1)
         self.lbl_voice = QLabel("")
-        self.lbl_voice.setObjectName("headline")
+        self.lbl_voice.setObjectName("strong")
         self.lbl_voice.setWordWrap(True)
         self.lbl_kind = label("", "muted", wrap=True)
+        self.lbl_kind.hide()                          # (its tooltip: the voice's kind)
         self.lbl_tags = label("", "footnote", wrap=True)
         for w in (self.lbl_voice, self.lbl_kind, self.lbl_tags):
             txt.addWidget(w)
+        vb.addLayout(txt, 1)
+        vb.addWidget(button("Change", "", tip="All voices, grouped by kind and who they suit",
+                            slot=lambda: self.pick_voice.emit(self.name)), 0, Qt.AlignVCenter)
         # The voice's state, the same badge as on the Voices page (+ Retry when failed)
         srow = QHBoxLayout()
         srow.setSpacing(6)
@@ -306,19 +324,14 @@ class CharacterCard(QWidget):
         self.b_retry.hide()
         srow.addWidget(self.b_retry)
         srow.addStretch(1)
-        txt.addLayout(srow)
-        col.addLayout(txt)
         col.addLayout(vb)
-        vb.addWidget(button("Preview", "play", tip="Hear this character's voice",
-                            slot=lambda: self.preview.emit(self.name)), 0, Qt.AlignTop)
-        vb.addWidget(icon_button("sparkles", "A different voice (from the role's group if "
-                                 "a role is set)", lambda: self.reroll.emit(self.name)),
-                     0, Qt.AlignTop)
-        vb.addWidget(button("Change voice…", "audio-lines", "primary",
-                            tip="All voices, grouped by kind and who they suit",
-                            slot=lambda: self.pick_voice.emit(self.name)), 0, Qt.AlignTop)
-        vb.addStretch(1)
+        col.addLayout(srow)
         voice_v.addWidget(self.voice_box)
+        more_body, more_v, f_more = form_box()        # folded: accent, age, pitch, AI…
+        more_v.addWidget(button("A different voice", "sparkles", "ghost",
+                                tip="A different voice (from the role's group if a role "
+                                    "is set)", slot=lambda: self.reroll.emit(self.name)),
+                         0, Qt.AlignLeft)
         # Who chose the voice (AI or you), and asking the AI about this character only.
         arow = QHBoxLayout()
         arow.setSpacing(8)
@@ -333,7 +346,31 @@ class CharacterCard(QWidget):
                                    "nothing changes until you apply it.",
                                slot=lambda: self.recast_ai.emit(self.name))
         arow.addWidget(self.b_recast, 0, Qt.AlignTop)
-        voice_v.addLayout(arow)
+        more_v.addLayout(arow)
+        # Moods: a 3 × 2 grid, coloured by state (made ✓ / being made … / not yet).
+        from PySide6.QtWidgets import QGridLayout
+        mgrid = QGridLayout()
+        mgrid.setSpacing(6)
+        self.mood_chips = {}
+        for i, m in enumerate(CARD_MOODS):
+            c = QPushButton(m)
+            c.setObjectName("moodBox")
+            c.setCursor(Qt.PointingHandCursor)
+            c.setToolTip(f"Hear {name} {m}")
+            c.clicked.connect(lambda _=False, mm=m: self.preview_mood.emit(self.name, mm))
+            self.mood_chips[m] = c
+            mgrid.addWidget(c, i // 3, i % 3)
+        mbox = QWidget()
+        mbox.setObjectName("transparent")
+        mbox.setLayout(mgrid)
+        mhead = QHBoxLayout()
+        mhead.addWidget(label("MOODS", "statLabel"))
+        mhead.addStretch(1)
+        mhead.addWidget(self.btn_moods)
+        voice_v.addLayout(mhead)
+        voice_v.addWidget(mbox)
+        self.lbl_last = label("", "footnote", wrap=True)     # their last line (bottom)
+        self.lbl_last.hide()
         # An AI suggestion for a character already heard (never applied by itself).
         self.suggest_box = QFrame()
         self.suggest_box.setObjectName("card")
@@ -404,7 +441,7 @@ class CharacterCard(QWidget):
                                   "line only.")
         self.cb_effect.currentIndexChanged.connect(
             lambda _=0: self._field("effect", self.cb_effect.currentData()))
-        f_sound.addRow(form_label("Effect"), self.cb_effect)
+        self.cb_effect.hide()
         # Per-character speed (playback) and pitch (a new voice is made).
         self.cb_speed = QComboBox()
         for v in SPEEDS:
@@ -414,7 +451,7 @@ class CharacterCard(QWidget):
                                  "Read page")
         self.cb_speed.currentIndexChanged.connect(
             lambda _=0: self._field("speed", self.cb_speed.currentData()))
-        f_sound.addRow(form_label("Speed"), self.cb_speed)
+        self.cb_speed.hide()
         self.cb_pitch_ov = combo(voices.PITCHES, rec.get("pitch_override", ""),
                                  ("Voice's own pitch", ""))
         self.cb_pitch_ov.setMaximumWidth(420)
@@ -432,7 +469,24 @@ class CharacterCard(QWidget):
         self.cb_volume.setToolTip("Louder or quieter than the other characters")
         self.cb_volume.currentIndexChanged.connect(
             lambda _=0: self._field("volume", self.cb_volume.currentData()))
-        f_sound.addRow(form_label("Volume"), self.cb_volume)
+        self.cb_volume.hide()
+        self.sound_vals = {}
+        for title, cb in (("Speed", self.cb_speed), ("Volume", self.cb_volume),
+                          ("Effect", self.cb_effect)):
+            r = QHBoxLayout()
+            r.setSpacing(8)
+            r.addWidget(label(title, "rowTitle"))
+            r.addStretch(1)
+            val = QPushButton("")
+            val.setObjectName("valueLink")
+            val.setCursor(Qt.PointingHandCursor)
+            val.setToolTip(cb.toolTip() + "\nClick to change")
+            val.clicked.connect(lambda _=False, c=cb, b=val: self._value_menu(c, b))
+            r.addWidget(val)
+            sound_v.addLayout(r)
+            sound_v.addWidget(cb)
+            self.sound_vals[title] = val
+            cb.currentIndexChanged.connect(lambda _=0, t=title: self._show_value(t))
         crow = QHBoxLayout()
         crow.setSpacing(8)
         self.bt_colour = button("Choose…", tip="This character's colour in the transcript, "
@@ -459,7 +513,7 @@ class CharacterCard(QWidget):
         ecol.addWidget(self.cb_emotion)
         ecol.addWidget(self.emotion_note)
         f_sound.addRow(form_label("Emotion"), ecol)
-        voice_v.addLayout(f_voice)
+        more_v.addLayout(f_voice)
         sound_v.addLayout(f_sound)
         id_v.addLayout(f_id)
         b_manage = button("Rename, merge or delete…", "pencil", "ghost",
@@ -486,7 +540,9 @@ class CharacterCard(QWidget):
             cb.currentIndexChanged.connect(lambda _=0, c=cb, k=key: self._field(k, c.currentData()))
             cf.addRow(form_label(text), cb)
         cl.addLayout(cf)
-        voice_v.addWidget(self.custom_row)
+        more_v.addWidget(self.custom_row)
+        self.voice_more = CollapsibleSection("More", more_body, open_=False)
+        voice_v.addWidget(self.voice_more)
         # Profile (who they are, for AI casting and you): part of Identity.
         id_v.addWidget(section("Profile"))
         self.lbl_profile = label("", "muted", wrap=True)
@@ -510,11 +566,13 @@ class CharacterCard(QWidget):
         self.sections = {}
         for key, title, body in (("voice", "Voice", voice_body), ("sound", "Sound", sound_body),
                                  ("identity", "Identity", id_body)):
-            sec = CollapsibleSection(title, body)
+            sec = CollapsibleSection(title, body, open_=key != "identity")
             self.sections[key] = sec
             lay.addWidget(sec)
-        lay.addWidget(label("Changes apply from this character's next line.", "footnote"))
+        id_v.insertWidget(0, self.lbl_seen)
         lay.addStretch(1)
+        lay.addWidget(self.lbl_last)
+        lay.addWidget(label("Changes apply from this character's next line.", "footnote"))
         self._loading = False
         self.update_rec(rec, {})
 
@@ -616,6 +674,49 @@ class CharacterCard(QWidget):
         if c.isValid():
             self._field("colour", c.name().upper())
 
+    def set_mood_states(self, ready: dict):
+        """ready: {mood: True when its voice is made, "making" while it's made}."""
+        for m, c in self.mood_chips.items():
+            st = ready.get(m)
+            state = "ok" if st is True else "warn" if st == "making" else ""
+            c.setText(f"{m} ✓" if state == "ok" else f"{m}…" if state == "warn" else m)
+            c.setToolTip(f"Hear {self.name} {m}" + (" (made)" if state == "ok" else
+                         " (being made now)" if state == "warn" else
+                         " (made the first time it's needed)"))
+            if c.property("state") != state:
+                c.setProperty("state", state)
+                c.style().unpolish(c)
+                c.style().polish(c)
+
+    def _value_menu(self, cb, anchor):
+        """Speed / Volume / Effect: the options in a small menu."""
+        from PySide6.QtGui import QActionGroup
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        grp = QActionGroup(m)
+        for i in range(cb.count()):
+            a = m.addAction(cb.itemText(i))
+            a.setCheckable(True)
+            a.setChecked(i == cb.currentIndex())
+            a.triggered.connect(lambda _=False, i=i: cb.setCurrentIndex(i))
+            grp.addAction(a)
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
+    def _show_value(self, title: str):
+        b = getattr(self, "sound_vals", {}).get(title)
+        if b is None:
+            return
+        if title == "Speed":
+            b.setText(f"{float(self.cb_speed.currentData() or 1.0):.2f}×")
+        elif title == "Volume":
+            b.setText(f"{int(round(float(self.cb_volume.currentData() or 1.0) * 100))}%")
+        else:
+            b.setText((self.cb_effect.currentText() or "None").lower())
+
+    def set_last_line(self, text: str):
+        self.lbl_last.setText(f"Last line: “{text}”" if text else "")
+        self.lbl_last.setVisible(bool(text))
+
     def set_voice_status(self, status: str | None):
         """'ready' / 'making' / 'failed' / '' (not made yet); None: not a made voice
         (Windows or your own VoiceStudio voice), no badge."""
@@ -683,12 +784,12 @@ class CharacterCard(QWidget):
         self.gbtn.get(g, self.gbtn["unknown"]).setChecked(True)
         on = in_main(rec)
         self.btn_main.setChecked(on)
-        self.btn_main.setText("In Main" if on else "Main")
-        self.btn_main.setIcon(theme.icon("star", "ACCENT" if on else "TEXT", 16))
+        self.btn_main.setAccessibleName("In Main" if on else "Add to Main")
+        self.btn_main.setIcon(theme.icon("star", "ACCENT" if on else "TEXT_2", 16))
         self.btn_main.setToolTip("In your Main characters (click to take out)" if on else
                                  "Add to your Main characters (their voice is made ahead)")
         ring = "" if self.name == NARRATOR else theme.char_colour(rec)
-        self.avatar.set_name(self.name, 64, ring)
+        self.avatar.set_name(self.name, 52, ring)
         self.avatar.set_image(portrait_file(rec))
         self.avatar.setToolTip((ring_meaning(rec) if self.name != NARRATOR else "The narrator")
                                + "\nPortrait (optional): click, drop a picture on this card, "
@@ -745,14 +846,24 @@ class CharacterCard(QWidget):
             self.lbl_kind.setText("Made from the settings below")
             self.lbl_tags.setText(voices.instruct(design) if design else "")
 
+        self.voice_box.setToolTip(self.lbl_kind.text())
         auto = (" (guessed)" if rec.get("gender_auto") and g != "unknown"
                 and self.name != NARRATOR else "")
         gname = {"female": "female", "male": "male"}.get(g, "gender unknown")
         n = int(rec.get("lines", 0))
         role = rec.get("role", "")
         plural = "s" if n != 1 else ""
-        self.lbl_sub.setText(f"{gname.capitalize()}{auto}  ·  {n:,} line{plural}"
-                             + (f"  ·  {role}" if role else ""))
+        age = (rec.get("age_override") or (design or {}).get("age", "")).replace("-", " ")
+        parts = [gname + auto] + ([age] if age else []) + ([role] if role else []) + \
+            (["main cast"] if on else [])
+        self.lbl_sub.setText("  ·  ".join(parts))
+        self.lbl_sub.setToolTip(f"{n:,} line{plural}")
+        shown = "Narrator" if self.name == NARRATOR else self.name
+        from html import escape
+        self.lbl_name.setText(f"<span style='color:{theme.resolve(ring)}'>{escape(shown)}"
+                              "</span>" if ring else escape(shown))
+        for t in ("Speed", "Volume", "Effect"):
+            self._show_value(t)
         first, last = rec.get("first_seen"), rec.get("last_seen")
         seen = []
         if first:
@@ -817,7 +928,7 @@ class LazyCards:
 
 TILE = (176, 236)                  # Cast grid tile (w, h)
 STATUS_CHIP = {"ready": ("ready", "OK"), "making": ("making voice", "WARN"),
-               "failed": ("failed · retry", "DANGER"), "": ("voice not made", "TEXT_3")}
+               "failed": ("failed · retry", "DANGER"), "": ("not made yet", "TEXT_3")}
 
 
 class PortraitTile(QWidget):
@@ -896,51 +1007,42 @@ class PortraitTile(QWidget):
                          QRectF(im.rect()))
         else:
             g = QLinearGradient(pic.topLeft(), pic.bottomRight())
-            g.setColorAt(0, QColor(theme.mix(theme.CARD, col.name(), 0.45)))
-            g.setColorAt(1, QColor(theme.HOVER))
+            g.setColorAt(0, QColor(theme.mix(theme.CARD, col.name(), 0.14)))
+            g.setColorAt(1, QColor(theme.CARD))
             p.fillRect(pic, g)
-            f = QFont(theme.HEAD)
-            f.setPixelSize(44)
-            f.setWeight(QFont.Bold)
+            f = QFont(theme.SANS)
+            f.setPixelSize(11)
             p.setFont(f)
-            p.setPen(QColor(theme.TEXT))
-            p.setOpacity(0.7)
-            p.drawText(pic, Qt.AlignCenter, (self.shown[:1] or "?").upper())
-            p.setOpacity(1.0)
+            p.setPen(QColor(theme.TEXT_3))
+            p.drawText(pic, Qt.AlignCenter, "No portrait · grab one")
         p.restore()
         hover = self.underMouse()
         p.setPen(QPen(QColor(theme.ACCENT if hover else theme.BORDER), 1.5 if hover else 1))
         p.setBrush(Qt.NoBrush)
         p.drawPath(card)
         # status chip, top left
-        if self.status is not None:
+        if self.status:                            # ready / making / failed
             text, role = STATUS_CHIP.get(self.status, STATUS_CHIP[""])
             f = QFont(theme.SANS)
             f.setPixelSize(10)
             f.setWeight(QFont.DemiBold)
             p.setFont(f)
             tw = p.fontMetrics().horizontalAdvance(text) + 16
-            chip_r = QRectF(r.x() + 8, r.y() + 8, tw, 20)
+            chip_r = QRectF(r.right() - 8 - tw, r.y() + 8, tw, 20)
+            tone = QColor(theme.resolve(role))
             bg = QColor(theme.BG)
-            bg.setAlphaF(0.78)
+            bg.setAlphaF(0.82)
             p.setPen(Qt.NoPen)
             p.setBrush(bg)
             p.drawRoundedRect(chip_r, 10, 10)
-            dot = QColor(theme.resolve(role))
-            p.setBrush(dot)
-            p.drawEllipse(QRectF(chip_r.x() + 7, chip_r.center().y() - 2.5, 5, 5))
-            p.setPen(QColor(theme.TEXT))
-            p.drawText(chip_r.adjusted(14, 0, -2, 0), Qt.AlignVCenter | Qt.AlignLeft, text)
-        # marks, top right
-        x = r.right() - 8
-        for icon, role, _tip in self.marks:
-            x -= 22
-            bg = QColor(theme.BG)
-            bg.setAlphaF(0.78)
-            p.setPen(Qt.NoPen)
-            p.setBrush(bg)
-            p.drawEllipse(QRectF(x, r.y() + 8, 20, 20))
-            theme.icon(icon, role, 12).paint(p, int(x + 4), int(r.y() + 12), 12, 12)
+            tint = QColor(tone)
+            tint.setAlphaF(0.22)
+            p.setBrush(tint)
+            p.setPen(QPen(tone, 1))
+            p.drawRoundedRect(chip_r.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
+            p.setPen(tone)
+            p.drawText(chip_r, Qt.AlignCenter, text)
+
         # name + lines, subtitle
         y = pic.bottom() + 8
         f = QFont(theme.SANS)
@@ -989,6 +1091,8 @@ class CharactersView(QWidget):
     use_suggestion = Signal(str)
     dismiss_suggestion = Signal(str)
     voice_from_profile = Signal(str)
+    recast_all = Signal()                # Recast with AI: the whole cast
+    preview_mood = Signal(str, str)      # name, mood: hear them in that mood
 
     def __init__(self, group: str = "voice"):
         super().__init__()
@@ -1009,6 +1113,7 @@ class CharactersView(QWidget):
         frow = QHBoxLayout()
         frow.setContentsMargins(0, 0, 0, 0)
         frow.setSpacing(6)
+        self.chip_slot = frow                      # (the filter chips go first: toolbar)
         self.b_filters = button("Filters", "funnel", "ghost",
                                 tip="Show only some characters: voice, gender, type, heard, "
                                     "role", slot=self._filters_menu)
@@ -1036,7 +1141,6 @@ class CharactersView(QWidget):
         self.md.left_layout.insertWidget(3, self.no_match)
         self.chosen: dict[str, set] = {g: set() for g, _t, _o in FILTER_GROUPS}
         self.md.filtered.connect(self._show_count)
-        self.md.add_footer(self._legend())
         self.cards = LazyCards(self.md)
         self._latest: dict[str, dict] = {}
         self.sources: list[tuple[str, str | None]] = []
@@ -1095,12 +1199,43 @@ class CharactersView(QWidget):
         from .components import SegmentedControl
         self.chips = SegmentedControl(FILTERS, "all")
         self.chips.setAccessibleName("Show characters")
+        self.chips.setProperty("pills", True)      # small pills (the Cast board)
+        self.chips.layout().setSpacing(6)
         self.chips.changed.connect(self.set_filter)
-        header.add(self.b_merge_tags, self.chips, self.cb_group, None,
-                   button("Refresh voices", "refresh-cw", "ghost",
-                          "Reload your VoiceStudio and Windows voices", slot=self.refresh.emit),
-                   button("Re-assign voices", "sparkles", tip="Give every character a fresh "
-                          "voice that suits their gender and role", slot=self.reassign_all.emit))
+        self.chip_slot.insertWidget(0, self.chips)
+        self.chip_slot.insertSpacing(1, 6)
+        self.cb_group.setParent(self)              # (its value; chosen from ⋯)
+        self.cb_group.hide()
+        self.md.search.setFixedWidth(260)          # the search, in the header row
+        b_more = icon_button("ellipsis", "Sort, re-assign voices, refresh voices")
+        b_more.clicked.connect(lambda: self._toolbar_menu(b_more))
+        header.add(button("Recast with AI", "wand-sparkles", "primary",
+                          tip="Let AI choose every character's voice from their lines and "
+                              "profile (nothing changes until you apply it)",
+                          slot=self.recast_all.emit),
+                   self.b_merge_tags, self.md.search, b_more)
+
+    def _toolbar_menu(self, anchor):
+        """The header's ⋯: how the cast is grouped, re-assign and refresh voices."""
+        from PySide6.QtGui import QActionGroup
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        m.addSection("Sort")
+        grp = QActionGroup(m)
+        for i in range(self.cb_group.count()):
+            a = m.addAction(self.cb_group.itemText(i))
+            a.setCheckable(True)
+            a.setChecked(i == self.cb_group.currentIndex())
+            a.triggered.connect(lambda _=False, i=i: self.cb_group.setCurrentIndex(i))
+            grp.addAction(a)
+        m.addSeparator()
+        m.addAction(theme.icon("sparkles", "TEXT_2"), "Re-assign voices",
+                    self.reassign_all.emit).setToolTip(
+            "Give every character a fresh voice that suits their gender and role")
+        m.addAction(theme.icon("refresh-cw", "TEXT_2"), "Refresh voices",
+                    self.refresh.emit).setToolTip("Reload your VoiceStudio and Windows voices")
+        m.setToolTipsVisible(True)
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     filter_key = "all"
 
@@ -1119,6 +1254,9 @@ class CharactersView(QWidget):
         else:
             def keep(name):
                 rec = self._chars.get(name) or {}
+                if key == "attention":
+                    return self.needs_attention(name, rec) and \
+                        char_matches(name, rec, chosen, self.presets)
                 return matches_filter(key, name, rec) and \
                     char_matches(name, rec, chosen, self.presets)
             self.md.key_filter = keep
@@ -1208,13 +1346,34 @@ class CharactersView(QWidget):
                                                       self.group_of(name, rec)))
             self.md.refilter()
 
+    def needs_attention(self, name: str, rec: dict) -> bool:
+        """Something to look at: same voice as another character, a voice that failed,
+        or an AI suggestion not taken yet."""
+        if name in self._clashes or matches_filter("attention", name, rec):
+            return True
+        if self.status_of is not None:
+            try:
+                return self.status_of(name) == "failed"
+            except Exception:
+                return False
+        return False
+
     def update_counts(self):
         """The chips say how many are in each group ("Male 14")."""
         if not hasattr(self, "chips"):
             return
         counts = filter_counts(self._chars)
+        counts["attention"] = sum(1 for n, r in self._chars.items()
+                                  if self.needs_attention(n, r))
         for key, text in FILTERS:
             self.chips.set_text(key, f"{text}  {counts[key]}" if self._chars else text)
+        b = self.chips._btns.get("attention")          # amber when someone needs a look
+        if b is not None:
+            tone = "warn" if counts.get("attention") else ""
+            if b.property("tone") != tone:
+                b.setProperty("tone", tone)
+                b.style().unpolish(b)
+                b.style().polish(b)
 
     _clashes: dict[str, list[str]] = {}
 
@@ -1294,8 +1453,10 @@ class CharactersView(QWidget):
                  if ov.startswith("vs:") else ((shown_p or {}).get("name") or
                                                design.get("label") if rec.get("preset")
                                                else "Custom voice") if design else "")
-        if rec.get("role"):
-            voice = f"{voice}  ·  {rec['role']}" if voice else rec["role"]
+        how = {"ai": "AI cast", "manual": "picked by you"}.get(voice_source(rec), "")
+        extra = how or rec.get("role", "")
+        if extra:
+            voice = f"{voice}  ·  {extra}" if voice else extra
         av.setToolTip(ring_meaning(rec) if name != NARRATOR else "The narrator")
         n_lines = int(rec.get("lines", 0))
         if self.md.grid:
@@ -1441,6 +1602,7 @@ class CharactersView(QWidget):
         card.use_suggestion.connect(self.use_suggestion.emit)
         card.dismiss_suggestion.connect(self.dismiss_suggestion.emit)
         card.voice_from_profile.connect(self.voice_from_profile.emit)
+        card.preview_mood.connect(self.preview_mood.emit)
         card.set_emotion_master(self.emotion_master)
         self.cards._store(name, card)
         self.card_built.emit(name)

@@ -397,10 +397,15 @@ class _UpRow(QWidget):
         self.setFixedHeight(34)
         self._name = self._text = self._state = ""
         self._colour = ""
+        self._secs = ""
 
-    def set(self, name: str, text: str, state: str, colour: str):
-        if (name, text, state, colour) != (self._name, self._text, self._state, self._colour):
+    def set(self, name: str, text: str, state: str, colour: str, t0: float | None = None):
+        import time
+        secs = f"{time.monotonic() - t0:.1f}" if t0 and state == "queued" else ""
+        if (name, text, state, colour, secs) != (self._name, self._text, self._state,
+                                                 self._colour, self._secs):
             self._name, self._text, self._state, self._colour = name, text, state, colour
+            self._secs = secs
             self.setToolTip(f"{name}: {text}")
             self.update()
 
@@ -423,7 +428,8 @@ class _UpRow(QWidget):
         p.drawText(QRectF(x, 0, w, 16), Qt.AlignLeft | Qt.AlignVCenter, self._name)
         f.setWeight(QFont.Normal)
         p.setFont(f)
-        sub = {"queued": "making…", "no voice": "making the voice first",
+        sub = {"queued": f"making… {self._secs} s" if self._secs else "making…",
+               "no voice": "making the voice first",
                "failed": "couldn't make it", "dropped": "skipped"}.get(self._state)
         p.setPen(_c("TEXT_2"))
         p.drawText(QRectF(x, 17, w, 16), Qt.AlignLeft | Qt.AlignVCenter,
@@ -474,6 +480,7 @@ class VoiceConsole(QWidget):
         self.up_empty = label("The next lines show here while the game hook reads.",
                               "footnote", wrap=True)
         lay.addWidget(self.up_empty)
+        lay.addStretch(1)                          # (the card fills the panel's height)
         self._marks_id = None
 
     def set_source(self, text: str, tone: str):
@@ -518,7 +525,7 @@ class VoiceConsole(QWidget):
         shown = items[:self.UP]
         for row, it in zip(self.up, shown):
             row.set(it.get("name", ""), it.get("text", ""), it.get("state", ""),
-                    colour_of(it.get("name", "")))
+                    colour_of(it.get("name", "")), it.get("t0"))
             row.show()
         for row in self.up[len(shown):]:
             row.hide()

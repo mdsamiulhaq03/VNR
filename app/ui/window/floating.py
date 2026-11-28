@@ -136,12 +136,14 @@ class FloatingMixin:
         return ""
 
     def _update_chat_head(self, speaker: str | None = None, ring: str | None = None,
-                          busy: bool | None = None):
+                          busy: bool | None = None, image=None):
         if not hasattr(self, "chat_head"):
             return
         s = self.cfg.settings
         self.chat_head.update_state(self.ocr.running, self.player.paused, s.auto_advance,
                                     s.muted, speaker, ring, busy)
+        if speaker is not None and hasattr(self.chat_head, "set_face"):
+            self.chat_head.set_face(image)              # their portrait (None: initials)
         self.chat_head.set_note(self._float_note())
 
     def _resume_held(self):

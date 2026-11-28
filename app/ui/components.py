@@ -255,8 +255,11 @@ class EmptyState(QWidget):
         lay.setAlignment(Qt.AlignCenter)
         lay.setSpacing(6)
         lay.setSpacing(8)
-        ic = IconLabel(icon, "TEXT_3", 34)
-        t = label(title, "headline")
+        ic = IconLabel(icon, "ACCENT", 30)
+        ic.setObjectName("emptyIcon")
+        ic.setFixedSize(72, 72)
+        ic.setAlignment(Qt.AlignCenter)
+        t = label(title, "emptyTitle")
         t.setAlignment(Qt.AlignCenter)
         h = label(hint, "muted", wrap=True)
         h.setAlignment(Qt.AlignCenter)
@@ -787,6 +790,7 @@ class GridFlow(QWidget):
     """A responsive grid of cards (the desktop version of CSS repeat(auto-fill,
     minmax(min_w, 1fr))): as many equal columns as fit, cards stretch to fill them,
     never a horizontal scroll."""
+    resized = Signal()                            # its width changed (columns may too)
 
     def __init__(self, min_w: int = 240, spacing: int = 12, fit: bool = False):
         """fit: like CSS auto-fit, never more columns than cards (a few cards stretch to
@@ -795,6 +799,7 @@ class GridFlow(QWidget):
         self.setObjectName("transparent")
         self._min, self._sp, self._fit = min_w, spacing, fit
         self.cards: list[QWidget] = []
+        self.max_rows: int | None = None          # show only this many rows (the rest wait)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
     def add(self, w: QWidget):
@@ -828,6 +833,8 @@ class GridFlow(QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._relayout()
+        if e.oldSize().width() != e.size().width():
+            self.resized.emit()
 
     def _relayout(self):
         h = self._layout(self.width(), dry=False)
@@ -836,12 +843,28 @@ class GridFlow(QWidget):
         self.updateGeometry()
 
     def _layout(self, width: int, dry: bool) -> int:
-        vis = [c for c in self.cards if not c.isHidden()]
+        vis = [c for c in self.cards if not c.isHidden() or getattr(c, "_clipped", False)]
         if not vis or width <= 0:
             return 0
         cols = self.columns(width)
         if self._fit:
             cols = max(1, min(cols, len(vis)))
+        if self.max_rows:                          # beyond the rows: hidden until shown
+            keep = vis[:cols * self.max_rows]
+            if not dry:
+                for c in vis[len(keep):]:
+                    c._clipped = True
+                    c.hide()
+                for c in keep:
+                    if getattr(c, "_clipped", False):
+                        c._clipped = False
+                        c.show()
+            vis = keep
+        elif not dry:
+            for c in vis:
+                if getattr(c, "_clipped", False):
+                    c._clipped = False
+                    c.show()
         cw = (width - self._sp * (cols - 1)) / cols
         y = 0
         for r in range(0, len(vis), cols):
@@ -1107,6 +1130,71 @@ class ValueBar(QWidget):
                                      self.height()), rad, rad)
 
 
+class AreasPreview(QWidget):
+    """Where the name and dialogue areas sit in the game window (a small diagram):
+    areas as (x, y, w, h) fractions of the window."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(92)
+        self.text = self.name = None
+        self.setAccessibleName("Where the name and dialogue areas are")
+
+    def set_areas(self, text, name):
+        self.text, self.name = text, name
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.BG_2))
+        p.drawRoundedRect(r, 10, 10)
+        for area, role in ((self.name, "NAME"), (self.text, "DIALOGUE")):
+            if not area:
+                continue
+            x, y, w, h = area
+            box = QRectF(r.x() + x * r.width(), r.y() + y * r.height(),
+                         max(6.0, w * r.width()), max(4.0, h * r.height()))
+            c = QColor(theme.resolve(role))
+            p.setPen(QPen(c, 2))
+            fill = QColor(c)
+            fill.setAlphaF(0.12)
+            p.setBrush(fill)
+            p.drawRoundedRect(box, 3, 3)
+        if not (self.text or self.name):
+            p.setPen(QColor(theme.TEXT_3))
+            p.drawText(r, Qt.AlignCenter, "No areas marked yet")
+
+
+class ProgressRing(QWidget):
+    """A ring that fills clockwise (story progress), the percent in the middle."""
+
+    def __init__(self, value: float = 0.0, size: int = 64):
+        super().__init__()
+        self.value = max(0.0, min(1.0, value))
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(5, 5, -5, -5)
+        p.setPen(QPen(QColor(theme.HOVER), 8))
+        p.drawEllipse(r)
+        pen = QPen(QColor(theme.ACCENT), 8)
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        if self.value > 0:
+            p.drawArc(r, 90 * 16, -int(self.value * 360 * 16))
+        f = QFont(theme.HEAD)
+        f.setPixelSize(13)
+        f.setWeight(QFont.Bold)
+        p.setFont(f)
+        p.setPen(QColor(theme.TEXT))
+        p.drawText(self.rect(), Qt.AlignCenter, f"{self.value * 100:.0f}%")
+
+
 class StatCard(QFrame):
     """A bento card for one number: a small uppercase label with an icon, an optional
     status chip, the big value with its unit, an optional sparkline or bar, and a
@@ -1115,7 +1203,7 @@ class StatCard(QFrame):
     def __init__(self, icon: str, caption: str, value: str, unit: str = "", *,
                  chip: str = "", chip_tone: str = "", foot: str = "",
                  spark: list[float] | None = None, progress: float | None = None,
-                 tip: str = ""):
+                 tip: str = "", ring: bool = False):
         super().__init__()
         self.setObjectName("card")
         lay = QVBoxLayout(self)
@@ -1123,9 +1211,6 @@ class StatCard(QFrame):
         lay.setSpacing(6)
         top = QHBoxLayout()
         top.setSpacing(6)
-        ic = QLabel()
-        ic.setPixmap(theme.icon(icon, "TEXT_3", 13).pixmap(13, 13))
-        top.addWidget(ic)
         self.lbl_caption = label(caption.upper(), "statLabel")
         top.addWidget(self.lbl_caption)
         top.addStretch(1)
@@ -1133,7 +1218,30 @@ class StatCard(QFrame):
         if chip_tone:
             self.chip.setProperty("tone", chip_tone)
         self.chip.setVisible(bool(chip))
-        top.addWidget(self.chip)
+        if ring and progress is not None:          # ring left, the words beside it
+            self.lbl_caption.setParent(None)
+            self.ring = ProgressRing(progress)
+            self.lbl_value = label(value, "statValue")
+            self.lbl_value.hide()
+            self.lbl_unit = label(unit, "statUnit")
+            self.lbl_unit.hide()
+            self.spark = self.bar = None
+            h = QHBoxLayout()
+            h.setSpacing(14)
+            h.addWidget(self.ring, 0, Qt.AlignVCenter)
+            col = QVBoxLayout()
+            col.setSpacing(4)
+            col.addStretch(1)
+            col.addWidget(self.lbl_caption)
+            self.lbl_foot = label(foot, "statFoot", wrap=True)
+            col.addWidget(self.lbl_foot)
+            col.addStretch(1)
+            h.addLayout(col, 1)
+            lay.addLayout(h, 1)
+            self.setAccessibleName(f"{caption}: {value} {unit}".strip())
+            if tip:
+                self.setToolTip(tip)
+            return
         lay.addLayout(top)
         row = QHBoxLayout()
         row.setSpacing(4)
@@ -1144,11 +1252,19 @@ class StatCard(QFrame):
         row.addWidget(self.lbl_unit, 0, Qt.AlignBottom)
         row.addStretch(1)
         lay.addLayout(row)
+        cr = QHBoxLayout()                          # the chip, under the number
+        cr.addWidget(self.chip)
+        cr.addStretch(1)
+        lay.addLayout(cr)
         self.spark = None
         self.bar = None
+        self.ring = None
         if spark is not None:
             self.spark = Sparkline(spark)
             lay.addWidget(self.spark)
+        elif progress is not None and ring:
+            self.ring = ProgressRing(progress)
+            row.addWidget(self.ring, 0, Qt.AlignVCenter)
         elif progress is not None:
             self.bar = ValueBar(progress)
             lay.addWidget(self.bar)

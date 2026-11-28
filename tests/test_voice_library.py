@@ -18,8 +18,10 @@ OLD_IDS = ["f-scarlett", "f-natasha", "f-akane", "f-lilith", "m-ryan", "n-claire
 
 def _shown(v) -> set:
     lst = v.md.list
+    from app.ui.presets_view import MAKE_KEY                   # (the "make a voice" tile)
     return {lst.item(i).data(0x0100) for i in range(lst.count())
-            if not lst.item(i).isHidden() and lst.item(i).data(0x0100)}
+            if not lst.item(i).isHidden() and lst.item(i).data(0x0100)
+            and lst.item(i).data(0x0100) != MAKE_KEY}
 
 
 def _speech(seconds: float, sr: int = 24000, f0: float = 210.0, amp: float = 0.3) -> bytes:
@@ -226,8 +228,10 @@ def test_filters_gender_sort_search_and_favourites(win):
     v.md.search.setText("")
     v.set_sort("name", emit=True)
     assert win.cfg.settings.preset_sort == "name"
+    from app.ui.presets_view import MAKE_KEY
     names = [v.md.list.item(i).data(0x0100) for i in range(v.md.list.count())]
     assert None not in names                                  # no group headings
+    names = [x for x in names if x != MAKE_KEY]               # (the "make a voice" tile)
     order = [win._find_preset(x)["name"].lower() for x in names]
     assert order == sorted(order)
     v.set_sort("category", emit=True)

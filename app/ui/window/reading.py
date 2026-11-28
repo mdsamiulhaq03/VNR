@@ -249,7 +249,8 @@ class ReadingMixin:
             line = self._ahead_line(nxt)
             if line is None:
                 continue
-            item = {"name": line.speaker, "text": line.text, "state": "queued"}
+            item = {"name": line.speaker, "text": line.text, "state": "queued",
+                    "t0": __import__("time").monotonic()}          # (Up next: "making… 1.2 s")
             self.up_next.append(item)
             on_state = (lambda st, it=item, t=tok:
                         t == self._ahead_token and it.__setitem__("state", st))
@@ -429,7 +430,8 @@ class ReadingMixin:
             pop = self._new_char_popup = NewCharacterPopup(
                 {"move": lambda n, g: self._move_character(n, g, preview=False),
                  "voice": self._popup_voice,
-                 "main": self._toggle_main_cast, "review": self._review_new},
+                 "main": self._toggle_main_cast, "review": self._review_new,
+                 "play": self._preview},
                 self._popup_info, self._game_rect_logical)
         return pop
 

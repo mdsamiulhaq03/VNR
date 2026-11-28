@@ -535,7 +535,6 @@ class PresetCard(QWidget):
         self.lbl_close = label("", "footnote", wrap=True)
         lay.addWidget(self.lbl_close)
 
-        lay.addWidget(section("Reference"))
         self.ref = ReferencePanel()
         self.ref.save_script.connect(lambda t: self.ref_script.emit(self.pid, t))
         self.ref.preview.connect(lambda: self.preview_kind.emit(self.pid, "sample", ""))
@@ -543,7 +542,8 @@ class PresetCard(QWidget):
                           (self.ref.play, "play"), (self.ref.use, "use"),
                           (self.ref.remove, "remove")):
             sig.connect(lambda n, a=name: self.ref_action.emit(self.pid, a, n))
-        lay.addWidget(self.ref)
+        from .components import CollapsibleSection
+        lay.addWidget(CollapsibleSection("Reference recording", self.ref, open_=False))
 
         lay.addWidget(Callout("Every character using this voice changes with it. The dice "
                               "keeps these settings but picks a different person."))
@@ -606,8 +606,95 @@ class PresetCard(QWidget):
         lay.addWidget(self.used_box)
         self.lbl_unused = label("No character in this game uses this voice yet.", "muted")
         lay.addWidget(self.lbl_unused)
+        self._casting_layout(lay, act)
         self._loading = False
         self.update_preset(p, "")
+
+    DRAWER_MOODS = [("normal", ""), ("whisper", "whisper"), ("happy", "happy"),
+                    ("sad", "sad"), ("angry", "angry"), ("seductive", "seductive")]
+
+    def _casting_layout(self, lay, act):
+        """Design "Casting Gallery": who the voice is, its tags, a mood grid, the voices it
+        sounds close to and who uses it; Use for… at the bottom, and everything to edit
+        folded under "Edit voice design"."""
+        from PySide6.QtWidgets import QGridLayout, QPushButton
+        from .components import CollapsibleSection
+        moved = []
+        while lay.count() > 3:                      # keep: name row, renamed row, badge row
+            moved.append(lay.takeAt(3))
+        act.removeWidget(self.b_use)
+        keep = {self.lbl_personality, self.used_box, self.lbl_unused}
+        fold = QWidget()
+        fold.setObjectName("transparent")
+        fl = QVBoxLayout(fold)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(16)
+        used_head = None
+        for it in moved:
+            w = it.widget()
+            if w is not None and w in keep:
+                continue
+            if isinstance(w, QLabel) and w.text() in ("Used by", "Personality"):
+                if w.text() == "Used by":
+                    used_head = w
+                else:
+                    w.hide()
+                continue
+            if w is not None:
+                fl.addWidget(w)                     # (reparented into the fold)
+            elif it.layout() is not None:
+                sub = it.layout()
+                sub.setParent(None)
+                holder = QWidget()
+                holder.setObjectName("transparent")
+                holder.setLayout(sub)
+                fl.addWidget(holder)
+        self.lbl_personality.setObjectName("muted")
+        lay.addWidget(self.lbl_personality)
+        self.tag_box = QWidget()
+        self.tag_box.setObjectName("transparent")
+        self.tag_flow = FlowLayout(self.tag_box, spacing=6)
+        lay.addWidget(self.tag_box)
+        lay.addWidget(label("HEAR IT IN A MOOD", "statLabel"))
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        self.mood_btns = {}
+        for i, (text, mood) in enumerate(self.DRAWER_MOODS):
+            b = QPushButton(text)
+            b.setObjectName("moodBox")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(f"Hear this voice {text}" if mood else "Hear this voice")
+            b.clicked.connect(lambda _=False, m=mood: self._hear_mood(m))
+            self.mood_btns[mood] = b
+            grid.addWidget(b, i // 3, i % 3)
+        self.mood_btns[""].setChecked(True)
+        lay.addLayout(grid)
+        self.close_head = label("SOUNDS CLOSE TO", "statLabel")
+        lay.addWidget(self.close_head)
+        self.close_box = QWidget()
+        self.close_box.setObjectName("transparent")
+        self.close_flow = FlowLayout(self.close_box, spacing=6)
+        lay.addWidget(self.close_box)
+        if used_head is not None:
+            used_head.setText("USED BY")
+            used_head.setObjectName("statLabel")
+            lay.addWidget(used_head)
+        lay.addWidget(self.used_box)
+        lay.addWidget(self.lbl_unused)
+        self.b_use.setText("Use for a character…")
+        self.b_use.setObjectName("primary")
+        lay.addWidget(self.b_use)
+        self.design_fold = CollapsibleSection("Edit voice design", fold, open_=False)
+        lay.addWidget(self.design_fold)
+
+    def _hear_mood(self, mood: str):
+        for m, b in self.mood_btns.items():
+            b.setChecked(m == mood)
+        i = self.cb_mood.findData(mood)
+        if i >= 0:
+            self.cb_mood.setCurrentIndex(i)
+        self._preview_kind("sample")
 
     def _preview_kind(self, which: str):
         self.preview_kind.emit(self.pid, which, self.cb_mood.currentData() or "")
@@ -703,6 +790,18 @@ class PresetCard(QWidget):
                                if near else "")
         self.lbl_close.setVisible(bool(near))
         self.b_prepare.setVisible(status in ("", "failed"))
+        if hasattr(self, "tag_flow"):               # the drawer's chips
+            self.tag_flow.clear()
+            for t in (p.get("gender", ""), nice(p.get("age", "")).lower(),
+                      nice(p.get("pitch", "")).lower(),
+                      nice(p.get("accent", "").replace(" accent", "")).lower()):
+                if t:
+                    self.tag_flow.addWidget(label(t, "badge"))
+            self.close_flow.clear()
+            for n in near:
+                self.close_flow.addWidget(label(n, "badge"))
+            self.close_box.setVisible(bool(near))
+            self.close_head.setVisible(bool(near))
         if used is not None:
             self.set_used(used)
         self._loading = False
@@ -750,6 +849,27 @@ STATUS = {
 
 
 VOICE_TILE = (224, 150)            # Voices gallery tile (w, h)
+MAKE_KEY = "__make_from_character__"
+
+
+class MakeVoiceTile(QFrame):
+    """The last card of the gallery: make a new voice from a character's AI profile."""
+
+    def __init__(self, menu):
+        super().__init__()
+        self.setObjectName("makeTile")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFixedSize(*VOICE_TILE)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(14, 14, 14, 14)
+        v.setSpacing(6)
+        v.addWidget(IconLabel("wand-sparkles", "ACCENT", 20))
+        v.addWidget(label("Make a voice from a character", "strong"))
+        v.addWidget(label("Uses their AI profile to design a new voice", "footnote", wrap=True))
+        v.addStretch(1)
+        b = button("Pick a character…", "users")
+        b.clicked.connect(lambda: menu(b))
+        v.addWidget(b, 0, Qt.AlignLeft)
 
 
 class _MiniWave(QWidget):
@@ -801,11 +921,12 @@ class VoiceTile(QFrame):
         col = QVBoxLayout()
         col.setSpacing(1)
         g = p.get("gender")
-        sub = (f"{nice(p.get('age', ''))}, {nice(p.get('pitch', '')).lower()}, "
-               f"{nice(p.get('accent', '').replace(' accent', '')) or 'any accent'}")
+        pitch = nice(p.get('pitch', '')).lower().replace(" pitch", "")
+        accent = nice(p.get('accent', '').replace(' accent', '')).lower() or "any accent"
+        sub = " · ".join(x for x in (pitch, accent) if x)      # "low · american"
         self.t = ElidedLabel(p.get("name", ""), "strong")
-        self.s = ElidedLabel(p.get("note") or sub, "footnote")
-        self.s.setToolTip(sub)
+        self.s = ElidedLabel(sub, "footnote")
+        self.s.setToolTip(p.get("note") or sub)
         col.addWidget(self.t)
         col.addWidget(self.s)
         top.addLayout(col, 1)
@@ -844,6 +965,7 @@ class VoiceTile(QFrame):
         badge = label("Generating…" if status == "making" else text, "pill")
         set_tone(badge, tone)
         badge.setToolTip(tip)
+        badge.setVisible(status != "ready")        # (only a state worth seeing)
         foot.addWidget(badge)
         if status == "failed":
             foot.addWidget(icon_button("refresh-cw", f"Try making {p.get('name', 'this voice')} "
@@ -876,6 +998,7 @@ class PresetsView(QWidget):
     used_filter_changed = Signal(str)      # "all" | "used" | "unused"
     restore = Signal(str)                  # put a removed voice back in this game
     remove_many = Signal(list)             # remove these voices from this game
+    make_from_character = Signal(str)      # a new voice from this character's profile
 
     # The library's filter chips: All, the six groups, ★ (gender is a separate toggle)
     FILTERS = [("all", "All")] + [(c["key"], c["title"]) for c in CATEGORIES] + \
@@ -909,6 +1032,18 @@ class PresetsView(QWidget):
             self.filter_chips[key] = c
             flow.addWidget(c)
         self.filter_chips["all"].setChecked(True)
+        for key, c in self.filter_chips.items():   # short names, as on the board
+            short = {"Character Personalities": "Personalities", "Male Voices": "Male",
+                     "NPC & Professional": "NPC"}.get(c.accessibleName())
+            short = short or c.accessibleName().split(" & ")[0]
+            c.setText(short.replace("&", "&&"))
+            c.setProperty("round", True)
+        self.chip_used = chip("Used here", checkable=True,
+                              tip="Only the voices this game's characters use",
+                              slot=lambda on: self.set_used_mode("used" if on else "all",
+                                                                 emit=True))
+        self.chip_used.setProperty("round", True)
+        flow.addWidget(self.chip_used)
         self.md.left_layout.insertWidget(1, chips)
         # Gender (combines with a group) and sort order.
         self.gender = "any"
@@ -925,6 +1060,22 @@ class PresetsView(QWidget):
             self.gender_chips[key] = c
             opts.addWidget(c)
         self.gender_chips["any"].setChecked(True)
+        for c in self.gender_chips.values():
+            c.hide()                                     # (the drop-down below shows it)
+        self.cb_gender = QComboBox()
+        for key, title in self.GENDERS:
+            self.cb_gender.addItem(title, key)
+        self.cb_gender.setAccessibleName("Gender")
+        self.cb_gender.currentIndexChanged.connect(
+            lambda _i: self.set_gender(self.cb_gender.currentData()))
+        opts.addWidget(self.cb_gender)
+        self.cb_used = QComboBox()
+        for key, title in self.USED:
+            self.cb_used.addItem(title, key)
+        self.cb_used.setAccessibleName("Used in this game")
+        self.cb_used.currentIndexChanged.connect(
+            lambda _i: self.set_used_mode(self.cb_used.currentData(), emit=True))
+        opts.addWidget(self.cb_used)
         opts.addStretch(1)
         self.cb_sort = QComboBox()
         self.cb_sort.addItem("By group", "category")
@@ -938,6 +1089,7 @@ class PresetsView(QWidget):
         box.setObjectName("transparent")
         box.setLayout(opts)
         self.md.left_layout.insertWidget(2, box)
+        box.hide()                                  # (gender, sort: the header's ⋯)
         # Used by this game's characters, or not (and the voices removed from this game).
         self.used_mode = "all"
         urow = QHBoxLayout()
@@ -958,11 +1110,12 @@ class PresetsView(QWidget):
         self.b_removed = chip("Removed", tip="Voices removed from this game: put one back",
                               slot=lambda _=False: self._removed_menu())
         self.b_removed.hide()
-        urow.addWidget(self.b_removed)
+        opts.insertWidget(opts.count() - 1, self.b_removed)    # beside the sort
         ubox = QWidget()
         ubox.setObjectName("transparent")
         ubox.setLayout(urow)
         self.md.left_layout.insertWidget(3, ubox)
+        ubox.hide()                                     # (the drop-down shows it)
         self.b_remove_unused = button("Remove these voices from this game", "trash-2", "ghost",
                                       tip="Every voice shown here (none of this game's "
                                           "characters uses them). Other games keep them.",
@@ -990,10 +1143,41 @@ class PresetsView(QWidget):
                                   lambda: self.add.emit("female"))
         self.b_new.menu.addAction(theme.icon("mars", "TEXT_2"), "New male voice",
                                   lambda: self.add.emit("male"))
-        header.add(self.b_new,
-                   button("Reset to built-in", "rotate-ccw", "danger",
-                          "Replace every voice with the built-in set (asks first)",
-                          slot=self.reset.emit))
+        self.b_new.main.setObjectName("primary")
+        self.md.search.setFixedWidth(240)          # the search, in the header row
+        self.md.search.setPlaceholderText("Husky, british, tsundere…")
+        b_more = icon_button("ellipsis", "Gender, sort, removed voices, reset")
+        b_more.clicked.connect(lambda: self._toolbar_menu(b_more))
+        header.add(self.b_new, self.md.search, b_more)
+        self._header = header
+
+    def _toolbar_menu(self, anchor):
+        """The header's ⋯: gender, sort, the voices removed from this game, reset."""
+        from PySide6.QtGui import QActionGroup
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        m.setToolTipsVisible(True)
+
+        def radio(title, combo):
+            m.addSection(title)
+            grp = QActionGroup(m)
+            for i in range(combo.count()):
+                a = m.addAction(combo.itemText(i))
+                a.setCheckable(True)
+                a.setChecked(i == combo.currentIndex())
+                a.triggered.connect(lambda _=False, i=i: combo.setCurrentIndex(i))
+                grp.addAction(a)
+        radio("Gender", self.cb_gender)
+        radio("Sort", self.cb_sort)
+        m.addSeparator()
+        if self.removed:
+            m.addAction(theme.icon("rotate-ccw", "TEXT_2"),
+                        f"Removed from this game ({len(self.removed)})…",
+                        self._removed_menu)
+        m.addAction(theme.icon("rotate-ccw", "DANGER"), "Reset to built-in…",
+                    self.reset.emit).setToolTip(
+            "Replace every voice with the built-in set (asks first)")
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     def set_filter(self, key: str):
         self.filter = key
@@ -1007,6 +1191,12 @@ class PresetsView(QWidget):
         self.used_mode = key
         for k, c in self.used_chips.items():
             c.setChecked(k == key)
+        if hasattr(self, "chip_used"):
+            self.chip_used.setChecked(key == "used")
+        if hasattr(self, "cb_used") and self.cb_used.currentData() != key:
+            self.cb_used.blockSignals(True)
+            self.cb_used.setCurrentIndex(max(0, self.cb_used.findData(key)))
+            self.cb_used.blockSignals(False)
         self.md.refilter()
         if changed and emit:
             self.used_filter_changed.emit(key)
@@ -1054,6 +1244,11 @@ class PresetsView(QWidget):
     def _show_count(self, shown: int, total: int):
         self.lbl_count.setText(f"{shown} of {total} voices" if shown != total else
                                f"{total} voices")
+        h = getattr(self, "_header", None)          # "54 voices · 9 used in this game"
+        if h is not None and hasattr(h, "set_subtitle"):
+            n_used = sum(1 for v in self.used.values() if v)
+            h.set_subtitle(f"{total} voices" + (f" · {n_used} used in this game"
+                                                if self.game_open and n_used else ""))
         on = self.used_mode == "unused" and shown > 0 and self.game_open
         self.b_remove_unused.setVisible(on)
         if on:
@@ -1065,6 +1260,10 @@ class PresetsView(QWidget):
         self.gender = key
         for k, c in self.gender_chips.items():
             c.setChecked(k == key)
+        if hasattr(self, "cb_gender") and self.cb_gender.currentData() != key:
+            self.cb_gender.blockSignals(True)
+            self.cb_gender.setCurrentIndex(max(0, self.cb_gender.findData(key)))
+            self.cb_gender.blockSignals(False)
         self.md.refilter()
 
     def set_sort(self, key: str, emit: bool = False):
@@ -1079,7 +1278,21 @@ class PresetsView(QWidget):
         if changed and emit:
             self.sort_changed.emit(key)
 
+    def _make_menu(self, anchor):
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        names = sorted(self.characters or [])
+        for n in names:
+            m.addAction(n, lambda n=n: self.make_from_character.emit(n))
+        if not names:
+            m.addAction("No characters in this game yet").setEnabled(False)
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
+    characters: list[str] = []          # this game's characters (the window sets it)
+
     def _keep(self, pid) -> bool:
+        if pid == MAKE_KEY:
+            return not self.md.search.text().strip() and self.filter == "all"
         p = self._presets.get(pid)
         if p is None:
             return True
@@ -1210,6 +1423,12 @@ class PresetsView(QWidget):
                             f"{p.get('note', '')} {p.get('accent', '')} "
                             f"{p.get('texture', '')} {p.get('gender', '')} {cat_title} "
                             f"{' '.join(best_for(p))}".lower())
+        if self.md.grid:
+            self.md.add(MAKE_KEY, MakeVoiceTile(self._make_menu),
+                        EmptyState("wand-sparkles", "Make a voice from a character",
+                                   "Pick a character: their AI profile designs a new voice. "
+                                   "You hear it before it's used."),
+                        "make a voice from a character new profile")
         self.md.refilter()
         self.md.select(keep if keep in self._presets else (presets[0]["id"] if presets else None))
 

@@ -33,6 +33,25 @@ class GamesMixin:
         if not hasattr(self, "lbl_setup_game"):
             return
         g = self.game
+        if hasattr(self, "setup_cover"):
+            from ..game_switcher import cover_pixmap
+            self.setup_cover.setPixmap(cover_pixmap(self._cover_file(g), 36, 48, g, 6))
+        if hasattr(self, "setup_preview"):              # where the areas are, in the window
+            spec = self.ocr.spec
+
+            def frac(a):
+                if not a:
+                    return None
+                if spec.mode == "screen":
+                    from PySide6.QtGui import QGuiApplication
+                    sg = QGuiApplication.primaryScreen().geometry()
+                    x, y, w, h = a
+                    return (x / sg.width(), y / sg.height(), w / sg.width(), h / sg.height())
+                return tuple(a)
+            try:
+                self.setup_preview.set_areas(frac(spec.text), frac(spec.name))
+            except Exception:
+                self.setup_preview.set_areas(None, None)
         n = len([k for k in self.cfg.met_characters(g) if k != NARRATOR])
         lines = int((self.cfg.settings.games.get(g) or {}).get("lines", 0))
         new = not lines and not n
@@ -436,6 +455,31 @@ class GamesMixin:
     def _refresh_games_view(self):
         if hasattr(self, "games_view") and self.tabs.currentWidget() is self.games_view:
             self.games_view.refresh()
+            self._games_sig = self._games_signature()
+
+    def _games_signature(self):
+        """What the Games page shows changes with: the games, the open one, play time
+        (to the minute) and lines."""
+        gv = self.games_view
+        g = gv.current or self.game
+        try:
+            mins = int(self.playlog.total_seconds(g) // 60) if g else 0
+        except Exception:
+            mins = 0
+        return (tuple(sorted(gv.game_names(True))), g, self.game, mins,
+                int((self.cfg.settings.games.get(g) or {}).get("lines", 0)) if g else 0)
+
+    def _games_open(self, idle: bool = False):
+        """Opening Games: rebuild only when something it shows changed (it's built once
+        while the app is idle, so the first visit doesn't wait either)."""
+        if not hasattr(self, "games_view"):
+            return
+        if idle and self.tabs.currentWidget() is self.games_view:
+            return
+        sig = self._games_signature()
+        if sig != getattr(self, "_games_sig", None):
+            self.games_view.refresh()
+            self._games_sig = sig
 
     def _switch_game(self, game: str):
         if game == self.game:

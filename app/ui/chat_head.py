@@ -190,6 +190,12 @@ class ChatHead(QWidget):
         self._update_tip()
         self.update()
 
+    def set_face(self, image: str | None):
+        """The speaker's portrait for the bubble (None: the app logo)."""
+        pm = QPixmap(image) if image else QPixmap()
+        self._face = None if pm.isNull() else pm
+        self.update()
+
     def set_busy(self, on: bool):
         """The speaker's voice is being made (first time only): an arc turns around."""
         if on == getattr(self, "busy", False):
@@ -395,8 +401,19 @@ class ChatHead(QWidget):
         p.setBrush(QColor(theme.PANEL if light else theme.ELEVATED))
         p.drawEllipse(circle)
 
-        # The app logo, clipped to the circle.
-        if not self._logo.isNull():
+        # The speaker's portrait while reading (else the app logo), clipped to the circle.
+        face = getattr(self, "_face", None)
+        if face is not None and not face.isNull() and self.reading:
+            path = QPainterPath()
+            path.addEllipse(circle.adjusted(1, 1, -1, -1))
+            p.save()
+            p.setClipPath(path)
+            k = max(circle.width() / face.width(), circle.height() / face.height())
+            fw, fh = face.width() * k, face.height() * k
+            p.drawPixmap(QRectF(circle.center().x() - fw / 2, circle.top(), fw, fh), face,
+                         QRectF(face.rect()))
+            p.restore()
+        elif not self._logo.isNull():
             inner = circle.adjusted(9, 9, -9, -9)
             path = QPainterPath()
             path.addEllipse(circle.adjusted(1, 1, -1, -1))

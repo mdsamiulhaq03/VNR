@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from ..config import NARRATOR
 from . import theme
 from .chat_head import _FLAGS, _overlay
-from .components import Avatar, button, icon_button, label
+from .components import Avatar, ElidedLabel, button, icon_button, label
 
 
 class NewCharacterPopup(QWidget):
@@ -93,7 +93,10 @@ class NewCharacterPopup(QWidget):
             self._many(body, self.names)
         self._lay.addWidget(body)
         self._body = body
-        self.adjustSize()
+        body.show()                                  # (measured below: must be shown)
+        self._lay.activate()
+        self.frame.layout().activate()
+        self.setFixedHeight(self.sizeHint().height())      # (never the last card's size)
 
     def _close_button(self):
         return icon_button("x", "Close", self.hide, size=14)
@@ -121,53 +124,77 @@ class NewCharacterPopup(QWidget):
         if g in ("female", "male") and rec.get("gender_auto", True):
             gtxt = "guessed " + gtxt
         voice = d.get("voice") or ""
-        col.addWidget(label(gtxt + (f"  ·  {voice}" if voice else ""), "footnote"))
+        col.addWidget(label(gtxt, "footnote"))
+        # Female | Male (the current one lit; the other switches, with a fitting voice)
+        seg = QHBoxLayout()
+        seg.setSpacing(0)
+        seg.setContentsMargins(0, 6, 0, 0)
+        for gk, gt in (("female", "Female"), ("male", "Male")):
+            b = button(gt, "venus" if gk == "female" else "mars", checkable=True,
+                       tip=f"{name} is {gk}" + ("" if g == gk else
+                                                 ": switch (with a fitting voice)"))
+            b.setObjectName("segLeft" if gk == "female" else "segRight")
+            b.setChecked(g == gk)
+            if g != gk:
+                b.clicked.connect(lambda _=False, gk=gk: self._act("move", name, gk))
+            else:
+                b.clicked.connect(lambda _=False, b=b: b.setChecked(True))
+            seg.addWidget(b, 1)
+        col.addLayout(seg)
+        # the voice: hear it, change it
+        vbox = QFrame()                              # the voice, in a field
+        vbox.setObjectName("fieldBox")
+        vrow = QHBoxLayout(vbox)
+        vrow.setSpacing(6)
+        vrow.setContentsMargins(6, 2, 4, 2)
+        play = icon_button("play", f"Hear {name}'s voice",
+                           lambda: self._act("play", name), size=14)
+        vrow.addWidget(play)
+        vrow.addWidget(ElidedLabel(voice or "Voice", ""), 1)
+        vrow.addWidget(button("Change ▾", "", "ghost", tip="Choose another voice",
+                              slot=lambda: self._act("voice", name)))
+        col.addSpacing(4)
+        col.addWidget(vbox)
         row = QHBoxLayout()
-        row.setSpacing(4)
-        row.setContentsMargins(0, 6, 0, 0)
-        other = "male" if g == "female" else "female"
-        swap = button("Male" if other == "male" else "Female",
-                      "mars" if other == "male" else "venus", "ghost",
-                      tip=f"{name} is {other}: switch (with a fitting voice)",
-                      slot=lambda: self._act("move", name, other))
-        row.addWidget(swap)
-        if g not in ("female", "male"):                 # unknown: offer both
-            row.insertWidget(0, button("Male", "mars", "ghost", tip=f"{name} is male",
-                                       slot=lambda: self._act("move", name, "male")))
-        row.addWidget(button("Voice…", "audio-lines", "ghost",
-                             tip="Choose another voice",
-                             slot=lambda: self._act("voice", name)))
+        row.setSpacing(8)
+        row.setContentsMargins(0, 4, 0, 0)
         in_main = rec.get("main_cast") is True
-        row.addWidget(button("In Main" if in_main else "Add to Main", "star",
+        row.addWidget(button("In Main" if in_main else "Add to Main", "",
                              "ghost" if in_main else "primary",
                              tip="Add to your Main characters (voice made ahead)",
                              slot=lambda: self._act("main", name)))
+        row.addWidget(button("Open in Cast", "", "link", tip="Their card on the Cast page",
+                             slot=lambda: self._act("review", [name])))
         row.addStretch(1)
+        row.addWidget(label("hover keeps it", "footnote"))
         col.addLayout(row)
         h.addLayout(col, 1)
         h.addWidget(self._close_button(), 0, Qt.AlignTop)
 
     def _many(self, body: QWidget, names: list[str]):
+        """Several new characters: one compact row (their faces, who, Review in Cast)."""
         h = QHBoxLayout(body)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(10)
+        faces = QHBoxLayout()
+        faces.setSpacing(2)
+        for n in names[:3]:
+            d = self.info(n) or {}
+            av = Avatar(n, 26)
+            av.set_name(n, 26, theme.char_colour(d.get("rec") or {}))
+            av.set_image(d.get("portrait"))
+            faces.addWidget(av)
+        h.addLayout(faces)
         col = QVBoxLayout()
-        col.setSpacing(4)
-        t = QLabel(f"<b>{len(names)} new characters</b>")
-        t.setTextFormat(Qt.RichText)
-        col.addWidget(t)
+        col.setSpacing(0)
+        col.addWidget(ElidedLabel(f"{len(names)} new characters", "strong"))
         shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5
                                         else "")
-        col.addWidget(label(shown, "footnote", wrap=True))
-        r = QHBoxLayout()
-        r.setContentsMargins(0, 4, 0, 0)
-        r.addWidget(button("Review in Cast", "users", "ghost",
-                           tip="Check their gender and voice",
-                           slot=lambda: self._act("review", list(names))))
-        r.addStretch(1)
-        col.addLayout(r)
+        col.addWidget(ElidedLabel(shown, "footnote"))
         h.addLayout(col, 1)
-        h.addWidget(self._close_button(), 0, Qt.AlignTop)
+        h.addWidget(button("Review in Cast", "", "link", tip="Check their gender and voice",
+                           slot=lambda: self._act("review", list(names))))
+        h.addWidget(self._close_button())
 
     def _act(self, what: str, *args):
         fn = self.actions.get(what)

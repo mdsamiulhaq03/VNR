@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame
 from ..config import NARRATOR
 from . import theme
 from .components import (EmptyState, SearchField, button, chip, confirm_destructive,
-                         dot_icon, icon_button)
+                         dot_icon, icon_button, label)
 from .dashboard import _COLOUR, _HEADER, _MOOD, _SPEAKER, _TIME, _LineDelegate, line_menu
 
 MAX_ENTRIES = 2000
@@ -138,10 +138,10 @@ class _ChatDelegate(_LineDelegate):
             p.setBrush(col)
             p.drawEllipse(dot)
             b = QRectF(self._bubble(r, index, option))
-            bg = QColor(theme.CARD)
+            bg = QColor(theme.mix(theme.CARD, col.name(), 0.22 if (sel or playing) else 0.14))
             p.setBrush(bg)
             edge = QColor(col)
-            edge.setAlphaF(0.55 if (hover or sel or playing) else 0.22)
+            edge.setAlphaF(0.6 if (hover or sel or playing) else 0.0)
             p.setPen(QPen(edge, 1.5 if playing else 1))
             p.drawRoundedRect(b.adjusted(0.5, 0.5, -0.5, -0.5), 14, 14)
             x = int(b.left()) + self.BUBBLE_PAD
@@ -153,13 +153,13 @@ class _ChatDelegate(_LineDelegate):
             label_ = speaker + (f"  ·  {mood}" if mood else "")
             iw = int(b.width()) - 2 * self.BUBBLE_PAD
             p.drawText(QRect(x, y, iw, nh), Qt.AlignLeft | Qt.AlignVCenter, label_)
-            if index.data(_TIME):
-                small = QFont(name)
-                small.setWeight(QFont.Normal)
-                small.setPixelSize(theme.FS_XS)
+            if index.data(_TIME) and not hover:     # the time, beside the bubble
+                small = QFont(theme.MONO)
+                small.setPixelSize(10)
                 p.setFont(small)
                 p.setPen(QColor(theme.TEXT_3))
-                p.drawText(QRect(x, y, iw, nh), Qt.AlignRight | Qt.AlignVCenter,
+                p.drawText(QRect(int(b.right()) + 8, int(b.bottom()) - 16, 48, 14),
+                           Qt.AlignLeft | Qt.AlignVCenter,
                            time.strftime("%H:%M", time.localtime(index.data(_TIME))))
             p.setFont(body)
             p.setPen(QColor(theme.TEXT))
@@ -244,11 +244,29 @@ class HistoryView(QWidget):
         self.chip_row = QHBoxLayout(chips)
         self.chip_row.setContentsMargins(4, 4, 4, 6)
         self.chip_row.setSpacing(6)
+        self.b_marked = chip("★ Bookmarked", checkable=True, tip="Your bookmarked lines (Quotes)",
+                             slot=lambda _=False: self.bt_quotes.setChecked(
+                                 self.b_marked.isChecked()) if hasattr(self, "bt_quotes")
+                             else None)
+        self.b_marked.setProperty("round", True)
+        self.b_marked.setProperty("tone", "warn")
+        self.chip_row.addWidget(self.b_marked)
         self.chip_row.addStretch(1)
+        self.b_from_here = button("Play from here", "play", tip="Hear the selected line and "
+                                  "every line after it", slot=self.play_from_here)
+        self.b_from_here.setObjectName("lightButton")
+        self.b_from_here.setIcon(theme.icon("play", "BG", 14))
         self._chips: dict[str, QPushButton] = {}
         self._said: dict[str, int] = {}
         lay.addWidget(chips)
         lay.addWidget(self.stack)
+        foot = QHBoxLayout()                        # ▶ Play from here · what hover does
+        foot.setContentsMargins(4, 8, 4, 0)
+        foot.setSpacing(12)
+        foot.addWidget(self.b_from_here)
+        foot.addWidget(label("Hover a line for replay, bookmark and copy; right-click for "
+                             "more.", "footnote"), 1)
+        lay.addLayout(foot)
         self.sticky = QLabel(self.list.viewport())
         self.sticky.setObjectName("stickyHead")
         self.sticky.hide()
@@ -266,19 +284,41 @@ class HistoryView(QWidget):
         self.who.setAccessibleName("Show lines of")
         self.who.setToolTip("Show only one character's lines")
         self.who.currentIndexChanged.connect(lambda _i: self._apply_filter())
-        header.add(button("Play all", "play", "primary",
-                          "Hear the selected lines (or every line shown) one after another",
-                          slot=self.play_all),
-                   self.search, self.who,
-                   icon_button("copy", "Copy the selected lines (or every line shown)",
-                               self._copy),
-                   icon_button("file-down", "Export the lines shown to a text file…",
-                               self._export),
-                   icon_button("eraser", "Clear the history", self._clear, danger=True))
+        self.search.setFixedWidth(240)
+        self.search.setPlaceholderText("Search what was said")
+        self.who.setParent(self)                    # (its value; the chips choose it)
+        self.who.hide()
         self.bt_quotes = button("Quotes", "sparkles", tip="Bookmarked lines, with notes",
                                 checkable=True)
         self.bt_quotes.toggled.connect(self.show_quotes)
-        header.add(self.bt_quotes)
+        self.bt_quotes.setParent(self)              # (★ Bookmarked toggles it)
+        self.bt_quotes.hide()
+        b_more = icon_button("ellipsis", "Play all, copy, clear")
+        b_more.clicked.connect(lambda: self._toolbar_menu(b_more))
+        header.add(self.search, button("Export", "", tip="Export the lines shown to a text "
+                                       "file…", slot=self._export), b_more)
+        self._header = header
+        self._update_subtitle()
+
+    game_name = ""                                  # (the window sets it: the subtitle)
+
+    def _update_subtitle(self):
+        h = getattr(self, "_header", None)
+        if h is None or not hasattr(h, "set_subtitle"):
+            return
+        n = self.list.count() - self._headers
+        parts = [self.game_name] if self.game_name else []
+        parts.append(f"{n:,} line{'s' if n != 1 else ''}")
+        h.set_subtitle(" · ".join(parts))
+
+    def _toolbar_menu(self, anchor):
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        m.addAction(theme.icon("play", "TEXT_2"), "Play all", self.play_all)
+        m.addAction(theme.icon("copy", "TEXT_2"), "Copy the lines shown", self._copy)
+        m.addSeparator()
+        m.addAction(theme.icon("eraser", "DANGER"), "Clear the history…", self._clear)
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     # ---- quotes
     def set_bookmarks(self, marks: list[dict]):
@@ -300,6 +340,10 @@ class HistoryView(QWidget):
             self.show_quotes(True)
 
     def show_quotes(self, on: bool):
+        if hasattr(self, "b_marked") and self.b_marked.isChecked() != on:
+            self.b_marked.blockSignals(True)
+            self.b_marked.setChecked(on)
+            self.b_marked.blockSignals(False)
         if on:
             self.stack.setCurrentWidget(self.quotes if self.quotes.count()
                                         else self.quotes_empty)
@@ -353,6 +397,10 @@ class HistoryView(QWidget):
             self._add_header(now)
             self._new_session = False
         self._last_t = now
+        head = getattr(self, "_head", None)
+        if head is not None:
+            head[2], head[3] = now, head[3] + 1
+            self._head_text()
         sb = self.list.verticalScrollBar()
         at_bottom = self._scroll_due or sb.value() >= sb.maximum() - 4
         it = QListWidgetItem()
@@ -377,6 +425,7 @@ class HistoryView(QWidget):
             self.who.addItem("Narrator" if speaker == NARRATOR else speaker, speaker)
         self._count_speaker(speaker, colour)
         self._apply_filter(it)
+        self._update_subtitle()
         if at_bottom and not self._scroll_due:
             # Once per event-loop pass, not per row: a scroll lays out every row.
             self._scroll_due = True
@@ -394,14 +443,16 @@ class HistoryView(QWidget):
         top = sorted(self._said, key=lambda n: -self._said[n])[:self.CHIPS]
         if "" not in self._chips:
             b = chip("Everyone", checkable=True, slot=lambda _=False: self._chip(""))
+            b.setProperty("round", True)
             b.setChecked(True)
             self._chips[""] = b
             self.chip_row.insertWidget(0, b)
         if speaker in top and speaker not in self._chips:
             b = chip(speaker, checkable=True, tip=f"Only {speaker}'s lines",
                      slot=lambda _=False, n=speaker: self._chip(n))
+            b.setProperty("round", True)
             if colour:
-                b.setIcon(dot_icon(colour, 10))
+                b.setIcon(dot_icon(colour, 14))
             self._chips[speaker] = b
             self.chip_row.insertWidget(len(self._chips) - 1, b)
         for n in [n for n in self._chips if n and n not in top]:
@@ -465,11 +516,35 @@ class HistoryView(QWidget):
 
     def _add_header(self, t: float):
         it = QListWidgetItem()
-        day = time.strftime("%a %d %b", time.localtime(t)).replace(" 0", " ")
-        it.setData(_HEADER, f"{day}, {time.strftime('%H:%M', time.localtime(t))}")
         it.setFlags(Qt.NoItemFlags)
+        self._head = [it, t, t, 0]                  # item, start, end, lines
+        self._head_text()
         self.list.addItem(it)
         self._headers += 1
+
+    @staticmethod
+    def _day_word(t: float) -> str:
+        from datetime import date
+        d = date.fromtimestamp(t)
+        diff = (date.today() - d).days
+        if diff == 0:
+            return "Today"
+        if diff == 1:
+            return "Yesterday"
+        return time.strftime("%a %d %b", time.localtime(t)).replace(" 0", " ")
+
+    def _head_text(self):
+        """The session line: when it was, and how many lines (kept up to date)."""
+        it, t0, t1, n = self._head
+        hm = lambda t: time.strftime("%H:%M", time.localtime(t))   # noqa: E731
+        span = hm(t0) if hm(t0) == hm(t1) else f"{hm(t0)} to {hm(t1)}"
+        text = f"{self._day_word(t0)} · {span}"
+        if n:
+            text += f" · {n:,} line{'s' if n != 1 else ''}"
+        try:
+            it.setData(_HEADER, text)
+        except RuntimeError:                        # (trimmed away)
+            pass
 
     # ---- reading the list
     def _lines(self) -> list[QListWidgetItem]:
@@ -509,6 +584,14 @@ class HistoryView(QWidget):
         lines = self._lines()
         if 0 <= r < len(lines):
             self._replay_item(lines[r])
+
+    def play_from_here(self):
+        """The selected line (or the first shown) and every shown line after it."""
+        lines = [it for it in self._lines() if not it.isHidden()]
+        sel = [it for it in self.list.selectedItems() if it.data(_SPEAKER)]
+        start = min((lines.index(it) for it in sel if it in lines), default=0)
+        self._play_queue = [it.data(_SPEAKER) for it in lines[start:]]
+        self.on_line_done()
 
     def play_all(self):
         self._play_queue = [it.data(_SPEAKER) for it in self._chosen()]

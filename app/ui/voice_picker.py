@@ -69,6 +69,7 @@ class VoiceTile(QFrame):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)          # the dialog moves the selection
         self.pid = p["id"]
+        self.name = p.get("name", p["id"])
         self.value = "preset:" + p["id"]
         self.is_current = is_current
         self._on_play = on_play
@@ -198,6 +199,10 @@ class VoicePicker(Dialog):
         self.gender.changed.connect(lambda _v: self._build())
         bar.addWidget(self.gender)
         self.content.addLayout(bar)
+        jump = QWidget()                     # one chip per group: jump to it
+        jump.setObjectName("transparent")
+        self.jump = FlowLayout(jump, spacing=6)
+        self.content.addWidget(jump)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -268,6 +273,20 @@ class VoicePicker(Dialog):
         v.addWidget(head)
         self._heads.append((head, f"{title}  ·  {sub}" if sub else title))
 
+    def _fill_jump(self):
+        """The group chips over the list: a click scrolls to that group."""
+        from .components import chip
+        while self.jump.count():
+            w = self.jump.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        for head, text in self._heads:
+            short = text.split("  ·  ")[0]
+            c = chip(short, tip=f"Go to {short}",
+                     slot=lambda _=False, h=head: self.scroll.verticalScrollBar().setValue(
+                         h.y()))
+            self.jump.addWidget(c)
+
     def _build(self):
         keep = self._sel.value if self._sel is not None else None
         self._tiles, self._sel, self._heads = [], None, []
@@ -321,6 +340,7 @@ class VoicePicker(Dialog):
             v.addWidget(label("No voice matches that search.", "muted"))
         v.addStretch(1)
         self.scroll.setWidget(body)
+        self._fill_jump()
         sel = next((t for t in self._tiles if t.value == keep), None) or \
             next((t for t in self._tiles if t.is_current), None) or \
             (self._tiles[0] if self._tiles else None)
@@ -340,8 +360,12 @@ class VoicePicker(Dialog):
             if scroll:
                 self.scroll.ensureWidgetVisible(tile, 0, 40)
         self.b_use.setEnabled(tile is not None and tile.value != self.current)
-        self.b_use.setText("Use voice" if tile is None or tile.value != self.current
-                           else "Already in use")
+        if tile is None:
+            self.b_use.setText("Use voice")
+        elif tile.value == self.current:
+            self.b_use.setText("Already in use")
+        else:
+            self.b_use.setText(f"Use {tile.name} for {self.character}")
 
     def _use_selected(self):
         if self._sel is not None and self._sel.value != self.current:

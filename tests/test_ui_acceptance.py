@@ -163,6 +163,7 @@ def test_transcript_is_chat_order_filters_and_highlights(win, app):  # noqa: F81
 def test_transcript_now_speaking_and_gender(win, app):  # noqa: F811
     win.show()
     win.tabs.setCurrentWidget(win.read_body)
+    win._toggle_transcript(True)                 # (a side panel, opened from the header)
     t = win.transcript
     t.resize(400, 200)
     for i in range(60):

@@ -38,9 +38,21 @@ class _StepRow(QWidget):
         self.num.setAlignment(Qt.AlignCenter)
         self.num.setFixedSize(24, 24)
         lay.addWidget(self.num)
+        col = QVBoxLayout()
+        col.setSpacing(0)
         self.title = QLabel(title)
-        lay.addWidget(self.title, 1)
+        col.addWidget(self.title)
+        self.sub = QLabel("")
+        self.sub.setObjectName("statusLine")
+        self.sub.setProperty("tone", "ok")
+        self.sub.hide()
+        col.addWidget(self.sub)
+        lay.addLayout(col, 1)
         self.n = n
+
+    def set_sub(self, text: str):
+        self.sub.setText(text)
+        self.sub.setVisible(bool(text))
 
     def set_state(self, current: bool, done: bool):
         self.num.setText("✓" if done else str(self.n))
@@ -87,6 +99,14 @@ class SetupWizard(QDialog):
         self.b_skip = button("Skip setup", kind="ghost", slot=self._finish)
         bar.addWidget(self.b_skip)
         bar.addStretch(1)
+        self.segs = []                              # one bar per step: done / current / to do
+        for _ in STEPS:
+            sg = QFrame()
+            sg.setObjectName("stepSeg")
+            sg.setFixedSize(34, 4)
+            bar.addWidget(sg, 0, Qt.AlignVCenter)
+            self.segs.append(sg)
+        bar.addSpacing(12)
         self.b_back = button("Back", slot=lambda: self.go(self.stack.currentIndex() - 1))
         self.b_next = button("Continue", kind="primary", slot=self._next)
         self.b_next.setDefault(True)
@@ -154,11 +174,21 @@ class SetupWizard(QDialog):
                             "dialogue.")
         self.lbl_areas_intro = self._intro
         # Ren'Py: the game hook sends the exact text and speaker, no areas needed.
-        self.hook_box = QWidget()
-        self.hook_box.setObjectName("transparent")
+        self.hook_box = QFrame()
+        self.hook_box.setObjectName("setupCard")
         hb = QVBoxLayout(self.hook_box)
-        hb.setContentsMargins(0, 0, 0, 0)
+        hb.setContentsMargins(18, 16, 18, 16)
         hb.setSpacing(8)
+        ht = QHBoxLayout()
+        ht.addWidget(label("Game hook", "title"))
+        rec = label("Recommended", "pill")
+        rec.setProperty("tone", "accent")
+        ht.addWidget(rec)
+        ht.addStretch(1)
+        hb.addLayout(ht)
+        hb.addWidget(label("Exact text and speaker names, no OCR mistakes; voices made ahead "
+                           "from the script. Adds one small file to the game folder.",
+                           "muted", wrap=True))
         hrow = QHBoxLayout()
         hrow.setSpacing(8)
         self.b_hook = button("Install game hook", "zap", "primary",
@@ -177,12 +207,15 @@ class SetupWizard(QDialog):
         lay.addWidget(self.hook_box)
         self._hook_wait_from = 0.0
         self._areas_forced = False
-        self.areas_box = QWidget()
-        self.areas_box.setObjectName("transparent")
+        self.areas_box = QFrame()
+        self.areas_box.setObjectName("setupCard")
         lay.addWidget(self.areas_box)
         lay = QVBoxLayout(self.areas_box)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(10)
+        lay.addWidget(label("Mark the areas", "title"))
+        lay.addWidget(label("For any game: a box round the name and one round the dialogue, "
+                            "read from the screen.", "muted", wrap=True))
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addWidget(button("Mark name and dialogue", "crosshair", "primary",
@@ -316,6 +349,15 @@ class SetupWizard(QDialog):
         cur = self.stack.currentIndex()
         for i, r in enumerate(self.rows):
             r.set_state(i == cur, done[i])
+        hook = bool(getattr(self.main, "_hook_live", False))
+        subs = [self.main.game or "", "game hook" if hook else "areas marked",
+                "connected", "heard it"]
+        for i, r in enumerate(self.rows):
+            r.set_sub(subs[i] if done[i] else "")
+        for i, sg in enumerate(getattr(self, "segs", [])):
+            sg.setProperty("state", "done" if done[i] else ("current" if i == cur else ""))
+            sg.style().unpolish(sg)
+            sg.style().polish(sg)
         ok = lambda t: f"<span style='color:{theme.OK}'>✓</span>&nbsp; {t}"      # noqa: E731
         todo = lambda t: f"<span style='color:{theme.TEXT_2}'>{t}</span>"       # noqa: E731
         t = self.main.cfg.settings.target_window or {}

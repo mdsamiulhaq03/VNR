@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QDialog, QFrame, QListWidget, QListWidgetItem, QVBoxLayout)
 
 from . import theme
@@ -99,7 +100,11 @@ class CommandPalette(QDialog):
                     step = {Qt.Key_Down: 1, Qt.Key_Up: -1, Qt.Key_PageDown: 8,
                             Qt.Key_PageUp: -8}[k]
                     r = max(0, min(n - 1, self.list.currentRow() + step))
-                    self.list.setCurrentRow(r)
+                    d = 1 if step > 0 else -1
+                    while 0 <= r < n and self.list.item(r).data(Qt.UserRole) is None:
+                        r += d                          # (a group heading)
+                    if 0 <= r < n:
+                        self.list.setCurrentRow(r)
                 return True
             if k in (Qt.Key_Return, Qt.Key_Enter):
                 it = self.list.currentItem()
@@ -111,22 +116,48 @@ class CommandPalette(QDialog):
                 return True
         return super().eventFilter(obj, e)
 
+    GROUPS = {"Page": "Pages", "Action": "Actions", "Character": "Characters",
+              "Voice": "Voices", "Game": "Games", "Setting": "Settings"}
+
     def _refresh(self, text: str):
+        """The results grouped under a heading per kind (groups in the order of their best
+        result)."""
         self.list.clear()
-        for c in ranked(self.commands, text):
+        found = ranked(self.commands, text)
+        order: list[str] = []
+        for c in found:
+            if c.kind not in order:
+                order.append(c.kind)
+        for kind in order:
+            head = QListWidgetItem(self.GROUPS.get(kind, kind).upper())
+            head.setFlags(Qt.NoItemFlags)
+            head.setData(Qt.UserRole, None)
+            head.setForeground(QColor(theme.TEXT_2))
+            f = head.font()
+            f.setPointSizeF(max(7.0, f.pointSizeF() - 1.5))
+            f.setBold(True)
+            head.setFont(f)
+            self.list.addItem(head)
+            for c in [c for c in found if c.kind == kind]:
+                self._add(c)
+        first = next((i for i in range(self.list.count())
+                      if self.list.item(i).data(Qt.UserRole) is not None), -1)
+        if first >= 0:
+            self.list.setCurrentRow(first)
+
+    def _add(self, c: Command):
+        if True:
             it = QListWidgetItem(f"{c.title}")
             if c.icon:
                 it.setIcon(theme.icon(c.icon, "TEXT_2", 16))
             it.setToolTip(c.kind)
             it.setData(Qt.UserRole, c)
-            tail = c.kind + (f"   {c.keys}" if c.keys else "")
-            it.setText(f"{c.title}   ·   {tail}")
+            it.setText(f"{c.title}" + (f"      {c.keys}" if c.keys else ""))
             self.list.addItem(it)
-        if self.list.count():
-            self.list.setCurrentRow(0)
 
     def visible_titles(self) -> list[str]:
-        return [self.list.item(i).data(Qt.UserRole).title for i in range(self.list.count())]
+        return [self.list.item(i).data(Qt.UserRole).title for i in range(self.list.count())
+                if self.list.item(i).data(Qt.UserRole) is not None]
 
     def _run(self, it):
         cmd = it.data(Qt.UserRole)

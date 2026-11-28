@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGroupBox,
                                QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QPushButton,
                                QLayout, QScrollArea, QSlider, QStackedWidget, QTextEdit,
-                               QVBoxLayout, QSpinBox, QFileDialog,
+                               QVBoxLayout, QSpinBox, QFileDialog, QSizePolicy,
                                QWidget)
 
 from .. import voices
@@ -24,10 +24,10 @@ MODES = [("learn", "Auto + learned text colour (recommended)"), ("auto", "Auto")
 # Delivery time = making a line's first sentence (measured on an RTX 3060 Ti: 6 steps
 # 1.0 s, 12 steps 1.5 s, 32 steps 3.3 s). Fewer steps are faster but rougher: 4-8 steps
 # can crackle a little.
-QUALITY = [("fast", "Fast  ·  ~1 s per sentence  ·  rougher, may crackle a little"),
+QUALITY = [("fast", "Instant  ·  ~1 s per sentence  ·  rougher, may crackle a little"),
            ("balanced", "Balanced  ·  ~1.5 s per sentence  ·  good voice"),
            ("best", "Best  ·  ~3 s per sentence  ·  cleanest, most natural")]
-QUALITY_NAME = {"fast": "Fast", "balanced": "Balanced", "best": "Best"}
+QUALITY_NAME = {"fast": "Instant", "balanced": "Balanced", "best": "Best"}
 # Diffusion steps per quality (None = VoiceStudio's default, 32).
 QUALITY_STEPS = {"fast": 6, "balanced": 12, "best": None}
 QUICK_STEPS = 16       # quick start on Best: first sentence about 1.7 s instead of 3 s (no crackle)
@@ -152,37 +152,127 @@ def _rows_from(grp: QGroupBox) -> None:
             if ctl is None:
                 continue
             entries.append(("", ctl))
-    new = QVBoxLayout()
-    new.setContentsMargins(20, 6, 20, 6)
-    new.setSpacing(0)
-    first = True
+    breaks = getattr(grp, "breaks", {})          # row title -> a heading above it
+    more_keys = getattr(grp, "more", [])          # rare settings: folded under "More"
+    done_heads: set[str] = set()
+    cards: list[list] = [["", []]]               # [heading, rows] (one card each)
+    more: list[QWidget] = []
     for title, ctl in entries:
         if ctl is None:
             continue
+        split = getattr(grp, "split", False)
         if not title and isinstance(ctl, QLayout) and ctl.count():
             w0 = ctl.itemAt(0).widget()
-            if isinstance(w0, QLabel) and w0.text().strip().endswith(":"):
-                title = w0.text().strip().rstrip(":")      # "Style:" + control
+            text0 = w0.text().strip() if isinstance(w0, QLabel) else ""
+            if text0.endswith(":"):
+                title = text0.rstrip(":")          # "Style:" + control
                 ctl.takeAt(0)
                 w0.hide()
                 w0.deleteLater()
+            elif split and isinstance(w0, QCheckBox) and w0.text():
+                title = w0.text()                  # a switch + its extras: the switch names it
+                w0.setAccessibleName(title)
+                w0.setText("")
         if not title and isinstance(ctl, QCheckBox):
             title = ctl.text()
             ctl.setAccessibleName(title)
             ctl.setText("")
+        key = title
+        head = next((h for t, h in breaks.items() if key and key.startswith(t)), "")
+        if head and head in done_heads:
+            head = ""
+        folded = bool(key) and any(key.startswith(k) for k in more_keys)
+        if head and not folded:
+            done_heads.add(head)
+            if cards[-1][1]:
+                cards.append([head, []])
+            else:
+                cards[-1][0] = head
         if not title and isinstance(ctl, QLabel):          # a note: under the last row
             ctl.setObjectName("footnote")
             ctl.setContentsMargins(0, 0, 0, 10)
-            new.addWidget(ctl)
+            (more if folded else cards[-1][1]).append(ctl)
             continue
-        if not first:
-            line = QFrame()
-            line.setObjectName("hline")
-            new.addWidget(line)
-        first = False
-        new.addWidget(_setting_row(title, _first_sentence(_tip_of(ctl)), ctl))
+        short, desc = _short_title(title, _first_sentence(_tip_of(ctl)))
+        (more if folded else cards[-1][1]).append(_setting_row(short, desc, ctl))
     QWidget().setLayout(lay)                               # drop the emptied old layout
-    grp.setLayout(new)
+
+    def fill(v, rows):
+        prev = None
+        for w in rows:
+            if prev is not None and w.objectName() == "settingRow":
+                line = QFrame()
+                line.setObjectName("hline")
+                v.addWidget(line)
+            v.addWidget(w)
+            prev = w
+
+    if not getattr(grp, "split", False):                  # one card, headings inside
+        new = QVBoxLayout()
+        new.setContentsMargins(20, 6, 20, 6)
+        new.setSpacing(0)
+        for i, (head, rows) in enumerate(cards):
+            if head:
+                hl = QLabel(head.upper())
+                hl.setObjectName("statLabel")
+                hl.setContentsMargins(0, 0 if i == 0 else 14, 0, 2)
+                new.addWidget(hl)
+            fill(new, rows)
+        fill(new, more)
+        grp.setLayout(new)
+        return
+    # Grouped cards (design "Grouped Cards"): one card per heading, the rare ones folded.
+    outer = QVBoxLayout()
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(12)
+    for head, rows in cards:
+        if not rows:
+            continue
+        card = QFrame()
+        card.setObjectName("settingsGroup")
+        v = QVBoxLayout(card)
+        v.setContentsMargins(20, 8 if head else 6, 20, 6)
+        v.setSpacing(0)
+        if head:
+            hl = QLabel(head.upper())
+            hl.setObjectName("statLabel")
+            hl.setContentsMargins(0, 6, 0, 2)
+            v.addWidget(hl)
+        fill(v, rows)
+        outer.addWidget(card)
+    grp.more_fold = None
+    if more:
+        from .components import CollapsibleSection
+        card = QFrame()
+        card.setObjectName("settingsGroup")
+        v = QVBoxLayout(card)
+        v.setContentsMargins(20, 6, 20, 6)
+        v.setSpacing(0)
+        fill(v, more)
+        grp.more_fold = CollapsibleSection("More", card, open_=False)
+        outer.addWidget(grp.more_fold)
+    grp.setLayout(outer)
+
+
+def _short_title(title: str, desc: str) -> tuple[str, str]:
+    """A long setting name becomes a short title and a grey line: "Show VN Reader in the
+    system tray (next to the clock)" -> "Show VN Reader in the system tray" + "Next to the
+    clock". Short names stay as they are."""
+    if len(title) <= 40:
+        return title, desc
+    for sep in (" (", ": "):
+        i = title.find(sep)
+        if i >= 8:
+            rest = title[i + len(sep):].strip()
+            if sep == " (" and rest.endswith(")"):
+                rest = rest[:-1]
+            if not rest:
+                break
+            rest = rest[0].upper() + rest[1:]
+            if desc and desc.lower() not in rest.lower():
+                rest = f"{rest}. {desc}" if not rest.endswith(".") else f"{rest} {desc}"
+            return title[:i], rest
+    return title, desc
 
 def pil_to_pixmap(img: Image.Image) -> QPixmap:
     img = img.convert("RGBA")
@@ -270,27 +360,46 @@ SECTIONS = [  # (nav title, icon, description), in the order the groups are buil
     ("Appearance", "sun", "Light, dark, or the same as Windows."),
     ("General", "app-window", "Window and system tray behaviour."),
     ("Text recognition", "scan-text", "How the game text is read from the screen."),
-    ("Hotkeys", "keyboard", "Global shortcuts: they work while the game has focus. Click a "
-                            "key, then press the new one."),
     ("Voice", "mic", "VoiceStudio connection, voice quality and what gets spoken."),
     ("AI casting", "sparkles", "Let a language model choose each character's voice from "
                                "their lines and profile, or create one that fits. Off until "
                                "you turn it on."),
     ("Auto-advance", "play", "Hands-free reading: move the game on after each line."),
+    ("Hotkeys", "keyboard", "Global shortcuts: they work while the game has focus. Click a "
+                            "key, then press the new one."),
     ("Text clean-up", "eraser", "Menu words to ignore and automatic OCR fixes."),
-    ("Data & performance", "gauge", "Back up or restore everything, the audio cache, and "
+    ("Data and performance", "gauge", "Back up or restore everything, the audio cache, and "
                                     "a quick health check."),
     ("Logs", "list", "What VN Reader is doing, live: VoiceStudio requests and their times, "
                      "OCR reads, game hook lines, timings and errors."),
 ]
 
 
+# Settings sections as grouped cards: {section: ({row title start: card heading},
+# [rare settings, folded under "More"])}. Voice has its own cards; Logs is a viewer.
+CARD_LAYOUT = {
+    "Appearance": ({"Theme": "Look", "Density": "Layout"}, []),
+    "General": ({"Show VN Reader in the system tray": "System tray",
+                 "Show floating controls": "Floating controls",
+                 "Show subtitles over the game": "Subtitles"},
+                ["Show the floating controls in screen shares"]),
+    "Text recognition": ({"OCR engine": "Engine", "Image cleanup": "Reading the text"},
+                         ["Use the graphics card", "Colour tolerance"]),
+    "AI casting": ({}, ["If the online service fails"]),
+    "Auto-advance": ({"Next line by": "Moving on", "Don't speak while skipping": "Skipping",
+                      "Pop up when a new character": "New characters",
+                      "Skip lines shorter than": "Short lines"},
+                     ["Skip detection"]),
+}
+
+
 class QualityCards(QWidget):
     """Speed / quality as three cards (Fast · Balanced · Best, with the time a sentence
     takes). The combo box stays the value (and keeps its signal); it's just not shown."""
 
-    CARDS = [("fast", "Fast", "~1 s a sentence"), ("balanced", "Balanced", "~1.5 s a sentence"),
-             ("best", "Best", "~3 s a sentence")]
+    CARDS = [("fast", "Instant", "~1.0 s a sentence"),
+             ("balanced", "Balanced", "~1.5 s a sentence"),
+             ("best", "Best", "~3.0 s a sentence")]
 
     def __init__(self, combo: QComboBox):
         super().__init__()
@@ -303,8 +412,16 @@ class QualityCards(QWidget):
         h.setSpacing(8)
         self.cards: dict[str, QPushButton] = {}
         for key, title, sub in self.CARDS:
-            b = QPushButton(f"{title}\n{sub}")
+            b = QPushButton()
             b.setObjectName("choiceCard")
+            bl = QVBoxLayout(b)
+            bl.setContentsMargins(12, 9, 12, 9)
+            bl.setSpacing(2)
+            for text, name in ((title, "choiceTitle"), (sub, "choiceSub")):
+                lab = QLabel(text)
+                lab.setObjectName(name)
+                lab.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+                bl.addWidget(lab)
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
             b.setAccessibleName(f"{title}: {sub}")
@@ -338,23 +455,46 @@ class VsStatusCard(QFrame):
         h.setContentsMargins(20, 14, 20, 14)
         h.setSpacing(12)
         from .components import ColorDot
-        self.dot = ColorDot("TEXT_3", 10)
-        h.addWidget(self.dot)
+        self.dot = ColorDot("TEXT_3", 10)          # (kept: the state's colour)
+        self.dot.hide()
+        self.tile = QLabel()
+        self.tile.setObjectName("vsTile")
+        self.tile.setFixedSize(34, 34)
+        self.tile.setAlignment(Qt.AlignCenter)
+        h.addWidget(self.tile)
+        self._role = "TEXT_3"
         col = QVBoxLayout()
         col.setSpacing(2)
         self.title = label("VoiceStudio", "rowTitle")
-        self.detail = label("", "footnote", wrap=True)
+        self.detail = label("", "path", wrap=True)
         col.addWidget(self.title)
         col.addWidget(self.detail)
         h.addLayout(col, 1)
         self.b_start = button("Start VoiceStudio", "play", "primary", slot=start)
         self.b_start.hide()
         h.addWidget(self.b_start)
+        from .components import toggle_switch
+        self.sw_auto = toggle_switch("",
+                                     tip="Start VoiceStudio when VN Reader opens and when "
+                                         "you start reading")
+        self.sw_auto.setAccessibleName("Start with VN Reader")
+        h.addWidget(label("Start with VN Reader", "muted"))
+        h.addWidget(self.sw_auto)
+        self.b_change = button("Change…", tip="The VoiceStudio address and program")
+        h.addWidget(self.b_change)
 
     def set(self, text: str, role: str, detail: str, offline: bool):
         self.title.setText({"VoiceStudio": "VoiceStudio connected"}.get(text, text))
         self.detail.setText(detail)
         self.dot.set_color(role)
+        self._role = role
+        self.tile.setProperty("tone", {"OK": "ok", "DANGER": "danger", "WARN": "warn"}
+                              .get(role, ""))
+        self.tile.style().unpolish(self.tile)
+        self.tile.style().polish(self.tile)
+        from . import theme
+        self.tile.setPixmap(theme.icon("audio-lines", role if role in ("OK", "WARN",
+                                       "DANGER") else "TEXT_2", 18).pixmap(18, 18))
         self.b_start.setVisible(offline)
 
 
@@ -622,6 +762,10 @@ class SettingsView(QWidget):
 
         # Voices server / misc
         vg = QGroupBox("Voices")
+        vg.breaks = {"VoiceStudio address": "Connection",
+                     "Pause when I switch": "Reading",
+                     "Act out emotions": "Emotion",
+                     "Quick start": "Speed and quality"}
         vf = QFormLayout(vg)
         self.ed_url = QLineEdit(s.voicestudio_url)
         self.ed_url.editingFinished.connect(self._vs_changed)
@@ -635,7 +779,8 @@ class SettingsView(QWidget):
                                       "opens, and when you start reading)")
         self.cb_autostart.setChecked(s.vs_autostart)
         self.cb_autostart.toggled.connect(lambda on: self._flag("vs_autostart", on))
-        vf.addRow("", self.cb_autostart)
+        self.cb_autostart.hide()                # shown as the status card's switch
+        self.cb_autostart.setParent(vg)
         exe_row = QHBoxLayout()
         exe_row.setSpacing(6)
         from ..vs_launcher import default_exe
@@ -658,7 +803,6 @@ class SettingsView(QWidget):
         self.cb_narr = QCheckBox("Read lines with no speaker name (narration)")
         self.cb_narr.setChecked(s.read_narrator)
         self.cb_narr.toggled.connect(self._narr)
-        vf.addRow("", self.cb_narr)
         self.cb_away = QCheckBox("Pause when I switch to another program (continues when the "
                                  "game is back in front)")
         self.cb_away.setChecked(s.pause_when_away)
@@ -667,7 +811,6 @@ class SettingsView(QWidget):
         self.cb_names = QCheckBox("Speak character names (off: only the dialogue is spoken)")
         self.cb_names.setChecked(s.read_names)
         self.cb_names.toggled.connect(self._names)
-        vf.addRow("", self.cb_names)
         self.cb_emotion = QComboBox()
         self.cb_emotion.addItem("On: moods change the voice", True)
         self.cb_emotion.addItem("Off: always the neutral voice", False)
@@ -678,7 +821,8 @@ class SettingsView(QWidget):
                                    "goes to emotion. Takes effect on the next line.")
         self.cb_emotion.currentIndexChanged.connect(
             lambda _=0: self.set_emotion(bool(self.cb_emotion.currentData())))
-        vf.addRow("Emotion:", self.cb_emotion)
+        self.cb_emotion.hide()                  # the value; shown as the Emotion switch
+        self.cb_emotion.setParent(vg)
         self.cb_expr = QCheckBox("Act out emotions: *stage directions*, hearts, laughs, sighs")
         self.cb_expr.setToolTip("'*Seductively* Hello' is spoken as a seductive 'Hello'. "
                                 "Stage directions are never read aloud, even with this off.")
@@ -718,8 +862,7 @@ class SettingsView(QWidget):
         self.cb_quality.setToolTip("Time until the voice starts: the first sentence of a line "
                                    "(the rest is made while it plays). Long sentences take a "
                                    "little longer; a slower graphics card takes longer too.")
-        self.quality_cards = QualityCards(self.cb_quality)
-        vf.addRow("Speed / quality:", self.quality_cards)
+        self.quality_cards = QualityCards(self.cb_quality)     # (its own card)
         self.cb_quick = QCheckBox("Quick start (Best): first sentence faster (about 1.7 s "
                                   "instead of 3 s)")
         self.cb_quick.setToolTip("The rest of the line uses Best quality, made while the "
@@ -736,7 +879,6 @@ class SettingsView(QWidget):
                                  "always goes first.")
         self.cb_ahead.setChecked(s.prepare_ahead)
         self.cb_ahead.toggled.connect(self._ahead)
-        vf.addRow("", self.cb_ahead)
         self.cb_save = QCheckBox("Save each character's voice in my VoiceStudio library "
                                  "(keeps voices identical every line)")
         self.cb_save.setChecked(s.save_vs_profiles)
@@ -1399,6 +1541,11 @@ class SettingsView(QWidget):
             if q and match and (top if hits else 0) > best[1]:
                 best = (i, top if hits else 0)
             total += hits
+        for more in [getattr(self, "voice_more", None)] + getattr(self, "_folds", []):
+            if more is not None and q and any(
+                    r.isVisibleTo(more.body)
+                    for r in more.body.findChildren(QWidget, "settingRow")):
+                more.set_open(True)
         if hasattr(self, "lbl_no_match"):
             self.lbl_no_match.setVisible(bool(q) and best[0] is None)
         if best[0] is not None:
@@ -1460,6 +1607,10 @@ class SettingsView(QWidget):
         self.cb_emotion.blockSignals(True)
         self.cb_emotion.setCurrentIndex(0 if on else 1)
         self.cb_emotion.blockSignals(False)
+        if hasattr(self, "sw_emotion"):
+            self.sw_emotion.blockSignals(True)
+            self.sw_emotion.setChecked(on)
+            self.sw_emotion.blockSignals(False)
         self.cb_expr.setEnabled(on)
         for cb in (self.cb_moodv, self.cb_vocal, self.cb_strength):
             cb.setEnabled(on and self.cfg.settings.expressive)
@@ -1506,6 +1657,9 @@ class SettingsView(QWidget):
         nl = QVBoxLayout(nav_box)
         nl.setContentsMargins(10, 14, 10, 10)
         nl.setSpacing(2)
+        head = label("Settings", "navTitle")
+        head.setContentsMargins(10, 2, 0, 8)
+        nl.addWidget(head)
         self.stack = QStackedWidget()
         self._nav: list[QPushButton] = []
         from .components import SearchField, label
@@ -1520,16 +1674,15 @@ class SettingsView(QWidget):
         self.lbl_no_match.hide()
         nl.addWidget(self.lbl_no_match)
         nl.addSpacing(6)
+        groups = list(groups)                       # built with Hotkeys 4th; shown after
+        groups.insert(6, groups.pop(3))             # Auto-advance, as on the design board
+        self._folds = []                            # "More" folds (search opens them)
         items = list(zip(SECTIONS, groups)) + [(("About", "info", ""), None)]
         for i, ((title, icon, desc), grp) in enumerate(items):
             b = QPushButton(title.replace("&", "&&"))
             b.setObjectName("nav")
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
-            b.setIcon(theme.icon(icon, "TEXT_2", 15, active="TEXT"))
-            b.toggled.connect(lambda on, b=b, ic=icon: b.setIcon(
-                theme.icon(ic, "ACCENT" if on else "TEXT_2", 15, active="ACCENT" if on
-                           else "TEXT")))
             b.clicked.connect(lambda _=False, i=i: self.show_section(i))
             nl.addWidget(b)
             self._nav.append(b)
@@ -1539,24 +1692,49 @@ class SettingsView(QWidget):
             pl.setContentsMargins(32, 26, 32, 26)
             pl.setSpacing(6)
             pl.addWidget(label(title, "pageTitle"))
-            if desc:
+            if desc and title != "Voice":
                 pl.addWidget(label(desc, "muted", wrap=True))
             pl.addSpacing(12)
             if grp is not None:
                 if title == "Voice":
                     self.vs_card = VsStatusCard(self.start_vs_requested.emit)
+                    sw, cb = self.vs_card.sw_auto, self.cb_autostart      # one setting
+                    sw.setChecked(cb.isChecked())
+                    sw.toggled.connect(cb.setChecked)
+                    cb.toggled.connect(lambda on, sw=sw: sw.isChecked() != on and
+                                       sw.setChecked(on))
+                    self.vs_card.b_change.clicked.connect(
+                        lambda: (self.ed_url.setFocus(), self.ed_url.selectAll()))
                     self.vs_card.setMaximumWidth(720)
                     pl.addWidget(self.vs_card)
                     pl.addSpacing(8)
+                    pl.addWidget(self._quality_card())
+                    pl.addSpacing(8)
+                    pl.addWidget(self._switch_card())
+                    pl.addSpacing(8)
+                    pl.addWidget(self._test_card())
+                    pl.addSpacing(14)
                 grp.setTitle("")
                 grp.setMaximumWidth(720)
                 grp.setObjectName("settingsGroup")    # a card of rows
+                if title in CARD_LAYOUT:              # grouped cards + a "More" fold
+                    grp.breaks, grp.more = CARD_LAYOUT[title]
+                if title not in ("Voice", "Logs"):
+                    grp.split = True
+                    grp.setObjectName("transparent")
+                    grp.setFlat(True)
                 if grp is not getattr(self, "logs", None):
                     _rows_from(grp)
-                pl.addWidget(grp)
-                if title == "Voice":
-                    pl.addSpacing(8)
-                    pl.addWidget(self._test_card())
+                    if getattr(grp, "more_fold", None) is not None:
+                        self._folds.append(grp.more_fold)
+                if title == "Voice":                 # the rest, folded under the cards
+                    from .components import CollapsibleSection
+                    self.voice_more = CollapsibleSection("More voice settings", grp,
+                                                         open_=False)
+                    self.voice_more.setMaximumWidth(720)
+                    pl.addWidget(self.voice_more)
+                else:
+                    pl.addWidget(grp)
             else:
                 self._about(pl)
             pl.addStretch(1)
@@ -1570,23 +1748,88 @@ class SettingsView(QWidget):
         root.addWidget(self.stack, 1)
         self.show_section(0)
 
+    def _quality_card(self) -> QFrame:
+        """Voice: Quality, three cards with the time a sentence takes."""
+        c = QFrame()
+        c.setObjectName("settingsGroup")
+        c.setMaximumWidth(720)
+        outer = QVBoxLayout(c)
+        outer.setContentsMargins(0, 0, 0, 0)
+        row = QWidget()
+        row.setObjectName("settingRow")            # (found by search: "quality", "balanced")
+        v = QVBoxLayout(row)
+        v.setContentsMargins(16, 14, 16, 16)
+        v.setSpacing(10)
+        top = QHBoxLayout()
+        top.addWidget(label("Quality", "rowTitle"))
+        top.addStretch(1)
+        top.addWidget(label("Lines prepared ahead play instantly at any quality", "footnote"))
+        v.addLayout(top)
+        for b in self.quality_cards.cards.values():
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        v.addWidget(self.quality_cards)
+        outer.addWidget(row)
+        return c
+
+    def _switch_card(self) -> QFrame:
+        """Voice: the four everyday switches, a short name and a line under it."""
+        from .components import toggle_switch
+        self.sw_emotion = toggle_switch("", self.cfg.settings.emotion,
+                                        slot=lambda on: self.set_emotion(on))
+        rows = [("Prepare ahead", "Make the next lines and the main cast's voices while "
+                 "you read", self.cb_ahead),
+                ("Emotion", "Whisper, happy, sad and the rest, from the line's wording",
+                 self.sw_emotion),
+                ("Read the narrator", "Lines without a speaker", self.cb_narr),
+                ("Speak names", "Say \u201cMila.\u201d before her line", self.cb_names)]
+        c = QFrame()
+        c.setObjectName("settingsGroup")
+        c.setMaximumWidth(720)
+        lay = QVBoxLayout(c)
+        lay.setContentsMargins(16, 4, 16, 4)
+        lay.setSpacing(0)
+        for i, (title, sub, sw) in enumerate(rows):
+            if i:
+                line = QFrame()
+                line.setObjectName("hline")
+                lay.addWidget(line)
+            sw.setText("")
+            sw.setAccessibleName(title)
+            lay.addWidget(_setting_row(title, sub, sw))
+        return c
+
     def _test_card(self) -> QFrame:
         """Voice: hear a test line with these settings."""
         c = QFrame()
-        c.setObjectName("settingsGroup")
+        c.setObjectName("testCard")
         c.setMaximumWidth(720)
         h = QHBoxLayout(c)
         h.setContentsMargins(16, 12, 20, 12)
         h.setSpacing(12)
         b = icon_button("play", "Hear a test line", lambda: self.test_line_requested.emit(),
                         size=16)
-        b.setObjectName("roundPrimary")
-        b.setIcon(theme.icon("play", "ON_ACCENT", 16))
+        b.setObjectName("roundLight")
+        b.setIcon(theme.icon("play", "BG", 16))
         b.setFixedSize(40, 40)
         h.addWidget(b)
-        h.addWidget(label("Hear a test line with these settings", "rowTitle"), 1)
-        h.addWidget(label("changes are saved at once", "footnote"))
+        self.lbl_test = QLabel()
+        self.lbl_test.setObjectName("rowTitle")
+        self.set_test_example("", "", "")
+        h.addWidget(self.lbl_test, 1)
+        ok = label("saved", "statusLine")
+        ok.setProperty("tone", "ok")
+        ok.setToolTip("Changes are saved at once")
+        h.addWidget(ok)
         return c
+
+    def set_test_example(self, name: str, colour: str, mood: str):
+        """Who the test line is spoken as (the last speaker, in their colour)."""
+        text = "Hear a test line with these settings"
+        if name:
+            text += f": <span style='color:{colour or theme.ACCENT}'>{name}</span>"
+            if mood:
+                text += f", {mood}"
+        self.lbl_test.setText(text)
 
     def set_vs_status(self, text: str, role: str, detail: str, offline: bool):
         """The Voice page's status card (the window's VoiceStudio light, in words)."""

@@ -59,6 +59,7 @@ class FacePicker(QWidget):
             b.setIconSize(_pixmap(img).size())
             b.setText(str(i + 1))
             b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            b.setObjectName("faceChoice")
             b.setToolTip(f"Use face {i + 1} for {name}")
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _c=False, k=i: self._choose(k))

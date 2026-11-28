@@ -7,10 +7,11 @@ from .components import Dialog, kbd, label
 
 # Keys that only work inside VN Reader's window (not changeable).
 APP_KEYS = [("Ctrl+1 … Ctrl+7", "Go to a page"), ("Ctrl+,", "Settings"),
-            ("Ctrl+B", "Show or hide the sidebar"), ("Ctrl+I", "Show or hide the inspector"),
+            ("Ctrl+T", "Transcript: the lines so far (Read page)"),
+            ("Ctrl+I", "Show or hide the Voice console"),
             ("Ctrl+Return", "Start or stop reading"), ("Ctrl+Shift+S", "Game setup"),
             ("Ctrl+K", "Command palette: pages, characters, voices, games, actions"),
-            ("F12", "Focus mode: only the line and the transcript"),
+            ("F12", "Focus mode: only the line"),
             ("Ctrl+Shift+M", "Mini player on / off"),
             ("F1", "This list")]
 

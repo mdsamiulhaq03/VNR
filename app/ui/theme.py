@@ -216,15 +216,36 @@ def char_colour(rec: dict | None) -> str:
     rec = rec or {}
     own = rec.get("colour")                     # picked on the Cast page
     if isinstance(own, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", own):
-        return own.upper()
+        return readable(own.upper())
     rgb = rec.get("name_colour")
     if isinstance(rgb, (list, tuple)) and len(rgb) >= 3:
         try:
             r, g, b = (max(0, min(255, int(v))) for v in rgb[:3])
-            return f"#{r:02X}{g:02X}{b:02X}"
+            return readable(f"#{r:02X}{g:02X}{b:02X}")
         except (TypeError, ValueError):
             pass
     return gender_color(rec.get("gender", "unknown"))
+
+
+def _lum(hex_: str) -> float:
+    def ch(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(hex_[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+
+
+def readable(hex_: str) -> str:
+    """A game's name colour as text on this theme: in light mode a pale colour (a yellow,
+    a mint) is darkened until it reads on white (3:1, it's bold); dark mode keeps it."""
+    if MODE != "light" or not re.fullmatch(r"#[0-9A-Fa-f]{6}", hex_ or ""):
+        return hex_
+    c = hex_
+    for _ in range(12):
+        if (1.05) / (_lum(c) + 0.05) >= 3.2:
+            break
+        c = mix(c, "#000000", 0.12).upper()
+    return c
 
 
 # ---------------------------------------------------------------- motion
@@ -515,10 +536,9 @@ QLabel#badge, QLabel#pill {{ font-size: {FS_XS}px; font-weight: 500; color: {TEX
 QLabel#pill[tone="accent"] {{ color: {ACCENT}; background: {ACCENT_SOFT}; border-color: transparent; }}
 QLabel#badge[dim="true"] {{ color: {TEXT_3}; background: transparent; border: 1px dashed {BORDER_HOVER}; }}
 QListWidget#gameList {{ background: transparent; border: none; padding: 0; }}
-QListWidget#gameList::item {{ padding: 0; border-radius: 8px; border-left: 3px solid transparent; }}
-QListWidget#gameList::item:hover {{ background: {HOVER}; }}
-QListWidget#gameList::item:selected {{ background: {ACCENT_SOFT}; border-left: 3px solid {ACCENT};
-    border-top-left-radius: 2px; border-bottom-left-radius: 2px; }}
+QListWidget#gameList::item {{ padding: 0; border: none; background: transparent; }}
+QListWidget#gameList::item:hover, QListWidget#gameList::item:selected {{
+    background: transparent; border: none; }}
 QLabel#pill[tone="ok"] {{ color: {OK}; }}
 QLabel#pill[tone="warn"] {{ color: {WARN}; }}
 QLabel#pill[tone="danger"] {{ color: {DANGER}; background: {DANGER_SOFT}; border-color: transparent; }}
@@ -745,7 +765,75 @@ QPushButton#pillChip[mono="true"] {{ font-family: "{MONO}"; background: transpar
 QLabel#strong {{ font-weight: 600; }}
 QLabel#bannerTitle {{ font-family: "{HEAD}"; font-size: 32px; font-weight: 700; color: {TEXT};
     letter-spacing: -0.4px; }}
-QFrame#recordTile {{ background: {ELEVATED}; border: none; border-radius: 10px; }}
+QPushButton#segButton {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 0;
+    padding: 5px 10px; }}
+QPushButton#segButton:checked {{ background: {ACCENT_SOFT}; color: {TEXT}; border-color: {ACCENT}; }}
+QFrame#stepSeg {{ background: {BORDER_HOVER}; border: none; border-radius: 2px; }}
+QFrame#stepSeg[state="done"] {{ background: {OK}; }}
+QFrame#stepSeg[state="current"] {{ background: {ACCENT}; }}
+QPushButton#segLeft, QPushButton#segRight {{ background: {ELEVATED}; border: 1px solid {BORDER};
+    padding: 5px 10px; }}
+QPushButton#segLeft {{ border-top-left-radius: 10px; border-bottom-left-radius: 10px;
+    border-top-right-radius: 0; border-bottom-right-radius: 0; }}
+QPushButton#segRight {{ border-top-right-radius: 10px; border-bottom-right-radius: 10px;
+    border-top-left-radius: 0; border-bottom-left-radius: 0; }}
+QPushButton#segLeft:checked, QPushButton#segRight:checked {{ background: {ACCENT_SOFT};
+    color: {TEXT}; border-color: {ACCENT}; }}
+QFrame#fieldBox {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 10px; }}
+QLabel#navTitle {{ font-family: "{HEAD}"; font-size: {FS_XL}px; font-weight: 700;
+    color: {TEXT}; background: transparent; }}
+QLabel#choiceTitle {{ font-size: {FS_XS}px; font-weight: 600; color: {TEXT};
+    background: transparent; }}
+QLabel#choiceSub {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT_2};
+    background: transparent; }}
+QLabel#vsTile {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 9px; }}
+QLabel#vsTile[tone="ok"] {{ border-color: {OK}; }}
+QLabel#vsTile[tone="danger"] {{ border-color: {DANGER}; }}
+QLabel#vsTile[tone="warn"] {{ border-color: {WARN}; }}
+QFrame#testCard {{ background: {ACCENT_SOFT}; border: 1px solid {ACCENT}; border-radius: 16px; }}
+QFrame#testCard QLabel {{ background: transparent; }}
+QPushButton#roundLight {{ background: {TEXT}; border: none; border-radius: 20px;
+    min-height: 40px; max-height: 40px; padding: 0; }}
+QPushButton#roundLight:hover {{ background: {TEXT_2}; }}
+QTableWidget#sessionsTable QHeaderView::section {{ font-family: "{MONO}";
+    font-size: {FS_XS}px; letter-spacing: 1px; color: {TEXT_3}; }}
+QLabel#drawerName {{ font-family: "{HEAD}"; font-size: {FS_XL}px; font-weight: 700;
+    color: {TEXT}; background: transparent; }}
+QFrame#voiceRow {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 14px; }}
+QFrame#voiceRow QLabel {{ background: transparent; }}
+QPushButton#moodBox {{ background: transparent; border: 1px solid {BORDER}; border-radius: 8px;
+    padding: 6px 4px; color: {TEXT_2}; min-height: 18px; }}
+QPushButton#moodBox:hover {{ border-color: {BORDER_HOVER}; color: {TEXT}; }}
+QPushButton#moodBox[state="ok"] {{ border-color: {OK}; color: {OK}; }}
+QPushButton#moodBox[state="warn"] {{ border-color: {WARN}; color: {WARN}; }}
+QPushButton#valueLink {{ background: transparent; border: none; padding: 2px 0;
+    font-family: "{MONO}"; color: {TEXT}; }}
+QPushButton#valueLink:hover {{ color: {ACCENT}; }}
+QWidget#segmented[pills="true"] {{ background: transparent; border: none; }}
+QWidget#segmented[pills="true"] QPushButton#seg {{ border: 1px solid {BORDER}; border-radius: 12px;
+    padding: 3px 11px; font-size: {FS_XS}px; color: {TEXT_2}; }}
+QWidget#segmented[pills="true"] QPushButton#seg:checked {{ background: {ACCENT_SOFT};
+    border-color: {ACCENT}; color: {TEXT}; }}
+QWidget#segmented[pills="true"] QPushButton#seg[tone="warn"] {{ border-color: {WARN}; color: {WARN}; }}
+QPushButton#chipBtn[round="true"] {{ border-radius: 13px; padding: 4px 12px; }}
+QPushButton#moodBox:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT}; color: {TEXT}; }}
+QPushButton#chipBtn[tone="warn"] {{ color: {WARN}; }}
+QPushButton#lightButton {{ background: {TEXT}; color: {BG}; border: none; border-radius: 10px;
+    padding: 7px 14px; font-weight: 600; }}
+QPushButton#lightButton:hover {{ background: {TEXT_2}; }}
+QFrame#makeTile {{ background: transparent; border: 1.5px dashed {BORDER_HOVER};
+    border-radius: 14px; }}
+QFrame#makeTile:hover {{ border-color: {ACCENT}; }}
+QLabel#emptyIcon {{ background: {ACCENT_SOFT}; border-radius: 22px; }}
+QLabel#emptyTitle {{ font-family: "{HEAD}"; font-size: {FS_LG}px; font-weight: 700; color: {TEXT}; }}
+QToolButton#faceChoice {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 14px;
+    padding: 0 0 6px 0; }}
+QToolButton#faceChoice:hover {{ border: 2px solid {ACCENT}; background: {ACCENT_SOFT}; }}
+QPushButton#moodChip {{ background: {ACCENT_SOFT}; color: {ACCENT}; border: none;
+    border-radius: 11px; padding: 2px 10px; min-height: 0; font-size: {FS_XS}px; }}
+QPushButton#moodChip:hover {{ background: {ACCENT}; color: {ON_ACCENT}; }}
+QLabel#overline {{ font-size: 11px; font-weight: 600; color: {TEXT_2}; letter-spacing: 1.4px; }}
+QFrame#recordTile {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 10px; }}
 QFrame#setupCard {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 14px; }}
 QFrame#setupCard QLabel {{ background: transparent; }}
 QPushButton#choiceCard {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 12px;

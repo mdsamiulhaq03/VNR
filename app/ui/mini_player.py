@@ -145,7 +145,8 @@ class MiniPlayer(QWidget):
         info.addWidget(self.text)
         nrow = QHBoxLayout()                     # "Paused: the game isn't in front  Resume"
         nrow.setSpacing(8)
-        self.note = label("", "footnote")
+        self.note = label("", "statusLine")
+        self.note.setProperty("tone", "warn")
         nrow.addWidget(self.note)
         self.b_resume = button("Resume", kind="link", tip="Read on anyway",
                                slot=lambda: self._fire("resume"))
@@ -209,6 +210,11 @@ class MiniPlayer(QWidget):
         if busy is not None:
             self.av.set_busy(busy)
             self.av.setToolTip("Making this voice (first time only)" if busy else "")
+            if busy != getattr(self, "_making", False):
+                self._making = busy                  # say it, not just the turning ring
+                self.text.setText(
+                    "<span style='color:%s'>Making this voice (first time only)…</span>"
+                    % theme.WARN if busy else getattr(self, "_line_html", ""))
         if speaker is not None:
             self.speaker = speaker
             real = NARRATOR if speaker == "Narrator" else speaker
@@ -247,7 +253,14 @@ class MiniPlayer(QWidget):
         b["open"].setToolTip("Open VN Reader")
         self.setToolTip("Drag to move · Right-click for more")
 
+    def set_face(self, image: str | None):
+        """The speaker's portrait in the circle (None: their initials)."""
+        self.av.set_image(image)
+
     def set_line(self, html: str, mood: str = ""):
+        self._line_html = html
+        if getattr(self, "_making", False):
+            return                                   # (shown once the voice is made)
         self.text.setText(html)
         self.mood.setText(mood)
         self.mood.setVisible(bool(mood))
@@ -317,7 +330,7 @@ class MiniPlayer(QWidget):
 
     def set_note(self, note: str):
         """Why reading is held ("Paused: the game isn't in front", "Skipping…")."""
-        self.note.setText(note)
+        self.note.setText(f"● {note}" if note else "")      # amber: reading is held
         self.note_row.setVisible(bool(note))
         self.text.setVisible(not note)
 
@@ -358,6 +371,11 @@ class MiniPlayer(QWidget):
                 a = m.addAction(text, lambda n=name: self._fire(n))
                 if name == "pause":
                     a.setEnabled(self.reading)
+                key = self.key_for({"auto": "advance"}.get(name, name))
+                if key:                                  # the hotkey, on the right
+                    from PySide6.QtGui import QKeySequence
+                    a.setShortcut(QKeySequence(key))
+                    a.setShortcutVisibleInContextMenu(True)
         m.exec(at)
 
     # ------------------------------------------------------------ paint

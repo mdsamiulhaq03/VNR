@@ -71,7 +71,7 @@ def test_now_playing_card_shows_mood_and_follows_the_player(win, app, monkeypatc
     win.cfg.character(win.game, "Zalton")
     a, b = "I didn't think you would come back here.", "Why are you still standing there?"
     win._show_and_speak("Zalton", f"{a} {b}", True, "whisper")
-    assert win.mood_pill.isVisible() and "whisper" in win.mood_pill.text()
+    assert win.mood_btn.isVisible() and "whisper" in win.mood_btn.text()     # the mood chip
     assert len(win._shown_parts) == 2
     uid = win._speaking_uid = 42
     win.queue.sentences[uid] = [a, b]

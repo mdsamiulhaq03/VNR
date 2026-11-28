@@ -147,7 +147,7 @@ def test_games_view_shows_a_game(win, app, tmp_path):
     story = [c for c in v.scroll.widget().findChildren(StatCard)
              if c.lbl_caption.text() == "STORY"]
     assert story and story[0].lbl_value.text() == "1" and story[0].lbl_unit.text() == "%"
-    assert story[0].bar is not None and abs(story[0].bar.value - 0.01) < 1e-9
+    assert story[0].ring is not None and abs(story[0].ring.value - 0.01) < 1e-9   # a ring
     assert any("1,000 lines with one character" in t for t in texts)
     out = v._export(g, str(tmp_path / "h.csv"))
     csv_text = open(out, encoding="utf-8-sig").read()

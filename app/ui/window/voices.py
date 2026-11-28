@@ -734,6 +734,29 @@ class VoicesMixin:
             return
         card.set_voice_status(st)
         card.avatar.set_busy(st == "making" if busy is None else busy)
+        try:                                          # which mood voices are made
+            design = self.cfg.design(self.game, name)
+            bank = self.cfg.settings.vs_voice_bank
+            making = getattr(self.bank, "_making", set())
+            states = {}
+            for m in card.mood_chips:
+                key = self.bank._variant_key(design, m)
+                states[m] = True if (bank.get(key) or {}).get("id") else (
+                    "making" if key in making else False)
+            card.set_mood_states(states)
+        except Exception:
+            pass
+        if hasattr(self, "history"):                  # their last line this session
+            for it in reversed(self.history.line_items()):
+                sp, text = it.data(0x0100)
+                if sp == name:
+                    card.set_last_line(text)
+                    break
+
+    def _preview_mood(self, name: str, mood: str):
+        """Cast card mood chip: the sample line in that mood."""
+        prefix = next((p for p, m in self.MOOD_DEMO if m == mood), "")
+        self._speak(name, prefix + self.MOOD_SAMPLE)
 
     def _cast_voice_menu(self, name: str, pos):
         """The Read panel's voice dropdown: every voice by category, the current one
