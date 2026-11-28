@@ -79,6 +79,7 @@ class NewCharacterPopup(QWidget):
     def _clear(self):
         if self._body is not None:
             self._lay.removeWidget(self._body)
+            self._body.hide()               # gone now (deleteLater only frees it later)
             self._body.deleteLater()
             self._body = None
 
