@@ -430,8 +430,25 @@ class ChatHead(QWidget):
         held = self.reading and (self.paused or getattr(self, "_note", ""))
         dot = theme.WARN if held else (
             theme.OK if self.reading else theme.TEXT_3)
-        d = 14
+        d = 16
         r = QRectF(pad + s - d + 1, pad + s - d + 1, d, d)
         p.setPen(QPen(QColor(theme.BG), 2.5))
         p.setBrush(QColor(dot))
         p.drawEllipse(r)
+        # ...and a shape in it, so the state never rests on colour alone:
+        # ▶ reading, ❚❚ paused, ■ stopped.
+        c = r.center()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.BG))
+        if held:
+            p.drawRect(QRectF(c.x() - 3, c.y() - 3, 2, 6))
+            p.drawRect(QRectF(c.x() + 1, c.y() - 3, 2, 6))
+        elif self.reading:
+            tri = QPainterPath()
+            tri.moveTo(c.x() - 2, c.y() - 3.5)
+            tri.lineTo(c.x() + 3.5, c.y())
+            tri.lineTo(c.x() - 2, c.y() + 3.5)
+            tri.closeSubpath()
+            p.drawPath(tri)
+        else:
+            p.drawRect(QRectF(c.x() - 2.5, c.y() - 2.5, 5, 5))

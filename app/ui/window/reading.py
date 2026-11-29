@@ -171,6 +171,8 @@ class ReadingMixin:
             return
         extra = extra if isinstance(extra, dict) else {}
         name = (who or "").strip()
+        if not self._hook_line_is_ours(extra, name, text):
+            return
         applog.log("hook", f"{line_id}: {name or '-'} | {applog.short(text, 70)!r}")
         if self.cfg.game_info(self.game).get("hook_name_ocr"):
             # the user's choice for this game: the name box on screen decides the speaker
@@ -185,6 +187,60 @@ class ReadingMixin:
             return
         self._learn_script_line(name, text, line_id)
         self._speak_hook_line(name, text, line_id, extra)
+
+    def _hook_game(self, extra: dict) -> str | None:
+        """The game a hook line came from: a known game's name, "" for a game VN Reader
+        doesn't know, None when the line doesn't say (a very old hook). Every hooked
+        game sends to the same port, so this decides where its speakers are filed."""
+        import os
+        from ...game_scripts.detect import game_root
+        d, gname = (extra.get("dir") or "").strip(), (extra.get("game") or "").strip()
+        if not d and not gname:
+            return None
+        games = self.cfg.settings.games
+        order = [self.game] + [g for g in games if g != self.game]
+        if d:
+            want = os.path.normcase(os.path.normpath(d))
+            for g in order:
+                path = (games.get(g) or {}).get("path") or ""
+                if not path:
+                    continue
+                for cand in (path, str(game_root(path))):
+                    if os.path.normcase(os.path.normpath(cand)) == want:
+                        return g
+        if gname:
+            low = gname.lower()
+            for g in order:
+                i = games.get(g) or {}
+                if (i.get("renpy_name") or "").lower() == low or g.lower() == low:
+                    return g
+        return ""
+
+    def _hook_line_is_ours(self, extra: dict, name: str, text: str) -> bool:
+        """True when the line belongs to the open game. A line from another known game
+        switches to that game first (its cast stays its own); one from a game VN Reader
+        doesn't know is never filed under the open game."""
+        g = self._hook_game(extra)
+        if g is None or g == self.game:
+            return True
+        if g == "":
+            info = self.cfg.settings.games.get(self.game) or {}
+            if not info.get("path") and not info.get("renpy_name"):
+                return True                    # the open game has no folder to tell by
+            who = (extra.get("game") or "").strip() or "another game"
+            applog.log("hook", f"ignored (from {who}, not {self.game}): {name or '-'} | "
+                               f"{applog.short(text, 60)!r}")
+            if getattr(self, "_hook_unknown_told", "") != who:
+                self._hook_unknown_told = who
+                self._status_msg(f"Lines from {who} aren't read into {self.game}: add "
+                                 f"{who} in Games (choose its folder) to read it", 8000)
+            return False
+        applog.log("hook", f"lines from {g}: switched to {g} (was {self.game})")
+        self._switch_game(g)
+        if self.game != g or not self.ocr.running:
+            return False
+        self._set_status(f"Switched to {g}: its game is the one sending lines")
+        return True
 
     def _learn_script_line(self, who: str, text: str, line_id: str):
         """Remember what the game showed for names and [variables] its script leaves
@@ -437,7 +493,7 @@ class ReadingMixin:
 
     def _popup_info(self, name: str) -> dict:
         from ..characters_view import portrait_file
-        rec = self.cfg.character(self.game, name)
+        rec = self.cfg.characters(self.game).get(name) or {}    # (a look-up: adds no one)
         return {"rec": rec, "voice": self._voice_label(name), "portrait": portrait_file(rec)}
 
     def _popup_voice(self, name: str):
@@ -597,12 +653,29 @@ class ReadingMixin:
         if src == "hook":
             self.st_src.set("Text: game hook" + (" (live)" if live else " (waiting)"),
                             theme.OK if live else theme.WARN)
+            pill = ("● Game hook" if live else "Game hook: waiting for the game",
+                    "ok" if live else "warn",
+                    "Lines come straight from the game" if live else
+                    "The hook is installed: start or restart the game")
         elif live and src == "auto":
             self.st_src.set("Text: game (live)", theme.OK)
+            pill = ("● Game hook", "ok", "Lines come straight from the game")
         elif self._matcher is not None and self._matcher_game == self.game and src != "ocr":
             self.st_src.set("Text: script + OCR", theme.TEXT_2)
+            pill = ("Screen + script", "", "The screen is read (OCR); the game's script "
+                                           "fixes OCR mistakes and names")
         else:
             self.st_src.set("Text: OCR", theme.TEXT_3)
+            pill = ("Screen (OCR)", "", "The dialogue is read from the screen")
+        p = getattr(self, "src_pill", None)
+        if p is not None:
+            text, tone, tip = pill
+            if p.text() != text or p.property("tone") != tone:
+                p.setText(text)
+                p.setProperty("tone", tone)
+                p.style().unpolish(p)
+                p.style().polish(p)
+            p.setToolTip(tip)
 
     def _learn_from(self, name: str, text: str, info):
         """Word memory (made-up words seen in 3 lines are protected) and the dialogue

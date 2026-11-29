@@ -150,6 +150,8 @@ class GameSwitcher(QFrame):
         self.search = SearchField("Find a game…")
         self.search.textChanged.connect(self._filter)
         lay.addWidget(self.search)
+        # (the order is by when they were last played: say so)
+        lay.addWidget(label("RECENTLY PLAYED", "statLabel"))
 
         self.rows: list[_GameRow] = []
         box = QWidget()

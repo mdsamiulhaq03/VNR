@@ -233,7 +233,7 @@ class HistoryView(QWidget):
         self.quotes.customContextMenuRequested.connect(self._quote_menu)
         self.quotes_empty = EmptyState("sparkles", "No quotes yet",
                                        "Right-click a line (or press the Menu key) and "
-                                       "choose Bookmark ⭐ to keep it here.")
+                                       "choose Bookmark (★) to keep it here.")
         self.stack.addWidget(self.quotes)
         self.stack.addWidget(self.quotes_empty)
         self._bookmarks: list[dict] = []
@@ -251,11 +251,11 @@ class HistoryView(QWidget):
         self.b_marked.setProperty("round", True)
         self.b_marked.setProperty("tone", "warn")
         self.chip_row.addWidget(self.b_marked)
+        self.b_marked.hide()             # (the header's "All lines | Quotes" switches now)
         self.chip_row.addStretch(1)
         self.b_from_here = button("Play from here", "play", tip="Hear the selected line and "
                                   "every line after it", slot=self.play_from_here)
-        self.b_from_here.setObjectName("lightButton")
-        self.b_from_here.setIcon(theme.icon("play", "BG", 14))
+        self.b_from_here.setEnabled(False)          # (until there's a line to play)
         self._chips: dict[str, QPushButton] = {}
         self._said: dict[str, int] = {}
         lay.addWidget(chips)
@@ -295,8 +295,14 @@ class HistoryView(QWidget):
         self.bt_quotes.hide()
         b_more = icon_button("ellipsis", "Play all, copy, clear")
         b_more.clicked.connect(lambda: self._toolbar_menu(b_more))
-        header.add(self.search, button("Export", "", tip="Export the lines shown to a text "
-                                       "file…", slot=self._export), b_more)
+        # All lines | Quotes: a view switch where it can be seen (was a lone chip)
+        from .components import SegmentedControl
+        self.view_seg = SegmentedControl([("all", "All lines"), ("quotes", "Quotes")], "all")
+        self.view_seg.setAccessibleName("Show")
+        self.view_seg.changed.connect(lambda k: self.bt_quotes.setChecked(k == "quotes"))
+        self.b_export = button("Export", "", tip="Export the lines shown to a text file…",
+                               slot=self._export)
+        header.add(self.view_seg, self.search, self.b_export, b_more)
         self._header = header
         self._update_subtitle()
 
@@ -308,8 +314,16 @@ class HistoryView(QWidget):
             return
         n = self.list.count() - self._headers
         parts = [self.game_name] if self.game_name else []
-        parts.append(f"{n:,} line{'s' if n != 1 else ''}")
+        if getattr(self, "bt_quotes", None) is not None and self.bt_quotes.isChecked():
+            q = self.quotes.count()
+            parts.append(f"{q:,} quote{'s' if q != 1 else ''}")
+        else:
+            parts.append(f"{n:,} line{'s' if n != 1 else ''}")
         h.set_subtitle(" · ".join(parts))
+        # nothing to play or export yet: say so by being off
+        self.b_from_here.setEnabled(n > 0)
+        if hasattr(self, "b_export"):
+            self.b_export.setEnabled(n > 0)
 
     def _toolbar_menu(self, anchor):
         from PySide6.QtWidgets import QMenu
@@ -344,6 +358,12 @@ class HistoryView(QWidget):
             self.b_marked.blockSignals(True)
             self.b_marked.setChecked(on)
             self.b_marked.blockSignals(False)
+        seg = getattr(self, "view_seg", None)
+        if seg is not None and seg.value() != ("quotes" if on else "all"):
+            seg.blockSignals(True)
+            seg.set_value("quotes" if on else "all")
+            seg.blockSignals(False)
+        self._update_subtitle()
         if on:
             self.stack.setCurrentWidget(self.quotes if self.quotes.count()
                                         else self.quotes_empty)
@@ -580,11 +600,6 @@ class HistoryView(QWidget):
         if d:
             self.replay_requested.emit(*d)
 
-    def _replay_row(self, r: int):
-        lines = self._lines()
-        if 0 <= r < len(lines):
-            self._replay_item(lines[r])
-
     def play_from_here(self):
         """The selected line (or the first shown) and every shown line after it."""
         lines = [it for it in self._lines() if not it.isHidden()]
@@ -649,6 +664,7 @@ class HistoryView(QWidget):
         self._headers = 0
         self._new_session = True
         self.stack.setCurrentWidget(self.empty)
+        self._update_subtitle()
         if undoable and not confirmed:
             self.notify(f"History cleared ({n} lines)", lambda: self._restore(saved))
 
@@ -671,6 +687,7 @@ class HistoryView(QWidget):
         self._new_session = False
         self.stack.setCurrentWidget(self.list if self.list.count() else self.empty)
         self._apply_filter()
+        self._update_subtitle()
         self.list.scrollToBottom()
 
     # ---- filtering

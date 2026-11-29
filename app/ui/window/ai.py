@@ -7,6 +7,7 @@ runs unless Settings → AI casting is on (a profile can always be edited by han
 from __future__ import annotations
 
 import threading
+import time
 
 from ... import ai_cast, applog, llm, profiles
 from ... import presets as presets_mod
@@ -17,6 +18,7 @@ from .. import theme
 class AiMixin:
     _ai_busy = False
     _ai_gen = 0
+    _ai_progress = (0, 0)                       # done, total (while a run is going)
 
     # ------------------------------------------------------------ whole game
     def _start_ai_cast(self, force: bool = False) -> bool:
@@ -30,13 +32,22 @@ class AiMixin:
         self._ai_busy = True
         self._ai_gen += 1
         gen, game, script = self._ai_gen, self.game, self._matcher.script
+        self._ai_t0 = time.monotonic()
+        self._ai_progress = (0, 0)
         self._set_status("AI casting: reading the cast…")
+        self._show_ai_progress(0, 0, "")
+
+        def progress(done, total, label):
+            try:
+                self.bridge.ai_cast_progress.emit(gen, done, total, label or "")
+            except RuntimeError:
+                pass
 
         def work():
             payload: dict = {"gen": gen}
             try:
                 results, lines, label = ai_cast.run(self.cfg, game, script, self._speaker_tag,
-                                                    force=force)
+                                                    force=force, on_progress=progress)
                 payload.update(results=results, lines=lines, label=label)
             except llm.LlmError as e:
                 payload["error"] = f"{e}"
@@ -58,6 +69,8 @@ class AiMixin:
         if payload.get("gen") != self._ai_gen:
             return
         self._ai_busy = False
+        self._ai_progress = (0, 0)
+        self._show_ai_progress(0, 0, "", running=False)
         if game != self.game:
             return
         if payload.get("error"):
@@ -80,8 +93,49 @@ class AiMixin:
             self._set_status(msg + src)
         self._start_voice_prep()
 
+    def _on_ai_cast_progress(self, gen: int, done: int, total: int, label: str):
+        """A batch answered (UI thread): the count, and about how long is left."""
+        if gen != self._ai_gen or not self._ai_busy:
+            return
+        self._ai_progress = (done, total)
+        self._show_ai_progress(done, total, label)
+
+    def _show_ai_progress(self, done: int, total: int, label: str, running: bool = True):
+        chars = getattr(self, "chars", None)
+        if chars is not None and hasattr(chars, "set_ai_progress"):
+            chars.set_ai_progress(done, total, running)
+        console = getattr(self, "console", None)
+        if not running or not total:
+            if console is not None and hasattr(console, "set_ai_note"):
+                console.set_ai_note("AI casting · reading the cast…" if running else "")
+            return
+        text = f"AI casting: {done} of {total} characters"
+        if label:
+            text += f" · {label}"
+        left = self._ai_time_left(done, total)
+        if left:
+            text += f" · {left}"
+        self._set_status(text)
+        if console is not None and hasattr(console, "set_ai_note"):
+            console.set_ai_note(text.replace("AI casting: ", "AI casting · "))
+
+    def _ai_time_left(self, done: int, total: int) -> str:
+        """"about 3 min left", from the average time per character so far."""
+        t0 = getattr(self, "_ai_t0", None)
+        if t0 is None or done <= 0 or done >= total:
+            return ""
+        secs = (time.monotonic() - t0) / done * (total - done)
+        if secs < 60:
+            return "under a minute left"
+        return f"about {round(secs / 60)} min left"
+
     def _ai_recast_game(self):
-        """Settings → "Re-cast this game with AI": ask again (no cache)."""
+        """Cast page / Settings → "Re-cast this game with AI": ask again (no cache)."""
+        if self._ai_busy:                          # one run at a time (it's slow on the GPU)
+            done, total = self._ai_progress
+            self._toast("AI casting is already running" +
+                        (f" ({done} of {total})" if total else ""))
+            return
         if not self.cfg.settings.ai_cast:
             self._toast("Turn on “Choose voices with AI” first", color=theme.WARN)
             return

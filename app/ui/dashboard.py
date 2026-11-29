@@ -431,8 +431,9 @@ class StartSteps(QWidget):
             btn.setObjectName("ghost")
             btn.setCursor(Qt.PointingHandCursor)
             row.addWidget(mark)
-            row.addWidget(text, 1)
-            row.addWidget(btn)
+            row.addWidget(text)                     # the step's button sits right after
+            row.addWidget(btn)                      # its words, not across the card
+            row.addStretch(1)
             lay.addLayout(row)
             self.rows.append((mark, text, btn))
         self._slots = [None, None, None]
@@ -474,7 +475,6 @@ class _LineDelegate(QStyledItemDelegate):
         super().__init__(view)
         self.view = view
         self.playing: tuple | None = None
-        self.hover_row = -1
 
     def _fonts(self, option):
         body = QFont(option.font)

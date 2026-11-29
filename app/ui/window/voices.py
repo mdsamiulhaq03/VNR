@@ -637,11 +637,6 @@ class VoicesMixin:
                                 presets_mod.by_id(self.cfg.settings.presets),
                                 self.cfg.settings.accent_override)
 
-    def _ready_presets(self) -> set[str]:
-        by_id = presets_mod.by_id(self.cfg.settings.presets)
-        return {p["id"] for p in self.cfg.settings.presets
-                if self.bank.cached(self._preset_design(p["id"], by_id))}
-
     def _preset_status(self) -> dict[str, str]:
         """Every voice's state: 'ready' / 'making' / 'failed' / '' (made on first use)."""
         by_id = presets_mod.by_id(self.cfg.settings.presets)

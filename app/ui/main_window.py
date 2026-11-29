@@ -7,48 +7,40 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog,
-                               QFormLayout, QFrame,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu,
                                QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter,
                                QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from .. import presets as presets_mod
-from .. import applog, emotion, latency, name_colour, perf, text_fixes, voices, winapi
+from .. import applog, emotion, latency, perf, voices, winapi
 from ..skip_gate import SkipGate
-from ..game_scripts import detect as game_detect
 from ..game_scripts import renpy_hook
-from ..game_scripts.renpy_script import Learned, Matcher, load_folder
+from ..game_scripts.renpy_script import Learned, Matcher
 from ..playtime import PlayClock, PlayLog, fmt_duration
 from ..sources.hook_source import HookSource
 from ..audio.player import Player
 from ..config import NARRATOR, Config
 from ..hotkeys import HotkeyManager
-from ..name_split import split_name
 from ..sources import ocr_filter, preprocess
 from ..sources.capture import Capturer, CaptureSpec, frac_to_rect, rect_to_frac
-from ..sources.ocr_source import OcrOptions, OcrSource, WindowsOcr, make_ocr
-from ..speech_queue import Line, SpeechQueue
-from ..text_clean import clean, clean_name, looks_wrong, split_sentences
+from ..sources.ocr_source import OcrOptions, OcrSource, make_ocr
+from ..speech_queue import SpeechQueue
+from ..text_clean import split_sentences
 from ..tts.sapi_fallback import SapiEngine
 from ..tts.voicestudio import VoiceStudioEngine
 from ..vs_launcher import AutoStarter
-from .. import voice_prep
 from ..voice_bank import VoiceBank
 from ..voice_prep import VoicePrep
 from . import theme
-from .characters_view import CUSTOM, CharactersView
-from .components import info as info_dialog
+from .characters_view import CharactersView
 from .components import (Avatar, Banner, CollapsibleSection, ColorDot, Dialog, ElidedLabel,
-                         FlowLayout, IconLabel, Popover, SearchField, SegmentedControl, button,
-                         chip,
-                         confirm, confirm_destructive, dot_icon, hline, icon_button, label,
-                         prompt, section, set_tone, vline)
+                         Popover, SearchField, SegmentedControl, button, chip, icon_button,
+                         label, section, set_tone)
 from .dashboard import (AreaPreview, CastList, EdgeBar, StartSteps, LevelMeter, ProgressEdge, ReadingLabel,
-                        StatsLabel, Toast, Transcript, character_menu, fade_in, match_sentence,
+                        StatsLabel, Toast, Transcript, fade_in, match_sentence,
                         sentence_html, stats_chips)
 from .shell import FadeStack, GameTile, Page, Sidebar, StatusSegment, TabsAdapter, ToolRow
 from .stage import (ControlPill, DialogueBox, NameTag, SentenceWave, StageBackdrop,
@@ -58,11 +50,9 @@ from .history_view import HistoryView
 from .presets_view import PresetsView
 from .region_picker import RegionPicker
 from .screenshot_view import ScreenshotView, images_from_mime
-from .settings_view import QUALITY_STEPS, QUICK_STEPS, SettingsView
+from .settings_view import QUALITY_STEPS, SettingsView
 from .settings_view import SECTIONS as _SETTINGS_SECTIONS
 from .games_view import GamesView
-from .voice_picker import VoicePicker
-from .chat_head import ChatHead
 from .tray import Tray
 
 
@@ -90,6 +80,7 @@ class Bridge(QObject):
     prep_plan = Signal(str, object)               # game, voice_prep.plan() result
     prep_progress = Signal(int, int)              # main-cast voices made, of how many
     ai_cast_done = Signal(str, object)            # game, AI casting result (see window/ai.py)
+    ai_cast_progress = Signal(int, int, int, str)  # gen, done, total, provider label
     ai_profile = Signal(object, object, str, int)  # dialog, profile, error, lines
 
 
@@ -242,6 +233,12 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             applog.warn("app", m)
         if problems:
             QTimer.singleShot(1500, lambda: self._toast(" ".join(problems), theme.WARN))
+        # Settings → "Extra daily backup": one zip a day in another folder (another drive).
+        self._daily_timer = QTimer(self)
+        self._daily_timer.setInterval(3600 * 1000)
+        self._daily_timer.timeout.connect(self._daily_backup)
+        self._daily_timer.start()
+        QTimer.singleShot(90 * 1000, self._daily_backup)
         self.clock: PlayClock | None = None
         self._line_source = "ocr"          # where the line being handled came from
         self._line_fixed = False           # ...and whether the script corrected the OCR
@@ -259,6 +256,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.bridge.script_ready.connect(self._on_script_ready)
         self.bridge.prep_plan.connect(self._on_prep_plan)
         self.bridge.ai_cast_done.connect(self._on_ai_cast_done)
+        self.bridge.ai_cast_progress.connect(self._on_ai_cast_progress)
         self.bridge.ai_profile.connect(self._on_ai_profile)
         self.hook.start()
 
@@ -610,7 +608,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.st_vs.set("VoiceStudio…", "TEXT_3")
         self.st_vs.set_clickable(True)
         self.st_vs.clicked.connect(self._vs_menu)
-        self.pill_vs = self.st_vs          # (older code paths)
         self._vs_ok = False
 
     def _sidebar_toggled(self, compact: bool):
@@ -691,6 +688,23 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         if hasattr(self, "game_tile"):
             self.game_tile.set_dot("" if text == "Stopped" else role)
 
+    def _daily_backup(self):
+        """Today's backup zip in the extra backup folder, if one is set (off the UI
+        thread). Not after a damaged start: that day's data may be incomplete."""
+        dest = (self.cfg.settings.extra_backup_dir or "").strip()
+        if not dest or getattr(self.cfg, "untrusted", False) or                 getattr(self.playlog, "untrusted", False):
+            return
+        from .. import backup
+        self.playlog.save(force=True)
+        self.cfg.save()
+        folder = Path(self.cfg.path).parent
+
+        def work():
+            if backup.daily_copy(folder, Path(dest)) is None and                     not (Path(dest) / f"{backup.DAILY_PREFIX}"
+                                       f"{time.strftime('%Y-%m-%d')}.zip").exists():
+                applog.warn("app", f"couldn't write the daily backup to {dest}")
+        threading.Thread(target=work, name="daily-backup", daemon=True).start()
+
     def _game_tip(self):
         i = self.cb_recent.currentIndex()
         details = self.cb_recent.itemData(i, Qt.ToolTipRole) if i >= 0 else ""
@@ -715,11 +729,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         if c is None or not c.isVisible():
             return
         if getattr(self, "_hook_live", False):
-            c.set_source("● hook live", "ok")
+            c.set_source("● Game hook", "ok")
         elif getattr(self, "ocr", None) is not None and self.ocr.running:
-            c.set_source("OCR", "")
+            c.set_source("Reading · OCR", "")
         else:
-            c.set_source("stopped", "")
+            c.set_source("Stopped", "")
         c.set_timing(latency.last_marks, latency.history)
         chars = self.cfg.characters(self.game)
         c.set_up_next(list(getattr(self, "up_next", []) or []),
@@ -774,6 +788,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         want = bool(self.cfg.settings.sidebar_collapsed) or narrow
         if self.sidebar.compact != want:
             self.sidebar.set_compact(want)
+        self._fit_console(w)
         self._fit_status_keys()
         if hasattr(self, "toast") and self.toast.isVisible():
             self.toast.move(self.toast.target())
@@ -922,7 +937,12 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.btn_read_more = icon_button("ellipsis", "Speak names, areas, game setup, "
                                          "side panel")
         self.btn_read_more.clicked.connect(self._read_menu)
+        # Where the text comes from, in view while reading (the status bar says it too):
+        # game hook live / waiting, script + OCR, OCR.
+        self.src_pill = label("", "pill")
+        self.src_pill.setAccessibleName("Text source")
         page.header.add(self.btn_ocr, self.btn_transcript, self.btn_read_more)
+        page.header._groups["primary"].insertWidget(0, self.src_pill, 0, Qt.AlignVCenter)
 
         # ---- body: workspace | side panel
         self.read_split = QSplitter(Qt.Horizontal)
@@ -1123,9 +1143,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         tl.setSpacing(0)
         pill = ControlPill()
         self.control_pill = pill
-        self.btn_pause = icon_button("pause", "Pause / resume   F11", self._toggle_pause)
+        # The big button follows the state: ▶ starts reading while stopped, then it
+        # pauses / resumes the voice (_sync_big_button keeps icon and tooltip true).
+        self.btn_pause = icon_button("play", "Start reading", self._big_button)
         self.btn_pause.setObjectName("bigPlay")
-        self.btn_pause.setIcon(theme.icon("pause", "BG", 18))
+        self.btn_pause.setIcon(theme.icon("play", "BG", 18))
         b_stop = icon_button("square", "Stop speaking   F8", self.queue.stop)
         b_replay = icon_button("rotate-ccw", "Replay last line   F10", self.queue.replay)
         self.btn_mute = icon_button("volume-x" if s.muted else "volume-2", "Mute",
@@ -1163,7 +1185,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.pill_speed.setObjectName("pillChip")
         self.pill_speed.setProperty("mono", True)
         self.pill_speed.setCursor(Qt.PointingHandCursor)
-        self.pill_speed.setToolTip("Speaking speed")
+        self.pill_speed.setToolTip("Voice speed")
         self.pill_speed.clicked.connect(lambda: self._open_speed_pop(self.pill_speed))
         pill.add(self.pill_auto, self.pill_speed)
         # Now playing in the old bar: kept (hidden) for the code that updates it.
@@ -1231,14 +1253,20 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         sp.addWidget(label("Speed", "footnote"))
         sp.addSpacing(4)
         self.speed_pop = Popover(self)
-        self.speed_pop.lay.addWidget(label("Speaking speed", "footnote"))
+        self.speed_pop.lay.addWidget(label("Voice speed", "footnote"))
         prow = QHBoxLayout()
         self.sl_speed = QSlider(Qt.Horizontal, minimum=50, maximum=200, value=int(s.speed * 100))
-        self.sl_speed.setAccessibleName("Speed")
+        self.sl_speed.setAccessibleName("Voice speed")
+        self.sl_speed.setToolTip("Double-click: back to 1.00×")
         self.sl_speed.setMinimumWidth(180)
         self.sl_speed.setPageStep(5)
         self.sl_speed.valueChanged.connect(self._speed)
+        # double-click resets to normal speed (a slider has no other way back to exactly 1)
+        self.sl_speed.mouseDoubleClickEvent = lambda _e: self.sl_speed.setValue(100)
+        prow.addWidget(label("0.5×", "faint"))
         prow.addWidget(self.sl_speed, 1)
+        prow.addWidget(label("2×", "faint"))
+        prow.addSpacing(12)                       # (the current value, apart from the scale)
         self.lbl_speed = QLabel(f"{s.speed:.2f}×")
         self.lbl_speed.setObjectName("number")
         self.lbl_speed.setFixedWidth(44)
@@ -1453,8 +1481,30 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         on = not self.inspector.isVisible()
         self.inspector.setVisible(on)
         self.btn_inspector.setChecked(on)
-        self.cfg.settings.inspector_open = on
-        self.cfg.save()
+        if self.width() >= self.NARROW_CONSOLE:     # a narrow window's Ctrl+I is for now
+            self.cfg.settings.inspector_open = on
+            self.cfg.save()
+        else:
+            self._console_peek = on
+
+    NARROW_CONSOLE = 1100     # below this the stage keeps the room; Ctrl+I still shows it
+
+    def _fit_console(self, w: int):
+        """Narrow windows: the console folds away so the dialogue keeps its width (the
+        saved choice is untouched, and it comes back when the window is wide again)."""
+        if not hasattr(self, "inspector"):
+            return
+        narrow = w < self.NARROW_CONSOLE
+        if narrow == getattr(self, "_console_narrow", None):
+            return
+        self._console_narrow = narrow
+        self._console_peek = False
+        on = bool(self.cfg.settings.inspector_open) and not narrow
+        if self.inspector.isVisible() != on:
+            self.inspector.setVisible(on)
+            if hasattr(self, "btn_inspector"):
+                self.btn_inspector.setChecked(on)
+        self.inspector.setMaximumWidth(320 if not narrow else 300)
 
     def _inspector_moved(self, *_):
         if self.inspector.isVisible():
@@ -1542,7 +1592,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         from .components import AreasPreview
         self.setup_preview = AreasPreview()
         av.addWidget(self.setup_preview)
-        av.addWidget(button("Auto-detect", "scan-text", "primary",
+        av.addWidget(button("Auto-detect", "scan-text", "",       # (Done is the primary)
                             "Minimizes this window, waits 3 s, then finds the name and the "
                             "dialogue in the game by itself",
                             lambda: (d.accept(), self._auto_detect_areas())))
@@ -1563,7 +1613,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         d.content.addLayout(two)
         d.add_button("Done", "primary")
         self.setup_dlg = d
-        self.setup_card = d                 # (older code paths)
 
     def _open_setup(self):
         self._refresh_windows()
@@ -1763,6 +1812,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         # No name tag on the box's edge yet: the steps start below the edge.
         self._card_lay.setContentsMargins(20, DialogueBox.TAG_OVERLAP + 16 if first else 0,
                                           24, 16)
+        # Three short steps don't need the stage's full width.
+        self.now_card.setMaximumWidth(600 if first else 16777215)
         self.start_steps.setVisible(first)
         if not first:
             return
@@ -1779,8 +1830,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             (areas, "Game hook connected: no areas needed" if hook else
              f"Mark the name and dialogue in the game ({areas_key})",
              "Mark areas", self._pick_areas_sequence),
-            (self.ocr.running, f"Start reading ({toggle_key})", "Start reading",
-             self._toggle_ocr),
+            # (no button here: "Start reading" in the header is the page's one primary)
+            (self.ocr.running, f"Press Start reading ({toggle_key})", "", None),
         ])
 
     def _update_checklist(self):
@@ -1793,9 +1844,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         ok = lambda b: f"<span style='color:{theme.OK}'>✓</span>" if b else \
             f"<span style='color:{theme.TEXT_3}'>○</span>"
         win = bool(self.cfg.settings.target_window)
+        # chosen is not the same as there: "(not running)" in the list must not get a ✓
+        live = win and bool(getattr(self, "_hwnd", 0))
         key = self.cfg.settings.hotkeys.get("areas", "F6") or "the crosshair button"
         rows = [(vs, "VoiceStudio", "" if vs else "offline, Windows voices are used"),
-                (win, "Game window", "" if win else "optional, the whole screen is read"),
+                (live, "Game window", "" if live else
+                 "not running: start the game" if win else
+                 "optional, the whole screen is read"),
                 (bool(spec.text), "Dialogue area", "" if spec.text else f"press {key} in the game"),
                 (bool(spec.name), "Name area", "" if spec.name else "optional")]
         html = "<br>".join(
@@ -1814,7 +1869,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
                 if key in ("vs", "window"):
                     rule.setText("ready" if b else h)
                     rule.setToolTip(rule.text())
-            self.btn_setup_guide.setVisible(not all(b for b, _t, _h in rows))
+            # (the guide is for setting up: a game that's set up but closed doesn't need it)
+            self.btn_setup_guide.setVisible(not all((vs, win, bool(spec.text),
+                                                     bool(spec.name))))
         if hasattr(self, "lbl_setup_areas"):
             self.lbl_setup_areas.setText(html)
         if hasattr(self, "st_ocr"):
@@ -2078,6 +2135,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         if self.btn_ocr.property("tone") != ("danger" if running else ""):
             set_tone(self.btn_ocr, "danger" if running else "")
         self.btn_ocr.setIcon(theme.icon("square" if running else "play", "ON_ACCENT", 15))
+        self._sync_big_button()
         self._update_reading_state()
         if hasattr(self, "tray"):
             self.tray.update_state()
@@ -2210,7 +2268,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
 
     def _voice_label(self, name: str, game: str | None = None) -> str:
         game = game or self.game
-        rec = self.cfg.character(game, name)
+        rec = self.cfg.characters(game).get(name or NARRATOR) or {}   # (a look-up: adds no one)
         ov = rec.get("voice_override", "")
         if ov.startswith("sapi:"):
             return "Windows voice"
@@ -2355,6 +2413,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.read_stack.setCurrentIndex(1 if which == "shot" else 0)
 
     def _read_tab_shown(self, i: int):
+        if hasattr(self.stage_bg, "set_plain"):
+            self.stage_bg.set_plain(i == 1)
         if i == 1:                                # the Screenshot tab opened
             self.shots.refresh_game()
             self._warm_shot_engine()
@@ -2784,11 +2844,34 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             if self.player.paused:
                 self.clock.tick(time.time(), False)
             self._update_timer(self.clock.counting and not self.player.paused)
-        self.btn_pause.setIcon(theme.icon("play" if self.player.paused else "pause",
-                                          "BG", 18))
+        self._sync_big_button()
         if hasattr(self, "tray"):
             self.tray.update_state()
         self._update_chat_head()
+
+    def _big_button(self):
+        """The transport's big button: start reading when stopped, else pause / resume."""
+        if not self.ocr.running:
+            self._toggle_ocr()
+        else:
+            self._toggle_pause()
+
+    def _sync_big_button(self):
+        """▶ while stopped or paused, II while reading: the icon never contradicts the
+        state, and the tooltip says what a click does."""
+        if not hasattr(self, "btn_pause"):
+            return
+        keys = self.cfg.settings.hotkeys
+        if not self.ocr.running:
+            ic, tip = "play", "Start reading" + (f"   {keys['toggle']}" if keys.get("toggle")
+                                                  else "")
+        elif self.player.paused:
+            ic, tip = "play", "Resume" + (f"   {keys['pause']}" if keys.get("pause") else "")
+        else:
+            ic, tip = "pause", "Pause" + (f"   {keys['pause']}" if keys.get("pause") else "")
+        self.btn_pause.setIcon(theme.icon(ic, "BG", 18))
+        self.btn_pause.setToolTip(tip)
+        self.btn_pause.setAccessibleName(tip.split("   ")[0])
 
     def _stop_voice(self):
         self._mood_demo.clear()
@@ -3208,13 +3291,17 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         out = []
         reading = self.ocr.running
         emo = self.cfg.emotion_on(self.game)
+        hk = self.cfg.settings.hotkeys           # (every action shows its own key)
         acts = [
             ("Stop reading" if reading else "Start reading", self._toggle_ocr, "circle-play",
-             "Ctrl+Enter", "ocr begin"),
-            ("Replay the last line", self.queue.replay, "rotate-ccw", "", "again"),
-            ("Stop the voice", self._stop_voice, "square", "", "silence"),
-            ("Pause / resume the voice", self._toggle_pause, "pause", "", ""),
-            ("Auto-advance on / off", self._toggle_auto, "play", "", "hands-free"),
+             hk.get("toggle") or "Ctrl+Enter", "ocr begin"),
+            ("Replay the last line", self.queue.replay, "rotate-ccw", hk.get("replay", ""),
+             "again"),
+            ("Stop the voice", self._stop_voice, "square", hk.get("stop", ""), "silence"),
+            ("Pause / resume the voice", self._toggle_pause, "pause", hk.get("pause", ""),
+             ""),
+            ("Auto-advance on / off", self._toggle_auto, "chevrons-right",
+             hk.get("advance", ""), "hands-free"),
             ("Turn emotion off" if emo else "Turn emotion on", self._toggle_emotion,
              "sparkles", "", "toggle emotion mood neutral"),
             ("Re-assign voices", lambda: self._reassign_all(), "dices", "",
@@ -3224,7 +3311,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
              "hide sidebar inspector"),
             ("Mini player on / off", self._toggle_mini_player, "picture-in-picture-2",
              "Ctrl+Shift+M", "floating overlay"),
-            ("Pick name + dialogue areas", self._pick_areas_sequence, "crosshair", "F6", ""),
+            ("Pick name + dialogue areas", self._pick_areas_sequence, "crosshair",
+             hk.get("areas", ""), ""),
             ("Transcript", lambda: (self.tabs.setCurrentWidget(self.read_body),
                                     self._toggle_transcript()), "list", "Ctrl+T",
              "lines so far search"),
@@ -3390,8 +3478,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         """Start a fresh VN Reader, then quit this one (after restoring a backup)."""
         import sys
         args = [sys.executable] + ([] if getattr(sys, "frozen", False) else sys.argv)
+        from ..single_instance import RESTART_ENV
+        env = {**os.environ, RESTART_ENV: "1"}     # waits for this copy to close
         try:
-            subprocess.Popen(args, close_fds=True)
+            subprocess.Popen(args, close_fds=True, env=env)
         except OSError as e:
             self._toast(f"Restart VN Reader to use the restored data ({e})")
             return

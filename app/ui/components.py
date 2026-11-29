@@ -1,8 +1,8 @@
 """Reusable building blocks of the VN Reader design system."""
 from __future__ import annotations
 
-from PySide6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt,
-                            QTimer, Signal)
+from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QRectF,
+                            QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
                                QLabel, QLayout, QLineEdit, QMenu, QPushButton, QSizePolicy,
@@ -13,12 +13,6 @@ from ..config import NARRATOR
 
 
 # ------------------------------------------------------------------ basics
-def hline() -> QFrame:
-    f = QFrame()
-    f.setObjectName("hline")
-    return f
-
-
 def vline() -> QFrame:
     f = QFrame()
     f.setObjectName("vline")
@@ -61,8 +55,14 @@ class IconLabel(QLabel):
         self.update()
 
     def paintEvent(self, _e):
+        super().paintEvent(_e)                  # (a styled background, e.g. emptyIcon)
         p = QPainter(self)
-        p.drawPixmap(self.rect(), theme.pixmap(self._name, self._color, self._size))
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        # at its own size, centred: a box made bigger (EmptyState's 72 px tile) must
+        # not stretch a 30 px glyph into a blurry, blocky one
+        s = min(self._size, self.width(), self.height())
+        r = QRect((self.width() - s) // 2, (self.height() - s) // 2, s, s)
+        p.drawPixmap(r, theme.pixmap(self._name, self._color, self._size))
 
 
 class ColorDot(QLabel):
@@ -132,7 +132,8 @@ def button(text: str = "", icon: str = "", kind: str = "", tip: str = "",
         col = {"primary": "ON_ACCENT", "danger": "DANGER", "ghost": "ACCENT",
                "dangerSolid": "#FFFFFF"}.get(kind, "TEXT")
         b.setIcon(theme.icon(icon, col, 16))
-        b.setIconSize(QSize(15, 15))
+        # with text: 6 px of the icon's box is a gap before the words (Fusion's own is ~2)
+        b.setIconSize(QSize(21 if text else 15, 15))
     if tip:
         b.setToolTip(tip)
     b.setCheckable(checkable)
@@ -160,10 +161,6 @@ def icon_button(icon: str, tip: str = "", slot=None, checkable: bool = False,
     if slot:
         b.clicked.connect(slot)
     return b
-
-
-def set_button_icon(b: QPushButton, icon: str, primary: bool = False):
-    b.setIcon(theme.icon(icon, "ON_ACCENT" if primary else "TEXT", 16))
 
 
 class SegmentedControl(QWidget):
@@ -264,6 +261,7 @@ class EmptyState(QWidget):
         h = label(hint, "muted", wrap=True)
         h.setAlignment(Qt.AlignCenter)
         h.setMaximumWidth(440)
+        h.setMinimumWidth(320)      # (a centred wrapped label shrinks to ~200 px otherwise)
         lay.addWidget(ic, 0, Qt.AlignHCenter)
         lay.addSpacing(4)
         for w in (t, h):
@@ -567,6 +565,7 @@ class Dialog(QDialog):
 
     def showEvent(self, e):
         super().showEvent(e)
+        QTimer.singleShot(0, lambda: theme._first_focus(self))   # never on Cancel
         ms = theme.motion(200)
         if ms:
             self.setWindowOpacity(0.0)
@@ -579,6 +578,14 @@ class Dialog(QDialog):
 
     def mousePressEvent(self, e):
         super().mousePressEvent(e)
+
+    def event(self, e):
+        # Qt hands the first focus out when the window is activated (after showEvent):
+        # check again then, so the dialog never opens with a ring on Cancel.
+        if e.type() == QEvent.WindowActivate and not getattr(self, "_focus_done", False):
+            self._focus_done = True
+            QTimer.singleShot(0, lambda: theme._first_focus(self))
+        return super().event(e)
 
     def add_button(self, text: str, kind: str = "", accept: bool = True) -> QPushButton:
         b = button(text, kind=kind)
@@ -647,10 +654,6 @@ class ElidedLabel(QLabel):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._elide()
-
-    def _pad(self) -> int:
-        """Horizontal frame + stylesheet padding around the text."""
-        return max(0, self.width() - self.contentsRect().width())
 
     def _elide(self):
         fm = self.fontMetrics()
@@ -997,7 +1000,7 @@ class CollapsibleSection(QWidget):
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(6)
         self.btn = QPushButton(title)
-        self.btn.setObjectName("link")
+        self.btn.setObjectName("disclosure")      # a heading, not an accent link
         self.btn.setCursor(Qt.PointingHandCursor)
         self.btn.setAccessibleName(f"{title}: show or hide")
         f = self.btn.font()
@@ -1246,10 +1249,11 @@ class StatCard(QFrame):
         row = QHBoxLayout()
         row.setSpacing(4)
         self.lbl_value = label(value, "statValue")
-        row.addWidget(self.lbl_value, 0, Qt.AlignBottom)
+        # baseline, not bottom: "1 day" with 30 px and 13 px type shares one baseline
+        row.addWidget(self.lbl_value, 0, Qt.AlignBaseline)
         self.lbl_unit = label(unit, "statUnit")
         self.lbl_unit.setVisible(bool(unit))
-        row.addWidget(self.lbl_unit, 0, Qt.AlignBottom)
+        row.addWidget(self.lbl_unit, 0, Qt.AlignBaseline)
         row.addStretch(1)
         lay.addLayout(row)
         cr = QHBoxLayout()                          # the chip, under the number

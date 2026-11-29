@@ -17,7 +17,7 @@ from PySide6.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QGuiAp
                            QPainter, QPainterPath, QPixmap, QRadialGradient)
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog,
                                QFileIconProvider, QFrame, QGridLayout, QHBoxLayout,
-                               QHeaderView, QLabel, QListWidget, QListWidgetItem, QMenu,
+                               QHeaderView, QListWidget, QListWidgetItem, QMenu,
                                QPlainTextEdit, QPushButton, QScrollArea, QTableWidget,
                                QTableWidgetItem, QToolTip, QVBoxLayout, QWidget)
 
@@ -26,7 +26,7 @@ from ..config import NARRATOR
 from ..game_scripts import renpy_hook
 from ..game_scripts.detect import ENGINE_LABEL
 from ..playtime import (PlayLog, current_streak, fmt_duration, lines_per_hour,
-                        milestone_states, milestones)
+                        milestone_states)
 from . import theme
 from .components import (Banner, ElidedLabel, EmptyState, FlowLayout, GridFlow,
                          SegmentedControl, StatCard, button, chip, icon_button, label,
@@ -135,6 +135,12 @@ class DayBars(QWidget):
                             theme.TEXT_3 if future else theme.TEXT_2))
             p.drawText(QRectF(r.left() - 8, self.height() - self.LABEL_H, r.width() + 16,
                               self.LABEL_H), Qt.AlignHCenter | Qt.AlignBottom, text)
+        # The scale: what a full-height bar means (a 4-minute day otherwise looks huge).
+        top = self.top or max((s for _, s in self.days), default=0)
+        if top > 0:
+            p.setPen(QColor(theme.TEXT_3))
+            p.drawText(QRectF(0, 0, 120, 14), Qt.AlignLeft | Qt.AlignTop,
+                       f"max {fmt_duration(top, short=True)}")
 
     def mouseMoveEvent(self, e):
         for i, r in self._bar_rects():
@@ -183,6 +189,9 @@ class PlayTimeHistory(QWidget):
             self.cb_month.addItem(date(y, m, 1).strftime("%B %Y"), f"{y:04d}-{m:02d}")
         self.cb_month.currentIndexChanged.connect(self._month_picked)
         head.addWidget(self.cb_month)
+        # On the board the month calendar beside the chart picks the month (a click on a
+        # day moves the chart there): one date control too many. Kept for its state.
+        self.cb_month.hide()
         self.b_prev = icon_button("chevron-left", "Earlier 10 days (Left arrow)",
                                   slot=lambda: self.step(-1))
         self.lbl_range = label("", "muted")
@@ -1014,6 +1023,10 @@ class CastSection(QWidget):
                                " who haven't spoken yet")
         self.spoken.setChecked(bool(state["spoken"]))
         self.spoken.clicked.connect(self._set_spoken)
+        sep = QFrame()                       # sort (one of) | a filter: not the same kind
+        sep.setObjectName("vline")
+        sep.setFixedHeight(18)
+        chips.addWidget(sep)
         chips.addWidget(self.spoken)
 
         self.body = QVBoxLayout()
@@ -1032,9 +1045,11 @@ class CastSection(QWidget):
                 av.setToolTip(f"{n}: not met yet")
                 foot.addWidget(av)
             foot.addSpacing(6)
-            more = (" · voices made ahead" if getattr(cfg.settings, "prepare_ahead", False)
+            more = (" (voices ready)" if getattr(cfg.settings, "prepare_ahead", False)
                     else "")
-            foot.addWidget(label(f"{len(self.unmet)} not met yet{more}", "footnote"))
+            k = len(self.unmet)
+            foot.addWidget(label(f"{k} character{'s' if k != 1 else ''} not met yet{more}",
+                                 "footnote"))
         foot.addStretch(1)
         self.b_all = button("", kind="link", slot=self._toggle_all)
         foot.addWidget(self.b_all)
@@ -1229,12 +1244,16 @@ class GameBanner(QWidget):
 
     H = 156
 
-    def __init__(self, art: str | None):
+    LOGO_H = 96            # px: the game's logo, top right
+
+    def __init__(self, art: str | None, logo: str | None = None):
         super().__init__()
         self.setObjectName("gameBanner")
         self.setFixedHeight(self.H)
         pm = QPixmap(art) if art else QPixmap()
         self._art = None if pm.isNull() else pm
+        lp = QPixmap(logo) if logo else QPixmap()
+        self._logo = None if lp.isNull() else lp
         self.lay = QHBoxLayout(self)
         self.lay.setContentsMargins(28, 0, 28, 18)
         self.lay.setSpacing(10)
@@ -1268,6 +1287,14 @@ class GameBanner(QWidget):
         g.setColorAt(0, top)
         g.setColorAt(1, bot)
         p.fillRect(r, g)
+        if self._logo is not None:            # the game's own logo, top right
+            lg = self._logo
+            h = min(self.LOGO_H, r.height() - 36)
+            w = lg.width() * h / max(1, lg.height())
+            if w > r.width() * 0.42:
+                w = r.width() * 0.42
+                h = lg.height() * w / max(1, lg.width())
+            p.drawPixmap(QRectF(r.width() - 28 - w, 16, w, h), lg, QRectF(lg.rect()))
 
 
 class MonthCalendar(QWidget):
@@ -1378,9 +1405,15 @@ class _CalendarGrid(QWidget):
             else:
                 c = QColor(accent)
                 c.setAlphaF((0.3, 0.55, 0.8, 1.0)[lv - 1])
-            p.setPen(Qt.NoPen)
+            # empty and future days get an outline: in the light theme their fill is
+            # barely different from the card
+            p.setPen(QColor(theme.BORDER_HOVER) if lv == 0 or day > today else Qt.NoPen)
             p.setBrush(c)
-            p.drawRoundedRect(r, 4, 4)
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
+            if cell >= 14:                               # the day number
+                p.setPen(QColor(theme.ON_ACCENT if lv >= 3 and day <= today
+                                else theme.TEXT_2 if day <= today else theme.TEXT_3))
+                p.drawText(r, Qt.AlignCenter, str(day.day))
             if day == today:
                 p.setPen(QColor(theme.TEXT))
                 p.setBrush(Qt.NoBrush)
@@ -1440,6 +1473,7 @@ class GamesView(QWidget):
     rename_requested = Signal(str)
     merge_requested = Signal(str)             # fold this game into another one
     cover_ready = Signal(str)                 # (from a worker) this game's cover was made
+    vndb_found = Signal(str, object)          # (from a worker) game, VNDB results or error
     preview_requested = Signal(str, str)      # game, character: hear a sample line
     add_requested = Signal()                  # add a game (pick its folder)
 
@@ -1533,6 +1567,7 @@ class GamesView(QWidget):
         self._base = Path(cfg.path).parent          # covers live next to settings.json
         self._cover_tried: set[str] = set()
         self.cover_ready.connect(self._on_cover)
+        self.vndb_found.connect(self._on_vndb_found)
 
     # ---------------------------------------------------------- data
     def game_names(self, include_hidden: bool = False) -> list[str]:
@@ -1617,9 +1652,13 @@ class GamesView(QWidget):
             last = self._last_played(n)
             hidden = self.log.game(n).get("hidden")
             script = int(self.log.game(n).get("script_lines") or 0)
-            first = (f"{100 * self.log.seen_count(n) / script:.0f}%" if script else
-                     fmt_duration(self.log.total_seconds(n), short=True))
-            sub = f"{first}  ·  {_when(last)}"
+            secs = self.log.total_seconds(n)
+            if not last and not secs:
+                sub = "Not played yet"          # (not "0%" for some, "0 m" for others)
+            else:
+                first = (f"{100 * self.log.seen_count(n) / script:.0f}% read" if script
+                         else fmt_duration(secs, short=True) + " played")
+                sub = f"{first}  ·  {_when(last)}"
             if self.missing(n):
                 sub += "  ·  folder missing"
             it = QListWidgetItem()
@@ -1656,14 +1695,24 @@ class GamesView(QWidget):
             self.show_game(item.data(Qt.UserRole))
 
     def _make_cover(self, g: str):
-        """Make the game's cover from its folder in the background (once per run)."""
-        folder = self._info(g).get("path") or ""
-        if g in self._cover_tried or not folder:
+        """Make the game's cover and logo from its folder in the background (once per
+        run); a game with no art of its own is looked up on VNDB (Settings -> Data)."""
+        info = dict(self._info(g))
+        folder = info.get("path") or ""
+        if g in self._cover_tried:
             return
         self._cover_tried.add(g)
+        online = bool(getattr(self.cfg.settings, "vndb_covers", True))
+        if not folder and not online:
+            return
 
         def work():
-            if covers.make(self._base, g, folder) is not None:
+            had = covers.cached(self._base, g), covers.cached_logo(self._base, g)
+            got = covers.make(self._base, g, folder) if folder else None
+            if got is None and online and covers.cached(self._base, g) is None:
+                got = covers.vndb_auto(self._base, g, info)
+            now = covers.cached(self._base, g), covers.cached_logo(self._base, g)
+            if now != had or got is not None:
                 try:
                     self.cover_ready.emit(g)
                 except RuntimeError:              # the page closed meanwhile
@@ -1675,6 +1724,84 @@ class GamesView(QWidget):
         got = covers.cached(self._base, g)
         if row is not None and got:
             row.set_cover(str(got))
+        if g == self.current and self.isVisible():
+            self.show_game(g)                     # the banner: new art / logo
+
+    # ---------------------------------------------------------- cover from VNDB
+    def _find_cover_online(self, g: str):
+        """More menu -> Find cover online: search VNDB, then the user picks the entry."""
+        info = dict(self._info(g))
+        self._say(f"Looking up {g} on VNDB…")
+
+        def work():
+            try:
+                got, _sure = covers.vndb_search(covers.search_names(g, info))
+                payload = {"results": got}
+            except Exception as e:
+                payload = {"error": str(e)}
+            try:
+                self.vndb_found.emit(g, payload)
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, name="vndb", daemon=True).start()
+
+    def _say(self, msg: str):
+        w = self.window()
+        for name in ("_status_msg", "_set_status"):
+            f = getattr(w, name, None)
+            if callable(f):
+                f(msg)
+                return
+
+    def _on_vndb_found(self, g: str, payload: dict):
+        from PySide6.QtWidgets import QDialog, QListWidget
+        from .components import Dialog
+        from .components import info as info_dialog
+        if payload.get("error"):
+            info_dialog(self, "VNDB didn't answer",
+                        f"Couldn't reach vndb.org: {payload['error']}")
+            return
+        got = payload.get("results") or []
+        if not got:
+            info_dialog(self, "Not on VNDB",
+                        f"VNDB has no game called “{g}”. Rename the game to its full "
+                        "title and try again.")
+            return
+        d = Dialog(self, "Which one is it?", f"VNDB entries for “{g}”. The chosen one's "
+                   "cover is used (and remembered for this game).", "image")
+        lst = QListWidget()
+        lst.setAccessibleName("VNDB entries")
+        for e in got[:8]:
+            it = QListWidgetItem(covers.describe(e))
+            it.setData(Qt.UserRole, e)
+            lst.addItem(it)
+        lst.setCurrentRow(0)
+        lst.setMinimumHeight(150)
+        d.content.addWidget(lst)
+        d.add_button("Cancel", accept=False)
+        b = d.add_button("Use this cover", "primary")
+        b.setDefault(True)
+        lst.itemDoubleClicked.connect(lambda _i: d.accept())
+        if d.exec() != QDialog.Accepted or lst.currentItem() is None:
+            return
+        entry = lst.currentItem().data(Qt.UserRole)
+        self.cfg.game_info(g)["vndb_id"] = entry.get("id", "")
+        self.cfg.save()
+        self._say(f"Getting {g}'s cover from VNDB…")
+
+        def work():
+            try:
+                ok = covers.vndb_save(self._base, g, entry) is not None
+            except Exception as e:
+                from .. import applog
+                applog.log("games", f"{g}: couldn't download the VNDB cover ({e})")
+                ok = False
+            if ok:
+                try:
+                    self.cover_ready.emit(g)
+                except RuntimeError:
+                    pass
+        threading.Thread(target=work, name="vndb", daemon=True).start()
 
     # ---------------------------------------------------------- page
     def show_game(self, g: str):
@@ -1697,7 +1824,10 @@ class GamesView(QWidget):
 
         # ---- banner: the cover art, chips, the title and the actions on it
         art = covers.cached(self._base, g)
-        banner = GameBanner(str(art) if art else None)
+        logo = covers.cached_logo(self._base, g)
+        banner = GameBanner(str(art) if art else None, str(logo) if logo else None)
+        if art is None or not covers.logo_checked(self._base, g):
+            self._make_cover(g)
         tv = QVBoxLayout()
         tv.setSpacing(6)
         chips = QHBoxLayout()
@@ -1806,7 +1936,7 @@ class GamesView(QWidget):
                      tip="Time counted while reading with the game in front"),
             StatCard("book-open", "Lines read", f"{lines:,}",
                      foot=f"{speed:,.0f} lines per hour" if speed
-                     else "Reading speed: not yet"),
+                     else "Reading speed: needs more reading"),
             StatCard("zap", "Streak", str(streak), f"day{'s' if streak != 1 else ''}",
                      chip="Read today" if today_played else "", chip_tone="ok",
                      foot=f"Best: {rec['streak']} day{'s' if rec['streak'] != 1 else ''}"
@@ -2041,6 +2171,10 @@ class GamesView(QWidget):
         if info.get("path"):
             m.addAction(theme.icon("copy", "TEXT_2"), "Copy the folder path",
                         lambda: QGuiApplication.clipboard().setText(info["path"]))
+        fa = m.addAction(theme.icon("image", "TEXT_2"), "Find cover online (VNDB)…",
+                         lambda: self._find_cover_online(g))
+        fa.setToolTip("Look the game up on vndb.org and use its cover (only the game's "
+                      "name is sent)")
         m.addSeparator()
         a = m.addAction(theme.icon("folder-open", "TEXT_2"),
                         "Change game folder (new version)…" if info.get("path")

@@ -15,12 +15,13 @@ import sys
 import tempfile
 from functools import lru_cache
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import (QByteArray, QEvent, QObject, QRect, QRectF, QSize, Qt, QTimer,
+                            Signal)
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QIconEngine, QPainter,
                            QPalette, QPixmap)
-from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox,
-                               QApplication, QComboBox, QProxyStyle, QScrollBar,
-                               QStyleFactory, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QAbstractScrollArea, QAbstractSlider,
+                               QAbstractSpinBox, QApplication, QComboBox, QDialog,
+                               QProxyStyle, QScrollBar, QStyleFactory, QWidget)
 
 # ---------------------------------------------------------------- palettes
 # AB 1 "Stage + Console" (design canvas): a dusk-violet dark with one pink accent.
@@ -33,12 +34,13 @@ PALETTES: dict[str, dict[str, str]] = {
     "light": {
         "BG": "#F6F4FA", "BG_2": "#FAF9FC", "PANEL": "#FFFFFF", "ELEVATED": "#F1EEF6",
         "CARD": "#FFFFFF", "HOVER": "#EBE7F2", "BORDER": "#E4E0EC", "BORDER_HOVER": "#CFC9DA",
+        "BORDER_STRONG": "#8E86A2",          # controls: 3.4:1 on panel, 3.2:1 on bg
         "TEXT": "#17131F", "TEXT_2": "#5B5470", "TEXT_3": "#635C76",   # 4.5:1+ on every surface
         "ACCENT": "#C2185B", "ACCENT_HOVER": "#AD1457", "ACCENT_PRESSED": "#9C1350",
         "ACCENT_SOFT": "rgba(194, 24, 91, 0.10)", "ON_ACCENT": "#FFFFFF",
         "OK": "#15803D", "WARN": "#B45309", "DANGER": "#DC2626",
         "DANGER_SOFT": "rgba(220, 38, 38, 0.08)",
-        "FEMALE": "#C2185B", "MALE": "#0369A1", "UNKNOWN": "#8A8499",
+        "FEMALE": "#C2185B", "MALE": "#0369A1", "UNKNOWN": "#77708A",
         "NAME": "#0284C7", "DIALOGUE": "#C2185B",
         "SIDEBAR": "#FFFFFF", "GLASS": "rgba(255, 255, 255, 0.95)",
         "SHADOW": "rgba(23, 19, 31, 0.14)", "SCRIM": "rgba(23, 19, 31, 0.28)",
@@ -47,12 +49,13 @@ PALETTES: dict[str, dict[str, str]] = {
     "dark": {
         "BG": "#0B0A12", "BG_2": "#0F0D17", "PANEL": "#13101C", "ELEVATED": "#1A1626",
         "CARD": "#1A1626", "HOVER": "#241F33", "BORDER": "#2A2537", "BORDER_HOVER": "#3E3650",
+        "BORDER_STRONG": "#6E6684",          # controls: 3.3:1 on card, 3.6:1 on bg
         "TEXT": "#F4F1FA", "TEXT_2": "#B8B2C8", "TEXT_3": "#A39CB5",   # 4.5:1+ on every surface
         "ACCENT": "#F472B6", "ACCENT_HOVER": "#F9A8D4", "ACCENT_PRESSED": "#EC4899",
         "ACCENT_SOFT": "rgba(244, 114, 182, 0.18)", "ON_ACCENT": "#1A0B14",
         "OK": "#22C55E", "WARN": "#F59E0B", "DANGER": "#EF4444",
         "DANGER_SOFT": "rgba(239, 68, 68, 0.14)",
-        "FEMALE": "#F472B6", "MALE": "#7DD3FC", "UNKNOWN": "#6E6782",
+        "FEMALE": "#F472B6", "MALE": "#7DD3FC", "UNKNOWN": "#8F88A6",
         "NAME": "#7DD3FC", "DIALOGUE": "#F472B6",
         "SIDEBAR": "#0B0A12", "GLASS": "rgba(20, 17, 29, 0.96)",
         "SHADOW": "rgba(0, 0, 0, 0.55)", "SCRIM": "rgba(6, 5, 10, 0.55)",
@@ -70,12 +73,11 @@ MODE = "dark"              # the theme in use ("light" / "dark")
 
 # Tokens (filled by _set_tokens; dark until apply() runs).
 BG = BG_2 = PANEL = ELEVATED = CARD = HOVER = BORDER = BORDER_HOVER = SCROLL = SCROLL_HOVER = ""
+BORDER_STRONG = ""
 TEXT = TEXT_2 = TEXT_3 = ACCENT = ACCENT_HOVER = ACCENT_PRESSED = ACCENT_SOFT = ON_ACCENT = ""
 OK = WARN = DANGER = DANGER_SOFT = FEMALE = MALE = UNKNOWN = NAME = DIALOGUE = ""
 SIDEBAR = GLASS = SHADOW = SCRIM = SELECTION = ""
 WHITE = "#FFFFFF"
-# Back-compat names used around the UI.
-SURFACE = SURFACE_2 = MUTED = ACCENT_2 = BADGE = ""
 
 SANS = "Inter"
 HEAD = "Outfit"     # headings (page titles, names, big numbers)
@@ -87,7 +89,6 @@ RADIUS_POP = 14     # menus, popovers
 # Type scale (px) and spacing grid (8 px; 4 px only inside controls).
 FS_XS, FS_SM, FS_BASE, FS_MD, FS_LG, FS_XL = 12, 13, 14, 16, 20, 24
 FS_READ = 21        # the line being read
-SPACE = 8
 HEADER_H = 56       # every page header
 
 
@@ -116,7 +117,7 @@ def set_prefs(accent: str | None = None, read_px: int | None = None,
               density: str | None = None, reduce_motion: bool | None = None,
               follow_windows_motion: bool = False) -> None:
     """Apply Appearance preferences (call restyle() afterwards in a running app).
-    accent: '#RRGGBB' or '' for the default blue."""
+    accent: '#RRGGBB' or '' for the theme's own accent (pink)."""
     global FS_READ, DENSITY, _reduced, _motion_pref
     if accent is not None:
         for mode, pal in PALETTES.items():
@@ -159,19 +160,14 @@ def restyle() -> None:
 
 
 def _set_tokens(mode: str) -> None:
-    global MODE, SURFACE, SURFACE_2, MUTED, ACCENT_2, BADGE
+    global MODE
     MODE = mode if mode in PALETTES else "dark"
     g = globals()
     for k, v in PALETTES[MODE].items():
         g[k] = v
-    SURFACE, SURFACE_2, MUTED, ACCENT_2, BADGE = PANEL, ELEVATED, TEXT_2, ACCENT, BG
 
 
 _set_tokens("dark")
-
-
-def is_dark() -> bool:
-    return MODE == "dark"
 
 
 def role_of(color: str) -> str:
@@ -204,10 +200,6 @@ def avatar_color(name: str) -> str:
 
 def gender_color(g: str) -> str:
     return {"female": FEMALE, "male": MALE}.get(g, UNKNOWN)
-
-
-def gender_icon(g: str) -> str:
-    return {"female": "♀", "male": "♂"}.get(g, "?")
 
 
 def char_colour(rec: dict | None) -> str:
@@ -381,10 +373,23 @@ class _RoleIcon(QIconEngine):
                        self.size, 1.75)
 
     def paint(self, painter: QPainter, rect: QRect, mode, state):
-        painter.drawPixmap(rect, self._pm(mode))
+        side = min(rect.width(), rect.height())     # a wide rect: the glyph sits left,
+        painter.drawPixmap(QRect(rect.x(), rect.y() + (rect.height() - side) // 2,
+                                 side, side), self._pm(mode))   # the rest is a gap
 
     def pixmap(self, size: QSize, mode, state) -> QPixmap:
         pm = self._pm(mode)
+        if size.width() > size.height() > 0:        # icon + gap (button(): icon, then text)
+            dpr = pm.devicePixelRatio()
+            out = QPixmap(int(size.width() * dpr), int(size.height() * dpr))
+            out.fill(Qt.transparent)
+            out.setDevicePixelRatio(dpr)
+            p = QPainter(out)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawPixmap(QRectF(0, 0, size.height(), size.height()), pm,
+                         QRectF(pm.rect()))
+            p.end()
+            return out
         if size.width() and pm.width() != int(size.width() * pm.devicePixelRatio()):
             return pm.scaled(size * pm.devicePixelRatio(), Qt.KeepAspectRatio,
                              Qt.SmoothTransformation)
@@ -407,10 +412,10 @@ def icon(name: str, color: str = "TEXT", size: int = 16, active: str | None = No
 
 # Small images the stylesheet needs (switch knobs, chevrons): one set per theme.
 def _qss_images() -> dict[str, str]:
-    d = os.path.join(tempfile.gettempdir(), f"vnreader_theme_v10_{MODE}")
+    d = os.path.join(tempfile.gettempdir(), f"vnreader_theme_v11_{MODE}")
     os.makedirs(d, exist_ok=True)
     knob = "#FFFFFF"
-    off_track = "#E9E9EB" if MODE == "light" else "#39393D"
+    off_track = BORDER_STRONG           # 3:1+ against the card (WCAG 1.4.11)
     files = {
         "sw_off": f'<svg xmlns="http://www.w3.org/2000/svg" width="38" height="22">'
                   f'<rect x="0" y="0" width="38" height="22" rx="11" fill="{off_track}"/>'
@@ -471,6 +476,9 @@ def build_qss() -> str:
     nav_pad = "5px 10px" if compact else "7px 10px"
     warn_soft = "rgba(217, 119, 6, 0.10)" if light else "rgba(245, 158, 11, 0.12)"
     hero_tint = mix(CARD, ACCENT, 0.06 if light else 0.11)   # the line card's glow
+    # Disabled text: clearly fainter than muted text (TEXT_3 alone looked enabled).
+    # (WCAG exempts disabled controls from the contrast minimum.)
+    dis = mix(TEXT_3, CARD, 0.45)
     return f"""
 * {{ font-family: "{SANS}"; font-size: {FS_SM}px; color: {TEXT}; outline: none; }}
 QMainWindow, QDialog {{ background: {BG}; }}
@@ -527,7 +535,7 @@ QLabel#brand {{ font-family: "{HEAD}"; font-size: {FS_BASE}px; font-weight: 600;
 QLabel#speaker {{ font-family: "{HEAD}"; font-size: {FS_MD}px; font-weight: 600; letter-spacing: -0.1px; }}
 QLabel#dialogue {{ font-size: {FS_LG}px; color: {TEXT}; }}
 QLabel#transcript {{ color: {TEXT_2}; }}
-QLabel#kbd {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT};
+QLabel#kbd {{ font-size: {FS_XS}px; font-weight: 500; color: {TEXT};
               background: {ELEVATED}; border: 1px solid {BORDER}; border-bottom-width: 2px;
               border-radius: 5px; padding: 1px 6px; }}
 QLabel#badge, QLabel#pill {{ font-size: {FS_XS}px; font-weight: 500; color: {TEXT_2};
@@ -555,17 +563,17 @@ QPushButton, QToolButton {{ background: {CARD}; color: {TEXT}; border: 1px solid
     border-radius: {RADIUS}px; padding: {btn_pad}; min-height: 18px; font-weight: 500; }}
 QPushButton:hover, QToolButton:hover {{ background: {HOVER}; border-color: {BORDER_HOVER}; }}
 QPushButton:pressed, QToolButton:pressed {{ background: {HOVER}; }}
-QPushButton:disabled, QToolButton:disabled {{ color: {TEXT_3}; background: {CARD};
+QPushButton:disabled, QToolButton:disabled {{ color: {dis}; background: {CARD};
     border-color: {BORDER}; }}
-QPushButton:focus, QToolButton:focus {{ border: 1px solid {ACCENT}; }}
+QPushButton:focus, QToolButton:focus {{ border: 1px solid {TEXT}; }}
 QPushButton:checked, QToolButton:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT};
     color: {ACCENT}; }}
 QPushButton#primary {{ background: {ACCENT}; color: {ON_ACCENT}; border: 1px solid {ACCENT};
     font-weight: 600; }}
 QPushButton#primary:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT_HOVER}; }}
 QPushButton#primary:pressed {{ background: {ACCENT_PRESSED}; border-color: {ACCENT_PRESSED}; }}
-QPushButton#primary:disabled {{ background: {ELEVATED}; color: {TEXT_3}; border-color: {ELEVATED}; }}
-QPushButton#primary:focus {{ border: 1px solid {ACCENT_PRESSED}; }}
+QPushButton#primary:disabled {{ background: {ELEVATED}; color: {dis}; border-color: {ELEVATED}; }}
+QPushButton#primary:focus {{ border: 1px solid {TEXT}; }}
 QPushButton#primary[tone="danger"] {{ background: {DANGER}; border-color: {DANGER}; }}
 QPushButton#primary[tone="danger"]:hover {{ background: {DANGER}; border-color: {TEXT_3}; }}
 QPushButton#danger {{ background: transparent; color: {DANGER}; border: 1px solid transparent; }}
@@ -578,13 +586,13 @@ QPushButton#ghost, QToolButton#ghost {{ background: transparent; border: 1px sol
     color: {ACCENT}; }}
 QPushButton#ghost:hover, QToolButton#ghost:hover {{ background: {ACCENT_SOFT}; }}
 QPushButton#ghost:checked, QToolButton#ghost:checked {{ background: {ACCENT_SOFT}; }}
-QPushButton#ghost:focus {{ border: 1px solid {ACCENT}; }}
+QPushButton#ghost:focus {{ border: 1px solid {TEXT}; }}
 QPushButton#icon, QToolButton#icon {{ background: transparent; border: 1px solid transparent;
     padding: 4px; min-width: 18px; border-radius: 8px; }}
 QPushButton#icon:hover, QToolButton#icon:hover {{ background: {HOVER}; }}
 QPushButton#icon:pressed, QToolButton#icon:pressed {{ background: {BORDER}; }}
 QPushButton#icon:checked, QToolButton#icon:checked {{ background: {ACCENT_SOFT}; }}
-QPushButton#icon:focus {{ border: 1px solid {ACCENT}; }}
+QPushButton#icon:focus {{ border: 1px solid {TEXT}; }}
 QPushButton#iconDanger {{ background: transparent; border: 1px solid transparent; padding: 4px;
     min-width: 18px; border-radius: 8px; }}
 QPushButton#iconDanger:hover {{ background: {DANGER_SOFT}; }}
@@ -592,22 +600,25 @@ QPushButton#iconDanger:focus {{ border: 1px solid {DANGER}; }}
 QPushButton#seg {{ background: transparent; border: 1px solid transparent; border-radius: 7px;
     padding: 4px 12px; color: {TEXT_2}; font-weight: 500; }}
 QPushButton#seg:hover {{ color: {TEXT}; }}
-QPushButton#seg:checked {{ background: {seg_on}; color: {TEXT}; border: 1px solid {BORDER}; }}
+QPushButton#seg:checked {{ background: {seg_on}; color: {TEXT}; border: 1px solid {BORDER_STRONG};
+    font-weight: 600; }}
 QWidget#segmented {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: {RADIUS}px; }}
 QPushButton#nav {{ background: transparent; border: none; border-left: 3px solid transparent;
     border-radius: 8px; text-align: left; padding: {nav_pad}; color: {TEXT_2}; font-weight: 500; }}
 QPushButton#nav:hover {{ background: {HOVER}; color: {TEXT}; }}
 QPushButton#nav:checked {{ background: {ACCENT_SOFT}; color: {TEXT}; font-weight: 600;
     border-left: 3px solid {ACCENT}; border-top-left-radius: 2px; border-bottom-left-radius: 2px; }}
-QPushButton#nav:focus {{ background: {HOVER}; }}
+QPushButton#nav:focus {{ background: {HOVER}; color: {TEXT}; }}
 QPushButton#rail {{ background: transparent; border: none; border-radius: 12px; padding: 0;
     min-height: 40px; max-height: 40px; min-width: 40px; max-width: 40px; }}
 QPushButton#rail:hover {{ background: {HOVER}; }}
 QPushButton#rail:checked {{ background: {ACCENT_SOFT}; }}
-QPushButton#rail:focus {{ border: 1px solid {ACCENT}; }}
+QPushButton#rail:focus {{ border: 1px solid {TEXT}; }}
 QPushButton#gameRow {{ background: transparent; border: none; border-radius: 10px;
     padding: 0; text-align: left; min-height: 40px; }}
 QPushButton#gameRow:hover, QPushButton#gameRow:focus {{ background: {HOVER}; }}
+QPushButton#seg:focus, QPushButton#chipBtn:focus, QPushButton#moodBox:focus,
+QPushButton#pillChip:focus, QPushButton#link:focus {{ border: 1px solid {TEXT}; }}
 QPushButton#roundPrimary {{ background: {ACCENT}; border: none; border-radius: 18px; padding: 0;
     min-height: 36px; max-height: 36px; min-width: 36px; max-width: 36px; }}
 QPushButton#roundPrimary:hover {{ background: {ACCENT_HOVER}; }}
@@ -628,15 +639,15 @@ QPushButton#statusPill:hover {{ border-color: {BORDER_HOVER}; color: {TEXT}; }}
 
 /* ---- inputs ---- */
 QLineEdit, QComboBox, QKeySequenceEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
-    background: {CARD}; border: 1px solid {BORDER}; border-radius: {RADIUS}px;
+    background: {CARD}; border: 1px solid {BORDER_STRONG}; border-radius: {RADIUS}px;
     padding: {in_pad}; selection-background-color: {SELECTION}; selection-color: {TEXT};
     min-height: 18px; }}
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QTextEdit:hover,
-QPlainTextEdit:hover {{ border-color: {BORDER_HOVER}; }}
+QPlainTextEdit:hover {{ border-color: {TEXT_2}; }}
 QLineEdit:focus, QComboBox:focus, QTextEdit:focus, QPlainTextEdit:focus, QKeySequenceEdit:focus,
 QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {ACCENT}; }}
 QLineEdit[invalid="true"], QComboBox[invalid="true"] {{ border: 1px solid {DANGER}; }}
-QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{ color: {TEXT_3};
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{ color: {dis};
     background: {ELEVATED}; border-color: {ELEVATED}; }}
 QComboBox::drop-down {{ border: none; width: 26px; }}
 QComboBox::down-arrow {{ image: url({im['chevron']}); width: 12px; height: 12px; }}
@@ -652,8 +663,8 @@ QCheckBox::indicator {{ width: 38px; height: 22px; image: url({im['sw_off']}); }
 QCheckBox::indicator:checked {{ image: url({im['sw_on']}); }}
 QCheckBox::indicator:disabled {{ image: url({im['sw_off_dis']}); }}
 QCheckBox::indicator:checked:disabled {{ image: url({im['sw_on_dis']}); }}
-QCheckBox:disabled {{ color: {TEXT_3}; }}
-QCheckBox:focus {{ color: {ACCENT}; }}
+QCheckBox:disabled {{ color: {dis}; }}
+QCheckBox:focus {{ color: {TEXT}; text-decoration: underline; }}
 QRadioButton {{ spacing: 8px; }}
 QRadioButton::indicator {{ width: 16px; height: 16px; image: url({im['radio_off']}); }}
 QRadioButton::indicator:checked {{ image: url({im['radio_on']}); }}
@@ -663,6 +674,8 @@ QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: {WHITE}; width: 16px; height: 16px; margin: -6px 0;
     border-radius: 8px; border: 1px solid {BORDER_HOVER}; }}
 QSlider::handle:horizontal:hover {{ border-color: {ACCENT}; }}
+QSlider::sub-page:horizontal:disabled {{ background: {BORDER_HOVER}; }}
+QSlider::handle:horizontal:disabled {{ background: {HOVER}; border-color: {BORDER}; }}
 
 /* ---- lists & tables ---- */
 QListWidget, QListView, QTableWidget, QTableView, QTreeWidget {{ background: {CARD};
@@ -744,7 +757,7 @@ QWidget#stage, QWidget#stageLayer {{ background: transparent; }}
 QFrame#dialogueBox {{ background: transparent; border: none; }}
 QFrame#dialogueBox QLabel#dialogue {{ font-size: {FS_READ + 1}px; }}
 QWidget#voiceConsole {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 18px; }}
-QLabel#consoleKey {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT_2}; }}
+QLabel#consoleKey {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
 QLabel#consoleVal {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT}; }}
 QLabel#consoleVal[tone="ok"] {{ color: {OK}; }}
 QLabel#consoleVal[tone="warn"] {{ color: {WARN}; }}
@@ -784,13 +797,13 @@ QLabel#navTitle {{ font-family: "{HEAD}"; font-size: {FS_XL}px; font-weight: 700
     color: {TEXT}; background: transparent; }}
 QLabel#choiceTitle {{ font-size: {FS_XS}px; font-weight: 600; color: {TEXT};
     background: transparent; }}
-QLabel#choiceSub {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT_2};
+QLabel#choiceSub {{ font-size: {FS_XS}px; color: {TEXT_2};
     background: transparent; }}
 QLabel#vsTile {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 9px; }}
 QLabel#vsTile[tone="ok"] {{ border-color: {OK}; }}
 QLabel#vsTile[tone="danger"] {{ border-color: {DANGER}; }}
 QLabel#vsTile[tone="warn"] {{ border-color: {WARN}; }}
-QFrame#testCard {{ background: {ACCENT_SOFT}; border: 1px solid {ACCENT}; border-radius: 16px; }}
+QFrame#testCard {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 16px; }}
 QFrame#testCard QLabel {{ background: transparent; }}
 QPushButton#roundLight {{ background: {TEXT}; border: none; border-radius: 20px;
     min-height: 40px; max-height: 40px; padding: 0; }}
@@ -804,11 +817,17 @@ QFrame#voiceRow QLabel {{ background: transparent; }}
 QPushButton#moodBox {{ background: transparent; border: 1px solid {BORDER}; border-radius: 8px;
     padding: 6px 4px; color: {TEXT_2}; min-height: 18px; }}
 QPushButton#moodBox:hover {{ border-color: {BORDER_HOVER}; color: {TEXT}; }}
-QPushButton#moodBox[state="ok"] {{ border-color: {OK}; color: {OK}; }}
+/* a made mood clip: a ✓ in its text and a tooltip, not a colour (green means status
+   elsewhere, and on the Voices page the mood grid's colour means "selected") */
+QPushButton#moodBox[state="ok"] {{ color: {TEXT}; }}
 QPushButton#moodBox[state="warn"] {{ border-color: {WARN}; color: {WARN}; }}
-QPushButton#valueLink {{ background: transparent; border: none; padding: 2px 0;
-    font-family: "{MONO}"; color: {TEXT}; }}
-QPushButton#valueLink:hover {{ color: {ACCENT}; }}
+QPushButton#valueLink {{ background: {CARD}; border: 1px solid {BORDER_STRONG};
+    border-radius: 8px; padding: 4px 10px; color: {TEXT}; text-align: left; }}
+QPushButton#valueLink:hover {{ border-color: {TEXT_2}; }}
+QPushButton#disclosure {{ background: transparent; border: none; color: {TEXT}; padding: 2px 0;
+    text-align: left; font-weight: 600; }}
+QPushButton#disclosure:hover {{ color: {ACCENT}; }}
+QPushButton#disclosure:focus {{ text-decoration: underline; }}
 QWidget#segmented[pills="true"] {{ background: transparent; border: none; }}
 QWidget#segmented[pills="true"] QPushButton#seg {{ border: 1px solid {BORDER}; border-radius: 12px;
     padding: 3px 11px; font-size: {FS_XS}px; color: {TEXT_2}; }}
@@ -863,9 +882,15 @@ QWidget#navPane {{ background: {PANEL}; border: none; border-right: 1px solid {B
 QWidget#listPane {{ background: {BG}; border: none; }}
 QListWidget#tileGrid {{ background: transparent; border: none; padding: 4px; }}
 QListWidget#tileGrid::item {{ border-radius: 16px; padding: 0; background: transparent; }}
-QListWidget#tileGrid::item:selected {{ background: {ACCENT_SOFT}; }}
+QListWidget#tileGrid::item:selected {{ background: transparent; }}
 QFrame#voiceTile {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 14px; }}
-QFrame#voiceTile:hover {{ border-color: {ACCENT}; }}
+QFrame#voiceTile:hover {{ border-color: {BORDER_HOVER}; }}
+QFrame#voiceTile[selected="true"] {{ border: 2px solid {ACCENT}; }}
+QPushButton#roundSoft {{ background: {ACCENT_SOFT}; border: 1px solid transparent;
+    border-radius: 18px; padding: 0; min-height: 36px; max-height: 36px; min-width: 36px;
+    max-width: 36px; }}
+QPushButton#roundSoft:hover {{ border-color: {ACCENT}; }}
+QPushButton#roundSoft:focus {{ border-color: {TEXT}; }}
 QLabel#usedBy {{ font-size: {FS_XS}px; color: {OK}; }}
 QScrollArea#drawer {{ background: {PANEL}; border-left: 1px solid {BORDER}; }}
 QScrollArea#drawer > QWidget > QWidget {{ background: {PANEL}; }}
@@ -876,6 +901,8 @@ QScrollArea#clear > QWidget > QLabel#stickyHead {{ background: {PANEL}; color: {
     font-size: {FS_XS}px; font-weight: 600; padding: 0 2px; border-bottom: 1px solid {BORDER}; }}
 QFrame#card[selected="true"] {{ border: 1.5px solid {ACCENT}; background: {ACCENT_SOFT}; }}
 QFrame#card[current="true"] {{ border: 1px solid {ACCENT}; }}
+QListWidget#paletteList {{ background: transparent; border: none; padding: 0; }}
+QListWidget#paletteList::item {{ min-height: 34px; }}
 QListWidget#plainList, QListWidget#transcriptList {{ background: transparent; border: none;
     padding: 0; }}
 QListWidget#transcriptList {{ padding: 0 16px; }}
@@ -900,6 +927,9 @@ QPushButton#castVoice {{ background: transparent; border: none; padding: 0; text
 QPushButton#castVoice:hover, QPushButton#castVoice:focus {{ color: {TEXT}; }}
 QWidget#hookRow {{ background: {CARD}; border: 1px solid {BORDER};
     border-radius: {RADIUS}px; }}
+QScrollArea#imageWell, QLabel#imageWell {{ border: 1px solid {BORDER_STRONG};
+    border-radius: 8px; background: {BG_2}; }}
+QTextEdit#readOnlyText {{ background: {ELEVATED}; }}
 QFrame#sheetCard {{ background: {PANEL}; border: 1px solid {BORDER_HOVER};
     border-radius: {RADIUS_SHEET}px; }}
 """
@@ -985,11 +1015,34 @@ class NoWheelChanges(QObject):
             if w is not None:
                 QApplication.sendEvent(w.verticalScrollBar(), event)
             return True                      # never let the control itself change
+        if t == QEvent.Show and isinstance(obj, QDialog):
+            QTimer.singleShot(0, lambda d=obj: _first_focus(d))
         if t == QEvent.Show and isinstance(obj, QWidget) and _has_title_bar(obj) \
                 and obj.property("_vnr_bar") != MODE:
             obj.setProperty("_vnr_bar", MODE)
             style_title_bar(obj)
         return False
+
+
+def _first_focus(d) -> None:
+    """A dialog that opened with the focus on a button (Cancel, Rename…) would show a
+    focus ring there, which reads as "this is the action": move it to the first text
+    field, else to the dialog itself (Enter still presses its default button)."""
+    try:
+        if not d.isVisible():
+            return
+        f = d.focusWidget()
+    except RuntimeError:                       # (closed already)
+        return
+    if not isinstance(f, QAbstractButton):
+        return
+    from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QTextEdit
+    for w in d.findChildren(QWidget):
+        if isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit)) and w.isVisible() \
+                and w.isEnabled() and not getattr(w, "isReadOnly", lambda: False)():
+            w.setFocus(Qt.OtherFocusReason)
+            return
+    d.setFocus(Qt.OtherFocusReason)
 
 
 def _has_title_bar(w: QWidget) -> bool:
@@ -1024,6 +1077,17 @@ class _Style(QProxyStyle):
         r = super().polish(arg)
         if isinstance(arg, QWidget) and _guarded(arg):
             arg.installEventFilter(self._guard)      # installed once (Qt never doubles it)
+        # Buttons take focus from Tab only: a mouse click doesn't leave a focus ring on
+        # them (Qt has no :focus-visible), the keyboard still reaches every one.
+        if isinstance(arg, QAbstractButton) and arg.focusPolicy() == Qt.StrongFocus:
+            arg.setFocusPolicy(Qt.TabFocus)
+        # Number boxes: the stylesheet's padding doesn't reach their inner line edit, so
+        # "24 MB" sat on the border. Give the text the same 8 px as other fields.
+        if isinstance(arg, QAbstractSpinBox):
+            from PySide6.QtWidgets import QLineEdit
+            ed = arg.findChild(QLineEdit)
+            if ed is not None and ed.textMargins().left() < 6:
+                ed.setTextMargins(6, 0, 0, 0)
         return r
 
 

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineE
                                QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import theme
-from .components import (Avatar, ElidedLabel, EmptyState, Skeleton, button, chip, label,
+from .components import (Avatar, ElidedLabel, Skeleton, button, chip, label,
                          section)
 from .settings_view import pil_to_pixmap
 
@@ -187,8 +187,11 @@ class ScreenshotView(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 16, 24, 16)
         lay.setSpacing(16)
-        self.game_chip = chip("", tip="Characters, voices and word memory of this game are "
-                                      "used. Click to read as another game.")
+        # A standard 32 px button (was a small chip): "Game: Eden ⌄".
+        self.game_chip = button("", "chevron-down",
+                                tip="Characters, voices and word memory of this game are "
+                                    "used. Click to read as another game.")
+        self.game_chip.setLayoutDirection(Qt.RightToLeft)      # the chevron after the name
         self.game_chip.clicked.connect(lambda: self.game_chip_clicked.emit(
             self.game_chip.mapToGlobal(self.game_chip.rect().bottomLeft())))
 
@@ -313,7 +316,9 @@ class ScreenshotView(QWidget):
         self.b_new.setVisible(False)
 
     def refresh_game(self):
-        self.game_chip.setText(f"as {self.game_getter()}  ▾")
+        game = self.game_getter()
+        self.game_chip.setText(f"Game: {game}")
+        self.game_chip.setAccessibleName(f"Read as game: {game}")
 
     # ---- states
     def show_start(self):

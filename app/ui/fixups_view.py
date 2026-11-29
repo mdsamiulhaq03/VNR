@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QHeaderView,
                                QLineEdit, QRadioButton, QScrollArea, QSplitter,
                                QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
@@ -66,7 +66,7 @@ class FixupsView(QWidget):
         self.stack = QStackedWidget()
         self.empty = EmptyState("replace", "No rules yet",
                                 "For example, Eldoria → El-dor-ia makes the voice say a "
-                                "made-up name right.", "Add rule", self._focus_new)
+                                "made-up name right. Type one in the row below.")
         self.stack.addWidget(self.empty)
         self.table = QTableWidget(0, len(COLS))
         self.table.setHorizontalHeaderLabels(COLS)
@@ -170,6 +170,7 @@ class FixupsView(QWidget):
         sc.setWidget(self.words_box)
         self.lbl_no_words = label("No game words yet. Add the names and places of this game "
                                   "so OCR never “corrects” them.", "muted", wrap=True)
+        self.lbl_no_words.setAlignment(Qt.AlignLeft | Qt.AlignTop)    # (not floating mid-box)
         bl.addWidget(self.lbl_no_words)
         bl.addWidget(sc, 1)
         self.words_scroll = sc
@@ -187,20 +188,29 @@ class FixupsView(QWidget):
         self.reload()
 
     def install_toolbar(self, header):
-        header.add(button("Add rule", "plus", "primary", "Type a new rule in the row under "
-                          "the table", slot=self._focus_new),
-                   self.scope,
+        # (No "Add rule" here: the row under the table is where a rule is typed, and the
+        # empty state points at it. The rarer actions, and the destructive one, are in ⋯.)
+        self.bt_copy = icon_button("ellipsis", "Import, export, copy or clear rules")
+        self.bt_copy.clicked.connect(lambda: self._more_menu(self.bt_copy))
+        header.add(self.scope,
                    button("From selection", "text-cursor-input", "ghost",
                           "Select a word in the line on the Read page, then click this: a "
                           "rule for that word is added, ready to edit",
                           slot=self._add_from_selection),
-                   icon_button("download", "Import rules from a file…", self._import_dialog),
-                   icon_button("file-down", "Export these rules to a file…",
-                               self._export_dialog))
-        self.bt_copy = icon_button("copy", "Copy rules from another game")
-        self.bt_copy.clicked.connect(lambda: self._copy_menu(self.bt_copy))
-        header.add(self.bt_copy,
-                   icon_button("trash-2", "Clear all rules", self._clear_all, danger=True))
+                   self.bt_copy)
+
+    def _more_menu(self, anchor):
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        m.addAction(theme.icon("download", "TEXT_2"), "Import rules from a file…",
+                    self._import_dialog)
+        m.addAction(theme.icon("file-down", "TEXT_2"), "Export these rules to a file…",
+                    self._export_dialog)
+        m.addAction(theme.icon("copy", "TEXT_2"), "Copy rules from another game…",
+                    lambda: self._copy_menu(anchor))
+        m.addSeparator()
+        m.addAction(theme.icon("trash-2", "DANGER"), "Clear all rules…", self._clear_all)
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     # ---- game words ----
     def _reload_words(self):
@@ -231,10 +241,6 @@ class FixupsView(QWidget):
 
     def _remove_word(self, word: str):
         self.cfg.remove_game_word(self.game_getter(), word)
-        self._reload_words()
-
-    def _remove_words(self):
-        """(Older callers.)"""
         self._reload_words()
 
     # ---- rules ----
@@ -339,14 +345,6 @@ class FixupsView(QWidget):
                     self._save()
                     self._update_empty()
                 return
-
-    def _remove(self):
-        """Remove the selected rows (Delete key)."""
-        rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
-        for r in rows:
-            self.table.removeRow(r)
-        self._save()
-        self._update_empty()
 
     def _clear_all(self):
         n = self.table.rowCount()

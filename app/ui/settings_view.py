@@ -1,6 +1,7 @@
 """Settings tab: OCR cleanup, text colour, hotkeys, voices server."""
 from __future__ import annotations
 
+import os
 import time
 from typing import Callable
 
@@ -10,14 +11,13 @@ from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGroupBox,
                                QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QPushButton,
                                QLayout, QScrollArea, QSlider, QStackedWidget, QTextEdit,
-                               QVBoxLayout, QSpinBox, QFileDialog, QSizePolicy,
+                               QVBoxLayout, QFileDialog, QSizePolicy,
                                QWidget)
 
 from .. import voices
 from ..config import DEFAULT_HOTKEYS
-from ..sources import preprocess
 from . import theme
-from .components import button, icon_button, label
+from .components import Dialog, button, icon_button, label
 
 MODES = [("learn", "Auto + learned text colour (recommended)"), ("auto", "Auto"),
          ("color", "Text colour only (pick it below)"), ("off", "Off")]
@@ -27,7 +27,6 @@ MODES = [("learn", "Auto + learned text colour (recommended)"), ("auto", "Auto")
 QUALITY = [("fast", "Instant  ·  ~1 s per sentence  ·  rougher, may crackle a little"),
            ("balanced", "Balanced  ·  ~1.5 s per sentence  ·  good voice"),
            ("best", "Best  ·  ~3 s per sentence  ·  cleanest, most natural")]
-QUALITY_NAME = {"fast": "Instant", "balanced": "Balanced", "best": "Best"}
 # Diffusion steps per quality (None = VoiceStudio's default, 32).
 QUALITY_STEPS = {"fast": 6, "balanced": 12, "best": None}
 QUICK_STEPS = 16       # quick start on Best: first sentence about 1.7 s instead of 3 s (no crackle)
@@ -50,7 +49,9 @@ ADVANCE_KEYS = [("enter", "Press Enter"), ("space", "Press Space"),
 
 
 # Accent colours offered in Settings -> Appearance ("" = the default blue).
-ACCENTS = [("", "Blue (default)"), ("#8B5CF6", "Violet"), ("#EC4899", "Pink"),
+# "" is the theme's own accent (AB 1: pink), drawn in that colour. (It used to show a
+# blue swatch while the app was pink, so the selection ring sat on the wrong colour.)
+ACCENTS = [("", "Pink (default)"), ("#8B5CF6", "Violet"), ("#3B82F6", "Blue"),
            ("#14B8A6", "Teal"), ("#22C55E", "Green"), ("#F59E0B", "Amber"),
            ("#EF4444", "Red")]
 
@@ -264,7 +265,9 @@ def _short_title(title: str, desc: str) -> tuple[str, str]:
         i = title.find(sep)
         if i >= 8:
             rest = title[i + len(sep):].strip()
-            if sep == " (" and rest.endswith(")"):
+            if sep == " (":
+                if not rest.endswith(")") or ")" in rest[:-1]:
+                    continue                 # "X (English): …" is not "X" + "(…)"
                 rest = rest[:-1]
             if not rest:
                 break
@@ -280,18 +283,18 @@ def pil_to_pixmap(img: Image.Image) -> QPixmap:
     return QPixmap.fromImage(q.copy())
 
 
-class ColorPickDialog(QDialog):
-    """Shows the captured text area; click on a letter to choose the text colour."""
+class ColorPickDialog(Dialog):
+    """Shows the captured text area; click on a letter to choose the text colour (the
+    app's dialog frame: title, hint, Cancel)."""
 
     def __init__(self, img: Image.Image, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Click on the text colour")
+        super().__init__(parent, "Pick the text colour",
+                         "Click directly on a letter of the dialogue text.", "crosshair",
+                         width=760)
         self.img = img.convert("RGB")
         self.color: list[int] | None = None
-        scale = max(1, min(3, 900 // max(1, self.img.width)))
+        scale = max(1, min(3, 700 // max(1, self.img.width)))
         self.scale = scale
-        lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Click directly on a letter of the dialogue text."))
         self.lbl = QLabel()
         self.lbl.setPixmap(pil_to_pixmap(self.img.resize((self.img.width * scale,
                                                           self.img.height * scale),
@@ -299,9 +302,12 @@ class ColorPickDialog(QDialog):
         self.lbl.setCursor(Qt.CrossCursor)
         self.lbl.mousePressEvent = self._click
         sc = QScrollArea()
+        sc.setObjectName("imageWell")
         sc.setWidget(self.lbl)
         sc.setWidgetResizable(False)
-        lay.addWidget(sc)
+        sc.setMinimumHeight(min(360, self.img.height * scale + 4))
+        self.content.addWidget(sc)
+        self.add_button("Cancel", accept=False)
 
     def _click(self, e):
         p = e.position().toPoint()
@@ -317,30 +323,35 @@ class ColorPickDialog(QDialog):
         self.accept()
 
 
-class OcrTestDialog(QDialog):
+class OcrTestDialog(Dialog):
+    """What one OCR pass saw: the capture, the cleaned-up image, the text, and a verdict
+    with the next step when nothing was found."""
+
     def __init__(self, raw: Image.Image, processed: Image.Image, text: str, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("OCR test")
-        lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("What the app captured:"))
-        a = QLabel()
-        a.setPixmap(pil_to_pixmap(raw).scaledToWidth(min(800, raw.width * 2),
-                                                     Qt.SmoothTransformation))
-        lay.addWidget(a)
-        lay.addWidget(QLabel("After cleanup (what OCR sees):"))
-        b = QLabel()
-        b.setPixmap(pil_to_pixmap(processed).scaledToWidth(min(800, processed.width),
-                                                           Qt.SmoothTransformation))
-        lay.addWidget(b)
-        lay.addWidget(QLabel("Recognized text:"))
+        text = (text or "").strip()
+        n = len([ln for ln in text.splitlines() if ln.strip()])
+        verdict = (f"Found {n} line{'s' if n != 1 else ''} of text." if n else
+                   "No text found. Check the dialogue area (F6) or the image cleanup "
+                   "setting.")
+        super().__init__(parent, "OCR test", verdict, "scan-text", width=860)
+        W = 780                                  # both images at the same width
+        for title, img in (("Captured area", raw), ("After cleanup (what OCR sees)",
+                                                    processed)):
+            self.content.addWidget(label(title, "rowTitle"))
+            a = QLabel()
+            a.setObjectName("imageWell")
+            a.setPixmap(pil_to_pixmap(img).scaledToWidth(min(W, max(img.width, 1) * 2),
+                                                         Qt.SmoothTransformation))
+            self.content.addWidget(a)
+        self.content.addWidget(label("Recognized text", "rowTitle"))
         t = QTextEdit(text or "(nothing recognized)")
+        t.setObjectName("readOnlyText")
         t.setReadOnly(True)
-        t.setMinimumHeight(220)
-        t.setMinimumWidth(560)
-        lay.addWidget(t)
-        close = QPushButton("Close")
-        close.clicked.connect(self.accept)
-        lay.addWidget(close)
+        t.setFocusPolicy(Qt.NoFocus)             # (read-only: no focus border)
+        t.setMinimumHeight(140)
+        self.content.addWidget(t)
+        b = self.add_button("Close", "primary")
+        b.setDefault(True)
 
 
 class _Sections:
@@ -364,7 +375,9 @@ SECTIONS = [  # (nav title, icon, description), in the order the groups are buil
     ("AI casting", "sparkles", "Let a language model choose each character's voice from "
                                "their lines and profile, or create one that fits. Off until "
                                "you turn it on."),
-    ("Auto-advance", "play", "Hands-free reading: move the game on after each line."),
+    ("Auto-advance", "play", "Hands-free reading: move the game on after each line. Turn "
+                             "it on with the Auto-advance switch on the Read page or F7; it "
+                             "stops by itself at choice menus."),
     ("Hotkeys", "keyboard", "Global shortcuts: they work while the game has focus. Click a "
                             "key, then press the new one."),
     ("Text clean-up", "eraser", "Menu words to ignore and automatic OCR fixes."),
@@ -385,7 +398,11 @@ CARD_LAYOUT = {
                 ["Show the floating controls in screen shares"]),
     "Text recognition": ({"OCR engine": "Engine", "Image cleanup": "Reading the text"},
                          ["Use the graphics card", "Colour tolerance"]),
-    "AI casting": ({}, ["If the online service fails"]),
+    "AI casting": ({"Choose voices with AI": "Casting", "Provider": "Service"},
+                   ["If the online service fails"]),
+    "Text clean-up": ({"Ignore menu words": "Clean-up"}, []),
+    "Data and performance": ({"Backup and restore": "Your data", "Audio cache": "Performance"},
+                             []),
     "Auto-advance": ({"Next line by": "Moving on", "Don't speak while skipping": "Skipping",
                       "Pop up when a new character": "New characters",
                       "Skip lines shorter than": "Short lines"},
@@ -466,7 +483,7 @@ class VsStatusCard(QFrame):
         col = QVBoxLayout()
         col.setSpacing(2)
         self.title = label("VoiceStudio", "rowTitle")
-        self.detail = label("", "path", wrap=True)
+        self.detail = label("", "footnote", wrap=True)   # (sans: only code needs mono)
         col.addWidget(self.title)
         col.addWidget(self.detail)
         h.addLayout(col, 1)
@@ -531,7 +548,7 @@ class SettingsView(QWidget):
         outer = _Sections()
 
         # Appearance
-        from .components import SegmentedControl, label as _label
+        from .components import SegmentedControl
         ag0 = QGroupBox("Appearance")
         af0 = QFormLayout(ag0)
         self.seg_theme = SegmentedControl(
@@ -541,7 +558,7 @@ class SettingsView(QWidget):
                                   "Colours) and changes with it.")
         self.seg_theme.changed.connect(self.theme_changed.emit)
         af0.addRow("Theme", self.seg_theme)
-        # Accent colour: a few swatches (the default blue first).
+        # Accent colour: a few swatches (the theme's own pink first).
         acc = QHBoxLayout()
         acc.setSpacing(6)
         self.accent_btns = {}
@@ -553,7 +570,7 @@ class SettingsView(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setToolTip(name)
             b.setAccessibleName(f"Accent colour: {name}")
-            b.setIcon(_swatch_icon(hexv or "#3B82F6"))
+            b.setIcon(_swatch_icon(hexv or theme._DEFAULT["dark"]["ACCENT"]))
             b.setIconSize(QSize(18, 18))
             b.clicked.connect(lambda _=False, v=hexv: self._accent(v))
             self.accent_btns[hexv] = b
@@ -578,7 +595,7 @@ class SettingsView(QWidget):
         af0.addRow("Density", self.seg_density)
         self.cb_scale = QComboBox()
         for v in (0.9, 1.0, 1.1, 1.25, 1.5):
-            self.cb_scale.addItem(f"{int(v * 100)} %", v)
+            self.cb_scale.addItem(f"{int(v * 100)}%", v)
         self.cb_scale.setCurrentIndex(max(0, self.cb_scale.findData(float(s.ui_scale))))
         self.cb_scale.setToolTip("The size of everything in VN Reader. Applies the next time "
                                  "VN Reader starts.")
@@ -604,8 +621,10 @@ class SettingsView(QWidget):
         wf.addWidget(self.cb_show_tray)
         self.cb_tray = QCheckBox("Keep running in the tray when the window is closed or "
                                  "minimized")
-        self.cb_tray.setToolTip("Reading and hotkeys keep working. Quit from the tray icon's "
-                                "menu. Off: closing the window quits VN Reader.")
+        # (its first sentence is the row's description: why it can be greyed out)
+        self.cb_tray.setToolTip("Needs the tray icon (the switch above). Reading and hotkeys "
+                                "keep working; quit from the tray icon's menu. Off: closing "
+                                "the window quits VN Reader.")
         self.cb_tray.setChecked(s.close_to_tray)
         self.cb_tray.setEnabled(s.show_tray)
         self.cb_tray.toggled.connect(self._tray_toggled)
@@ -640,25 +659,33 @@ class SettingsView(QWidget):
         self.cb_float_capture.setChecked(bool(getattr(s, "float_in_capture", False)))
         self.cb_float_capture.toggled.connect(self._float_capture)
         wf.addWidget(self.cb_float_capture)
-        sub_row = QHBoxLayout()
-        sub_row.setSpacing(10)
         self.cb_subtitles = QCheckBox("Show subtitles over the game")
         self.cb_subtitles.setToolTip("The line being read, as film subtitles: always on top, "
                                      "drag to move, never takes focus (Ctrl+Shift+T)")
         self.cb_subtitles.setChecked(s.show_subtitles)
         self.cb_subtitles.toggled.connect(self._subtitles_toggled)
-        sub_row.addWidget(self.cb_subtitles)
-        sub_row.addSpacing(12)
-        sub_row.addWidget(QLabel("Background:"))
+        wf.addWidget(self.cb_subtitles)
+        # The background on its own row (the switch stays in the right-hand column like
+        # every other one), with its value, and off while subtitles are off.
+        sub_row = QHBoxLayout()
+        sub_row.setSpacing(10)
+        sub_row.addWidget(QLabel("Subtitle background:"))
         self.sl_sub_opacity = QSlider(Qt.Horizontal, minimum=20, maximum=100,
                                       value=int(s.subtitle_opacity * 100))
         self.sl_sub_opacity.setAccessibleName("Subtitle background opacity")
-        self.sl_sub_opacity.setToolTip("How see-through the subtitles' background is "
-                                       "(the text stays solid)")
-        self.sl_sub_opacity.setMaximumWidth(160)
+        self.sl_sub_opacity.setToolTip("How solid the subtitles' background is (the text "
+                                       "stays solid)")
+        self.sl_sub_opacity.setFixedWidth(160)
         self.sl_sub_opacity.valueChanged.connect(self._subtitle_opacity)
+        self.lbl_sub_opacity = QLabel(f"{int(s.subtitle_opacity * 100)}%")
+        self.lbl_sub_opacity.setObjectName("number")
+        self.lbl_sub_opacity.setFixedWidth(40)
+        self.sl_sub_opacity.valueChanged.connect(
+            lambda v: self.lbl_sub_opacity.setText(f"{v}%"))
+        self.sl_sub_opacity.setEnabled(s.show_subtitles)
+        self.cb_subtitles.toggled.connect(self.sl_sub_opacity.setEnabled)
         sub_row.addWidget(self.sl_sub_opacity)
-        sub_row.addStretch(1)
+        sub_row.addWidget(self.lbl_sub_opacity)
         wf.addLayout(sub_row)
         outer.addWidget(wg)
 
@@ -719,8 +746,10 @@ class SettingsView(QWidget):
         f.addRow("Name on top line:", self.cb_name)
 
         b_test = QPushButton("Test OCR on the reading area")
+        b_test.setToolTip("Read the dialogue area once and show what was captured, cleaned "
+                          "up and recognized.")
         b_test.clicked.connect(self._test_ocr)
-        f.addRow("", b_test)
+        f.addRow("Check:", b_test)
         outer.addWidget(g)
 
         # Hotkeys
@@ -737,14 +766,15 @@ class SettingsView(QWidget):
         hf.addRow("", hk_note)
         for action, label in HOTKEY_LABELS.items():
             row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)    # (Qt's default 9 px made rows ~70 px)
             ed = QKeySequenceEdit(s.hotkeys.get(action, DEFAULT_HOTKEYS[action]))
             ed.setMaximumSequenceLength(1)
             ed.editingFinished.connect(self._save_hotkeys)
             ed.setAccessibleName(f"{label}: hotkey")
             ed.setFixedWidth(150)
-            clr = QPushButton("Clear")
-            clr.setFixedWidth(68)
-            clr.setToolTip(f"No hotkey for {label.lower()}")
+            # (its inner line edit gets the field padding a second time: ~50 px tall rows)
+            ed.setFixedHeight(32)
+            clr = icon_button("x", f"Clear: no hotkey for {label.lower()}", size=14)
             clr.clicked.connect(lambda _=False, e=ed: (e.clear(), self._save_hotkeys()))
             warn = QLabel("")
             warn.setObjectName("rowWarn")
@@ -956,23 +986,21 @@ class SettingsView(QWidget):
                                  "Cast page.")
         self.sp_short.valueChanged.connect(lambda v: self._value("skip_short", int(v)))
         af.addRow("Skip lines shorter than:", self.sp_short)
-        note = QLabel("Turn it on with the Auto-advance switch on the Read tab or F7. "
-                      "It stops by itself at choice menus (the text stops changing).")
-        note.setObjectName("muted")
-        note.setWordWrap(True)
-        af.addRow(note)
+        # (how to turn it on is in the page's description, not under "Short lines")
         outer.addWidget(ag)
 
         # Text clean-up
         cg = QGroupBox("Text clean-up")
         cf = QFormLayout(cg)
         self.ed_ignore = QTextEdit(", ".join(s.ignore_words))
-        self.ed_ignore.setMaximumHeight(70)
+        self.ed_ignore.setMinimumHeight(96)        # four lines, none cut in half
+        self.ed_ignore.setMaximumHeight(140)
         self.ed_ignore.setToolTip("Lines made of these words are treated as menu buttons and "
                                   "skipped. Separate with commas.")
         self.ed_ignore.textChanged.connect(self._ignore_changed)
         cf.addRow("Ignore menu words:", self.ed_ignore)
-        self.cb_autocorrect = QCheckBox("Fix common OCR mistakes (English): rn→m, | →I, typos")
+        self.cb_autocorrect = QCheckBox("Fix common OCR mistakes: English only, fixes rn→m, "
+                                        "|→I and common typos")
         self.cb_autocorrect.setChecked(s.ocr_autocorrect)
         self.cb_autocorrect.toggled.connect(self._autocorrect)
         cf.addRow("", self.cb_autocorrect)
@@ -994,6 +1022,27 @@ class SettingsView(QWidget):
         brow.addWidget(b2)
         brow.addStretch(1)
         df.addRow("Backup and restore:", brow)
+        xrow = QHBoxLayout()
+        self.lbl_extra_backup = QLabel("")
+        self.lbl_extra_backup.setObjectName("muted")
+        xrow.addWidget(self.lbl_extra_backup, 1)
+        bx = QPushButton("Choose folder…")
+        bx.setToolTip("Every day, one backup zip also goes to this folder (the last 14 are "
+                      "kept). Pick one on another drive: then even a dead disk can't take "
+                      "your history with it.")
+        bx.clicked.connect(self._choose_extra_backup)
+        xrow.addWidget(bx)
+        self.bt_extra_off = QPushButton("Turn off")
+        self.bt_extra_off.clicked.connect(lambda: self._set_extra_backup(""))
+        xrow.addWidget(self.bt_extra_off)
+        df.addRow("Extra daily backup:", xrow)
+        self._show_extra_backup()
+        self.cb_vndb = QCheckBox("Find missing game covers online (VNDB)")
+        self.cb_vndb.setToolTip("When a game's own files have no usable cover art, look it "
+                                "up on vndb.org. Only the game's name is sent.")
+        self.cb_vndb.setChecked(bool(getattr(s, "vndb_covers", True)))
+        self.cb_vndb.toggled.connect(self._vndb_toggled)
+        df.addRow("", self.cb_vndb)
         self.sp_cache = QSpinBox(minimum=8, maximum=512, singleStep=8,
                                  value=int(getattr(s, "audio_cache_mb", 24) or 24),
                                  suffix=" MB")
@@ -1046,12 +1095,14 @@ class SettingsView(QWidget):
         g = QGroupBox("AI casting")
         f = QFormLayout(g)
         self.cb_ai = QCheckBox("Choose voices with AI")
-        self.cb_ai.setToolTip("When a Ren'Py game's script is known, the model reads each "
-                              "character's lines and profile and picks the voice that fits, "
-                              "or creates a new one. Characters you've already heard keep "
-                              "their voice (you get a suggestion instead).")
+        self.cb_ai.setToolTip("The model reads each character's lines and profile and "
+                              "picks the voice that fits, or creates a new one. It works "
+                              "when a Ren'Py game's script is known; characters you've "
+                              "already heard keep their voice (you get a suggestion "
+                              "instead).")
         self.cb_ai.setChecked(s.ai_cast)
         self.cb_ai.toggled.connect(lambda on: self._ai_set("ai_cast", on))
+        self.cb_ai.toggled.connect(lambda _on: self._ai_enable())
         f.addRow("", self.cb_ai)
         self.seg_ai = SegmentedControl([("online", "Online (Gemini)"),
                                         ("ollama", "Local (Ollama)")], s.ai_provider,
@@ -1074,6 +1125,12 @@ class SettingsView(QWidget):
         self.ed_ai_url.editingFinished.connect(
             lambda: self._ai_set("ai_online_url", self.ed_ai_url.text().strip()
                                  or llm.GEMINI_URL))
+        # a long address shows its start ("https://generativel…"), the whole in a tooltip
+        self.ed_ai_url.setCursorPosition(0)
+        self.ed_ai_url.editingFinished.connect(lambda: self.ed_ai_url.setCursorPosition(0))
+        self.ed_ai_url.textChanged.connect(
+            lambda t: self.ed_ai_url.setToolTip(t or llm.GEMINI_URL))
+        self.ed_ai_url.setToolTip(s.ai_online_url or llm.GEMINI_URL)
         of.addRow("Address", self.ed_ai_url)
         self.cb_ai_model = QComboBox()
         self.cb_ai_model.setEditable(True)
@@ -1090,7 +1147,8 @@ class SettingsView(QWidget):
         of.addRow("Model", self.cb_ai_model)
         self.ed_ai_key = QLineEdit(s.ai_online_key)
         self.ed_ai_key.setEchoMode(QLineEdit.Password)
-        self.ed_ai_key.setPlaceholderText("from the .env file" if llm.env_key() else
+        self.ed_ai_key.setPlaceholderText("Using the key in .env (type to replace it)"
+                                          if llm.env_key() else
                                           "paste your free Gemini API key")
         self.ed_ai_key.setToolTip("Stored on this PC in plain text (settings.json). Empty: "
                                   "GEMINI_API_KEY from the environment or the .env file "
@@ -1129,6 +1187,9 @@ class SettingsView(QWidget):
         olf.addRow("Model", mrow)
         self.ai_stack.addWidget(ol)
         self.ai_stack.setCurrentIndex(1 if s.ai_provider == "ollama" else 0)
+        # (its own description: else the row borrows the Ollama model's tooltip, "Any
+        # model you've pulled", even while Online is chosen)
+        self.ai_stack.setToolTip("Where the model is and which one answers.")
         f.addRow("Connection:", self.ai_stack)
 
         self.cb_ai_fallback = QCheckBox("If the online service fails, use Ollama")
@@ -1144,6 +1205,7 @@ class SettingsView(QWidget):
         self.b_ai_test.clicked.connect(self._ai_test)
         brow.addWidget(self.b_ai_test)
         b_recast = QPushButton("Re-cast this game with AI")
+        self.b_ai_recast = b_recast
         b_recast.setToolTip("Ask again for every character of the open game (ignores the "
                             "saved answers). Characters already heard get suggestions only.")
         b_recast.clicked.connect(self.ai_recast.emit)
@@ -1152,8 +1214,9 @@ class SettingsView(QWidget):
         f.addRow("Check:", brow)
         self.lbl_ai = QLabel("")
         self.lbl_ai.setWordWrap(True)
+        self.lbl_ai.hide()                    # (no empty gap until a test has a result)
         f.addRow(self.lbl_ai)
-        note = QLabel("Online: sample lines and profiles of the game's characters are sent "
+        note = QLabel("Privacy. Online: sample lines and profiles of the game's characters are sent "
                       "to the service you choose (explicit lines are left out). Ollama runs "
                       "on this PC: nothing leaves it, and the model unloads 30 s after "
                       "casting so the voices keep the graphics card.")
@@ -1174,7 +1237,17 @@ class SettingsView(QWidget):
         self.ai_changed.emit()
 
     def _ai_enable(self):
-        self.cb_ai_fallback.setEnabled(self.cfg.settings.ai_provider != "ollama")
+        """While AI casting is off its settings are greyed (they do nothing); Test
+        connection still works, to try a key before turning it on."""
+        on = bool(self.cfg.settings.ai_cast)
+        for w in (self.seg_ai, self.ai_stack, getattr(self, "b_ai_recast", None)):
+            if w is not None:
+                w.setEnabled(on)
+        if hasattr(self, "b_ai_recast"):
+            base = self.b_ai_recast.toolTip().split("\n")[0]
+            self.b_ai_recast.setToolTip(
+                base + ("" if on else "\nTurn on “Choose voices with AI” first."))
+        self.cb_ai_fallback.setEnabled(on and self.cfg.settings.ai_provider != "ollama")
 
     def _ai_provider(self, key: str):
         self.ai_stack.setCurrentIndex(1 if key == "ollama" else 0)
@@ -1209,6 +1282,7 @@ class SettingsView(QWidget):
         cb.blockSignals(False)
         if not models:
             self.lbl_ai.setText("Ollama has no models yet. Run: ollama pull qwen3:4b")
+            self.lbl_ai.show()
 
     def _ai_test(self):
         import threading
@@ -1218,6 +1292,7 @@ class SettingsView(QWidget):
         p = ollama if s.ai_provider == "ollama" else online
         self.b_ai_test.setEnabled(False)
         self.lbl_ai.setText(f"Asking {p.label}…")
+        self.lbl_ai.show()
 
         def work():
             try:
@@ -1245,6 +1320,7 @@ class SettingsView(QWidget):
     def _ai_show(self, msg: str, ok: bool):
         self.b_ai_test.setEnabled(True)
         self.lbl_ai.setText(("✓ " if ok else "✗ ") + msg)
+        self.lbl_ai.setVisible(bool(msg))
 
     # ---- OCR ----
     def _update_swatch(self):
@@ -1263,8 +1339,9 @@ class SettingsView(QWidget):
             self.swatch.setStyleSheet("")
             self.swatch.setToolTip("not set yet: with 'Auto + learned text colour' it's "
                                    "learned after a few lines")
-        if hasattr(self, "lbl_learned"):
-            self.lbl_learned.setText("(learned)" if c is not None and c is learned else "")
+        if hasattr(self, "lbl_learned"):              # never an unexplained empty box
+            self.lbl_learned.setText("(learned)" if c is not None and c is learned else
+                                     "" if c else "Auto: learned after a few lines")
 
     def show_learned_colour(self, rgb):
         self._learned = rgb
@@ -1469,6 +1546,30 @@ class SettingsView(QWidget):
         saved = backup.backup(Path(self.cfg.path).parent, Path(path))
         self.on_status(f"Backed up {', '.join(saved)} to {path}")
 
+    def _show_extra_backup(self):
+        d = (self.cfg.settings.extra_backup_dir or "").strip()
+        self.lbl_extra_backup.setText(d or "Off (backups stay on this drive only)")
+        self.lbl_extra_backup.setToolTip(d)
+        self.bt_extra_off.setVisible(bool(d))
+
+    def _choose_extra_backup(self):
+        d = QFileDialog.getExistingDirectory(
+            self, "Folder for the daily backup (best on another drive)",
+            self.cfg.settings.extra_backup_dir or "")
+        if d:
+            self._set_extra_backup(os.path.normpath(d))
+
+    def _set_extra_backup(self, d: str):
+        self.cfg.settings.extra_backup_dir = d
+        self.cfg.save()
+        self._show_extra_backup()
+        if d:
+            self.on_status(f"A backup will be saved to {d} every day")
+
+    def _vndb_toggled(self, on: bool):
+        self.cfg.settings.vndb_covers = bool(on)
+        self.cfg.save()
+
     def _restore(self):
         from pathlib import Path
 
@@ -1645,8 +1746,7 @@ class SettingsView(QWidget):
         self.voicestudio_changed.emit()
 
     def _build_sections(self, groups):
-        from .components import label, section
-        from . import theme
+        from .components import label
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -1692,7 +1792,7 @@ class SettingsView(QWidget):
             pl.setContentsMargins(32, 26, 32, 26)
             pl.setSpacing(6)
             pl.addWidget(label(title, "pageTitle"))
-            if desc and title != "Voice":
+            if desc:                                  # (every page has its line, Voice too)
                 pl.addWidget(label(desc, "muted", wrap=True))
             pl.addSpacing(12)
             if grp is not None:
@@ -1761,7 +1861,7 @@ class SettingsView(QWidget):
         v.setContentsMargins(16, 14, 16, 16)
         v.setSpacing(10)
         top = QHBoxLayout()
-        top.addWidget(label("Quality", "rowTitle"))
+        top.addWidget(label("QUALITY", "statLabel"))      # like every card's heading
         top.addStretch(1)
         top.addWidget(label("Lines prepared ahead play instantly at any quality", "footnote"))
         v.addLayout(top)
@@ -1816,10 +1916,8 @@ class SettingsView(QWidget):
         self.lbl_test.setObjectName("rowTitle")
         self.set_test_example("", "", "")
         h.addWidget(self.lbl_test, 1)
-        ok = label("saved", "statusLine")
-        ok.setProperty("tone", "ok")
-        ok.setToolTip("Changes are saved at once")
-        h.addWidget(ok)
+        # (no green "saved" here: every setting is saved at once, and it read as a
+        # status of the test line)
         return c
 
     def set_test_example(self, name: str, colour: str, mood: str):

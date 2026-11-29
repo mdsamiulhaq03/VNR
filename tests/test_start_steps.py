@@ -15,7 +15,8 @@ def test_steps_tick_off_and_make_way_for_the_first_line(win, monkeypatch):
     win.ocr.spec = CaptureSpec("screen", [0, 0, 10, 10])
     win._update_start_steps()
     assert [m.text() for m, _t, _b in st.rows] == ["✓", "✓", "3"]
-    assert st.rows[2][2].text() == "Start reading" and not st.rows[2][2].isHidden()
+    # the header's "Start reading" is the page's one primary: no second button here
+    assert st.rows[2][2].isHidden() and "Start reading" in st.rows[2][1].text()
     win._show_line("Mila", "Hi.", win.cfg.character(win.game, "Mila"),
                    win.cfg.design(win.game, "Mila"))
     assert st.isHidden() and not win.lbl_text.isHidden()

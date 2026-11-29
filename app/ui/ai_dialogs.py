@@ -43,7 +43,7 @@ class NewVoiceDialog(Dialog):
         self.cb_accent = combo(voices.ACCENTS, "", ("Any accent", ""))
         f.addRow("Accent", self.cb_accent)
         self.cb_whisper = QCheckBox("Whisper every line")
-        f.addRow("Style", self.cb_whisper)
+        f.addRow("Whisper", self.cb_whisper)
         self.cb_cat = QComboBox()
         for c in CATEGORIES:
             self.cb_cat.addItem(c["title"], c["key"])
@@ -135,8 +135,13 @@ class ProfileDialog(Dialog):
             set_tone(mark, "accent")
             mark.setToolTip("Filled in by AI casting from the dialogue. Edit it to make it "
                             "yours.")
+            mark.setFixedWidth(34)
+            sp = mark.sizePolicy()                   # hidden, it keeps its room: every
+            sp.setRetainSizeWhenHidden(True)         # field ends at the same edge
+            mark.setSizePolicy(sp)
+            mark.setAlignment(Qt.AlignCenter)
             mark.hide()
-            row.addWidget(mark, 0, Qt.AlignTop)
+            row.addWidget(mark, 0, Qt.AlignVCenter)
             self.edits[key] = w
             self.marks[key] = mark
             f.addRow(title, row)
@@ -243,6 +248,12 @@ class RecastDialog(Dialog):
         nl.addWidget(label(heading, "footnote"))
         self.lbl_new = label("Asking the AI…", "headline", wrap=True)
         nl.addWidget(self.lbl_new)
+        from PySide6.QtWidgets import QProgressBar
+        self.busy = QProgressBar()                 # moving while the AI is asked
+        self.busy.setRange(0, 0)
+        self.busy.setTextVisible(False)
+        self.busy.setAccessibleName("Asking the AI")
+        nl.addWidget(self.busy)
         self.lbl_details = label("", "muted", wrap=True)
         nl.addWidget(self.lbl_details)
         self.lbl_why = label("", "footnote", wrap=True)
@@ -276,11 +287,13 @@ class RecastDialog(Dialog):
         self.b_apply.setEnabled(False)
         self.b_hear.setEnabled(False)
         self.lbl_new.setText("Asking the AI…")
+        self.busy.show()
         self.lbl_details.setText("")
         self.lbl_why.setText("")
         self.ask.emit(list(self.tried))
 
     def _finished(self, proposal, error: str):
+        self.busy.hide()
         self.b_regen.setEnabled(True)
         if error or not proposal:
             self.proposal = None

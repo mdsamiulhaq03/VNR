@@ -8,7 +8,8 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QGuiApplication, QTextCursor
+from PySide6.QtGui import (QColor, QFont, QGuiApplication, QSyntaxHighlighter,
+                           QTextCharFormat, QTextCursor)
 from PySide6.QtWidgets import (QComboBox, QGroupBox, QHBoxLayout, QPlainTextEdit,
                                QVBoxLayout)
 
@@ -54,6 +55,11 @@ class LogsView(QGroupBox):
                                "keeps recording)", checkable=True)
         self.bt_pause.toggled.connect(self._paused)
         bar.addWidget(self.bt_pause)
+        self.bt_wrap = button("Wrap lines", "", tip="Wrap long lines instead of "
+                              "scrolling sideways", checkable=True)
+        self.bt_wrap.toggled.connect(lambda on: self.view.setLineWrapMode(
+            QPlainTextEdit.WidgetWidth if on else QPlainTextEdit.NoWrap))
+        bar.addWidget(self.bt_wrap)
         lay.addLayout(bar)
 
         self.view = QPlainTextEdit()
@@ -62,8 +68,11 @@ class LogsView(QGroupBox):
         self.view.setMaximumBlockCount(self.SHOWN)
         self.view.setFont(theme.mono(8.5))
         # (the app stylesheet gives text boxes min-height: 18px, which beats
-        # setMinimumHeight: a rule of its own wins)
-        self.view.setStyleSheet("QPlainTextEdit { min-height: 440px; }")
+        # setMinimumHeight: a rule of its own wins. The same goes for its Inter
+        # font-family: the log is monospace so time / source / level line up.)
+        self.view.setStyleSheet(f'QPlainTextEdit {{ min-height: 440px; '
+                                f'font-family: "{theme.MONO}"; font-size: 12px; }}')
+        self._hl = _LevelHighlighter(self.view.document())
         self.view.setPlaceholderText("Nothing logged yet. Start reading (F9), and what "
                                      "VN Reader does appears here as it happens.")
         lay.addWidget(self.view, 1)
@@ -166,3 +175,19 @@ class LogsView(QGroupBox):
             os.startfile(str(d))          # noqa: S606  (Windows only, like the app)
         except OSError:
             pass
+
+
+class _LevelHighlighter(QSyntaxHighlighter):
+    """WARN in the warning colour, ERROR in red (the theme's, read when painted)."""
+
+    def highlightBlock(self, text: str):
+        for word, role in ((" WARN ", "WARN"), (" ERROR ", "DANGER")):
+            i = text.find(word)
+            if i >= 0:
+                f = QTextCharFormat()
+                f.setForeground(QColor(theme.resolve(role)))
+                f.setFontWeight(QFont.DemiBold)
+                self.setFormat(i + 1, len(word) - 2, f)
+                f2 = QTextCharFormat()
+                f2.setForeground(QColor(theme.resolve(role)))
+                self.setFormat(i + len(word), len(text) - i - len(word), f2)

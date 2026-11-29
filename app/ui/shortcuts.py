@@ -1,6 +1,7 @@
 """Keyboard shortcuts sheet (F1): every hotkey with its current key."""
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QWidget
 
 from .components import Dialog, kbd, label
@@ -9,16 +10,23 @@ from .components import Dialog, kbd, label
 APP_KEYS = [("Ctrl+1 … Ctrl+7", "Go to a page"), ("Ctrl+,", "Settings"),
             ("Ctrl+T", "Transcript: the lines so far (Read page)"),
             ("Ctrl+I", "Show or hide the Voice console"),
-            ("Ctrl+Return", "Start or stop reading"), ("Ctrl+Shift+S", "Game setup"),
-            ("Ctrl+K", "Command palette: pages, characters, voices, games, actions"),
+            ("Ctrl+Enter", "Start / stop reading (in this window)"),
+            ("Ctrl+Shift+S", "Game setup"),
+            ("Ctrl+K", "Command palette"),
             ("F12", "Focus mode: only the line"),
             ("Ctrl+Shift+M", "Mini player on / off"),
             ("F1", "This list")]
 
 
+def key_text(k: str) -> str:
+    """One name per key everywhere ("Enter", never "Return")."""
+    return k.replace("Return", "Enter")
+
+
 def rows(hotkeys: dict[str, str], labels: dict[str, str]) -> list[tuple[str, str]]:
     """(action, key) for the global hotkeys, in the order Settings shows them."""
-    return [(text, hotkeys.get(action, "") or "Not set") for action, text in labels.items()]
+    return [(text, key_text(hotkeys.get(action, "") or "Not set"))
+            for action, text in labels.items()]
 
 
 class ShortcutsDialog(Dialog):
@@ -32,16 +40,18 @@ class ShortcutsDialog(Dialog):
         grid.setContentsMargins(0, 4, 0, 4)
         grid.setHorizontalSpacing(24)
         grid.setVerticalSpacing(8)
-        r = 0
+        grid.addWidget(label("In the game", "section"), 0, 0, 1, 2)
+        r = 1
+        # keycaps sized to their key, at the right (stretched, they looked like fields)
         for text, key in rows(hotkeys, labels):
             grid.addWidget(label(text), r, 0)
-            grid.addWidget(kbd(key), r, 1)
+            grid.addWidget(kbd(key), r, 1, Qt.AlignRight | Qt.AlignVCenter)
             r += 1
         grid.addWidget(label("In VN Reader's window", "section"), r, 0, 1, 2)
         r += 1
         for key, text in APP_KEYS:
             grid.addWidget(label(text), r, 0)
-            grid.addWidget(kbd(key), r, 1)
+            grid.addWidget(kbd(key), r, 1, Qt.AlignRight | Qt.AlignVCenter)
             r += 1
         grid.setColumnStretch(0, 1)
         self.content.addWidget(grid_w)

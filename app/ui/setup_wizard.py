@@ -68,7 +68,8 @@ class SetupWizard(QDialog):
         super().__init__(main, Qt.Window)
         self.main = main
         self.setWindowTitle("Set up VN Reader")
-        self.setMinimumSize(760, 460)
+        self.setMinimumHeight(460)
+        self.setFixedWidth(860)              # the same in both themes (it followed the text)
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -105,6 +106,7 @@ class SetupWizard(QDialog):
             sg.setObjectName("stepSeg")
             sg.setFixedSize(34, 4)
             bar.addWidget(sg, 0, Qt.AlignVCenter)
+            sg.hide()                    # (the steps on the left and "STEP n OF 4" say it)
             self.segs.append(sg)
         bar.addSpacing(12)
         self.b_back = button("Back", slot=lambda: self.go(self.stack.currentIndex() - 1))
@@ -135,7 +137,8 @@ class SetupWizard(QDialog):
         head = QHBoxLayout()
         head.setSpacing(10)
         head.addWidget(IconLabel(icon, "ACCENT", 24))
-        head.addWidget(label(title, "pageTitle"), 1)
+        self._title_lbl = label(title, "pageTitle")     # (the page just built)
+        head.addWidget(self._title_lbl, 1)
         lay.addLayout(head)
         self._intro = label(text, "muted", wrap=True)     # (the page just built)
         lay.addWidget(self._intro)
@@ -173,6 +176,7 @@ class SetupWizard(QDialog):
                             "speaker's name (or press Enter to skip it), and one around the "
                             "dialogue.")
         self.lbl_areas_intro = self._intro
+        self.lbl_areas_title = self._title_lbl
         # Ren'Py: the game hook sends the exact text and speaker, no areas needed.
         self.hook_box = QFrame()
         self.hook_box.setObjectName("setupCard")
@@ -204,6 +208,13 @@ class SetupWizard(QDialog):
         hb.addLayout(hrow)
         self.st_hook = self._status()
         hb.addWidget(self.st_hook)
+        from PySide6.QtWidgets import QProgressBar
+        self.hook_busy = QProgressBar()              # moving while the game restarts
+        self.hook_busy.setRange(0, 0)
+        self.hook_busy.setTextVisible(False)
+        self.hook_busy.setAccessibleName("Waiting for the game")
+        self.hook_busy.hide()
+        hb.addWidget(self.hook_busy)
         lay.addWidget(self.hook_box)
         self._hook_wait_from = 0.0
         self._areas_forced = False
@@ -303,8 +314,8 @@ class SetupWizard(QDialog):
         w, lay = self._page("Hear it", "play",
                             "Play a test line. If you hear it, you're ready: start reading "
                             "and play the game.")
-        lay.addWidget(button("Play a test line", "play", "primary", slot=self._test),
-                      0, Qt.AlignLeft)
+        # (secondary: "Start reading" below is this page's primary)
+        lay.addWidget(button("Play a test line", "play", slot=self._test), 0, Qt.AlignLeft)
         self.st_test = self._status()
         lay.addWidget(self.st_test)
         lay.addStretch(1)
@@ -320,6 +331,11 @@ class SetupWizard(QDialog):
             self.cb_win.addItem(win.label, win)
             if t and win.exe.lower() == (t.get("exe") or "").lower():
                 sel = self.cb_win.count() - 1
+        if t and not sel:            # followed, but not running: say so (not "Whole screen")
+            self.cb_win.addItem(f"{t.get('title') or t.get('exe')}  [{t.get('exe')}]  "
+                                "(not running)",
+                                winapi.WindowInfo(0, t.get("title", ""), t.get("exe", "")))
+            sel = self.cb_win.count() - 1
         self.cb_win.setCurrentIndex(sel)
 
     def _win_chosen(self, _i):
@@ -375,8 +391,10 @@ class SetupWizard(QDialog):
                                 "VoiceStudio status at the bottom of the window.")
                              if done[3] else "")
         last = cur == len(STEPS) - 1
-        self.b_next.setText("Start reading" if last else "Continue")
-        self.b_back.setEnabled(cur > 0)
+        waiting = cur == 1 and self.hook_state() == "waiting"
+        self.b_next.setText("Start reading" if last else
+                            "Continue without waiting" if waiting else "Continue")
+        self.b_back.setVisible(cur > 0)               # nothing to go back to on step 1
 
     def _refresh_hook(self, ok, todo):
         """Step 2 for a Ren'Py game: install the hook, restart the game, connected. The
@@ -385,6 +403,8 @@ class SetupWizard(QDialog):
         renpy = bool(state)
         self.hook_box.setVisible(renpy)
         self.rows[1].title.setText("Connect the game" if renpy else STEPS[1][0])
+        self.lbl_areas_title.setText("Connect the game" if renpy else STEPS[1][0])
+        self.hook_busy.setVisible(state == "waiting")
         self.lbl_areas_intro.setText(
             "This is a Ren'Py game: VN Reader can read every line straight from it, exact "
             "text and speaker, with no screen reading. One small file is added to the "

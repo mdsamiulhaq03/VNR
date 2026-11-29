@@ -4,15 +4,14 @@ from __future__ import annotations
 from PySide6.QtCore import (QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, Signal)
 from PySide6.QtGui import (QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap)
-from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QHBoxLayout,
                                QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout,
                                QWidget)
 
 from . import theme
-from .components import Dot, ElidedLabel, IconLabel, icon_button, label
+from .components import Dot, ElidedLabel, IconLabel
 
 RAIL_W = 64                       # the icon rail (AB 1): pages are icons, names in tooltips
-SIDEBAR_W = SIDEBAR_MINI = RAIL_W  # (old names: the rail never changes width)
 
 
 class NavButton(QPushButton):
@@ -26,16 +25,13 @@ class NavButton(QPushButton):
         self.setObjectName("rail")
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
-        self._icon, self._text, self._sc = icon, text, shortcut
+        self._icon, self._text = icon, text
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setIconSize(QSize(18, 18))
         self.setToolTip(f"{text}   {shortcut}")
         self.setAccessibleName(text)
         self._update_icon()
         self.toggled.connect(lambda _on: self._update_icon())
-
-    def text_label(self) -> str:
-        return self._text
 
     def _update_icon(self):
         col = "ACCENT" if self.isChecked() else "TEXT_2"
@@ -157,8 +153,6 @@ class Sidebar(QWidget):
         self.bottom.setAlignment(Qt.AlignHCenter)
         lay.addLayout(self.bottom)
         self.compact = True
-        self.compact_hide: list = []
-        self.compact_show: list = []
 
     def add(self, icon: str, text: str, shortcut: str, bottom: bool = False) -> int:
         b = NavButton(icon, text, shortcut)

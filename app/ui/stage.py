@@ -67,10 +67,20 @@ class StageBackdrop(QWidget):
         self._img = blurred_cover(path)
         self.update()
 
+    _plain = False
+
+    def set_plain(self, on: bool):
+        """Plain page background (the Screenshot tab: no cover glow behind its controls)."""
+        if self._plain != on:
+            self._plain = on
+            self.update()
+
     def paintEvent(self, _e):
         p = QPainter(self)
         r = QRectF(self.rect())
         p.fillRect(r, _c("BG"))
+        if self._plain:
+            return
         if self._img is not None:
             p.setRenderHint(QPainter.SmoothPixmapTransform)
             im = self._img
@@ -451,24 +461,42 @@ class VoiceConsole(QWidget):
         lay.setSpacing(10)
         head = QHBoxLayout()
         head.addWidget(label("VOICE CONSOLE", "statLabel"), 1)
-        self.source = label("stopped", "pill")
+        self.source = label("Stopped", "pill")
         head.addWidget(self.source)
         lay.addLayout(head)
+        # Until the first line there's nothing to time: one line says so (in place of
+        # three rows of dashes and an empty chart).
+        self.idle = label("Idle: timings show here after the first line.", "footnote",
+                          wrap=True)
+        lay.addWidget(self.idle)
+        self.timing = QWidget()
+        self.timing.setObjectName("transparent")
+        tl = QVBoxLayout(self.timing)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(10)
         self.rows: dict[str, tuple[QLabel, QLabel]] = {}
-        for key, title in (("shown", "line shown"), ("voice", "voice"),
-                           ("sound", "first sound")):
+        for key, title, tip in (
+                ("shown", "Line shown", "Time from the line appearing in the game to VN "
+                                        "Reader having its text"),
+                ("voice", "Voice", "Whether the voice was made ahead, waited for, or made "
+                                   "on the spot"),
+                ("sound", "First sound", "Time from the line appearing to the voice "
+                                         "starting")):
             r = QHBoxLayout()
             r.setSpacing(6)
             t = label(title, "consoleKey")
-            v = label("–", "consoleVal")
+            t.setToolTip(tip)
+            v = label("—", "consoleVal")
             r.addWidget(t, 1)
             r.addWidget(v)
-            lay.addLayout(r)
+            tl.addLayout(r)
             self.rows[key] = (t, v)
         self.bars = DelayBars()
-        lay.addWidget(self.bars)
-        self.median = label("Delay per line", "footnote")
-        lay.addWidget(self.median)
+        tl.addWidget(self.bars)
+        self.median = label("Delay per line  —", "footnote")
+        tl.addWidget(self.median)
+        lay.addWidget(self.timing)
+        self.timing.hide()
         lay.addSpacing(2)
         lay.addWidget(label("UP NEXT", "statLabel"))
         self.up: list[_UpRow] = []
@@ -480,8 +508,15 @@ class VoiceConsole(QWidget):
         self.up_empty = label("The next lines show here while the game hook reads.",
                               "footnote", wrap=True)
         lay.addWidget(self.up_empty)
+        self.ai_note = label("", "footnote", wrap=True)   # AI casting · 24 of 83 · …
+        self.ai_note.hide()
+        lay.addWidget(self.ai_note)
         lay.addStretch(1)                          # (the card fills the panel's height)
         self._marks_id = None
+
+    def set_ai_note(self, text: str):
+        self.ai_note.setText(text)
+        self.ai_note.setVisible(bool(text))
 
     def set_source(self, text: str, tone: str):
         if self.source.text() != text or self.source.property("tone") != tone:
@@ -496,6 +531,10 @@ class VoiceConsole(QWidget):
         if key == self._marks_id:
             return
         self._marks_id = key
+        timed = bool(history or marks)
+        if self.timing.isHidden() == timed:
+            self.timing.setVisible(timed)
+            self.idle.setVisible(not timed)
         self.bars.set_values(history)
         if history:
             self.median.setText(f"Delay per line · median {statistics.median(history):.2f} s")

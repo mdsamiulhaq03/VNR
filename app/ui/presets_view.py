@@ -1,21 +1,21 @@
 """Voices page: the editable voice presets, as a master–detail editor."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFormLayout, QHBoxLayout, QLabel,
+from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QFrame,
                                QVBoxLayout, QWidget)
 
 from .. import voices
-from ..presets import (CATEGORIES, DEFAULT_PRESETS, STANDARD_LINE, VIBE_SAMPLES, active_ref,
+from ..presets import (CATEGORIES, DEFAULT_PRESETS, VIBE_SAMPLES, active_ref,
                        best_for, category_of, close_to)
 from .reference_panel import ReferencePanel
 from . import theme
 from PySide6.QtGui import QColor, QFont, QIcon
 
 from .components import set_tone
-from .components import (Callout, ColorDot, ElidedLabel, EmptyState, GridFlow, IconLabel,
+from .components import (Callout, ElidedLabel, EmptyState, GridFlow, IconLabel,
                          SearchField, SplitButton, button, chip, FlowLayout, icon_button, label,
                          section)
 
@@ -232,12 +232,28 @@ class MasterDetail(QSplitter):
             self._size_headers()
         return False
 
+    def _tile_width(self) -> int:
+        """Tiles share the row: as many columns as fit at the base width, each widened
+        (up to 1.35×) so the row is filled instead of leaving a gap at the right."""
+        base = self._tile.width()
+        s = self.list.spacing()
+        vw = self.list.viewport().width() - 2
+        cols = max(1, (vw - s) // (base + s))
+        return max(base, min(int(base * 1.35), (vw - s) // cols - s))
+
     def _size_headers(self):
         w = max(100, self.list.viewport().width() - 2 * self.list.spacing() - 2)
+        tw = self._tile_width()
+        tile = QSize(tw, self._tile.height())
         for i in range(self.list.count()):
             it = self.list.item(i)
             if it.data(Qt.UserRole + 2) == "header":
-                it.setSizeHint(QSize(w, 32))
+                it.setSizeHint(QSize(w, 28))
+            elif it.sizeHint() != tile:
+                it.setSizeHint(tile)
+                cw = self.list.itemWidget(it)
+                if cw is not None:
+                    cw.setFixedWidth(tw)
 
     def add_footer(self, w: QWidget):
         """Something under the list (a legend, a count)."""
@@ -267,7 +283,9 @@ class MasterDetail(QSplitter):
         it.setForeground(QColor(theme.TEXT_2))
         f = theme.sans(8.5, QFont.DemiBold)
         it.setFont(f)
-        it.setSizeHint(QSize(100, 32))
+        it.setSizeHint(QSize(100, 32 if not self.grid else 28))
+        # left-aligned with the tiles under it (IconMode centres item text otherwise)
+        it.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         it.setToolTip(t)
         self.list.addItem(it)
         if self.grid:
@@ -309,7 +327,12 @@ class MasterDetail(QSplitter):
         it = QListWidgetItem()
         it.setData(Qt.UserRole, key)
         it.setData(Qt.UserRole + 1, (search_text or str(key)).lower())
-        it.setSizeHint(self._tile if self.grid else QSize(100, 48))
+        if self.grid:
+            tw = self._tile_width()
+            it.setSizeHint(QSize(tw, self._tile.height()))
+            row.setFixedWidth(tw)
+        else:
+            it.setSizeHint(QSize(100, 48))
         self.list.addItem(it)
         self.list.setItemWidget(it, row)
         if callable(detail) and not isinstance(detail, QWidget):
@@ -322,6 +345,14 @@ class MasterDetail(QSplitter):
     def set_row(self, key, row: QWidget):
         it = self._items.get(key)
         if it is not None:
+            old = self.list.itemWidget(it)
+            if old is not None:
+                old.hide()        # (Qt only deleteLater()s it: until then it stayed drawn
+                #                    at the top-left, over the first tile)
+            if self.grid:         # the same width and selection mark as the tile it replaces
+                row.setFixedWidth(self._tile_width())
+                if self.list.currentItem() is it:
+                    row.setProperty("selected", True)
             self.list.setItemWidget(it, row)
 
     def set_search_text(self, key, text: str):
@@ -348,6 +379,15 @@ class MasterDetail(QSplitter):
         return it.data(Qt.UserRole) if it else None
 
     def _changed(self, it, _prev):
+        # The selection mark is on the tile itself (a border in the same geometry), so
+        # the marked card is always the one whose detail is open.
+        for item, on in ((_prev, False), (it, True)):
+            w = self.list.itemWidget(item) if item is not None else None
+            if w is not None and w.property("selected") != on:
+                w.setProperty("selected", on)
+                w.style().unpolish(w)
+                w.style().polish(w)
+                w.update()
         key = it.data(Qt.UserRole) if it else None
         w = self.detail(key) if key is not None else None
         self.stack.setCurrentWidget(w if w is not None else self.empty)
@@ -380,10 +420,7 @@ class MasterDetail(QSplitter):
                 it.setHidden(hide)
                 total += 1
                 shown += not hide
-        self.shown_count, self.total_count = shown, total
         self.filtered.emit(shown, total)
-
-    shown_count = total_count = 0
 
 
 # ------------------------------------------------------------------ preset editor
@@ -448,6 +485,9 @@ class PresetCard(QWidget):
         self.b_delete = icon_button("trash-2", "Remove this voice from this game (other games "
                                     "keep it)", lambda: self.delete.emit(self.pid),
                                     danger=True)
+        # quiet until hovered: a red bin always in view pulls the eye to the one action
+        # that destroys something
+        self.b_delete.setIcon(theme.icon("trash-2", "TEXT_2", 16, active="DANGER"))
         top.addWidget(self.b_delete)
         lay.addLayout(top)
         # Renamed in this game: its own name, one click away.
@@ -791,6 +831,9 @@ class PresetCard(QWidget):
         self.lbl_close.setVisible(bool(near))
         self.b_prepare.setVisible(status in ("", "failed"))
         if hasattr(self, "tag_flow"):               # the drawer's chips
+            # (the chips say gender, age, pitch, accent: the line saying the same in
+            # words, cut off with "…", isn't needed)
+            self.lbl_note.setVisible(False)
             self.tag_flow.clear()
             for t in (p.get("gender", ""), nice(p.get("age", "")).lower(),
                       nice(p.get("pitch", "")).lower(),
@@ -888,7 +931,7 @@ class _MiniWave(QWidget):
         from PySide6.QtGui import QColor, QPainter
         p = QPainter(self)
         col = QColor(theme.resolve(self.tone))
-        col.setAlphaF(0.75)
+        col.setAlphaF(0.45)
         n = max(8, (self.width() + 2) // 5)
         for i in range(n):
             a = self.amp[i % len(self.amp)]
@@ -913,16 +956,16 @@ class VoiceTile(QFrame):
         top.setSpacing(10)
         play = icon_button("play", f"Hear {p.get('name', 'this voice')}",
                            lambda _=False: view.preview.emit(pid), size=14)
-        play.setObjectName("roundPrimary")
+        play.setObjectName("roundSoft")              # (fifty solid pink circles: too loud)
         from . import theme as _t
-        play.setIcon(_t.icon("play", "ON_ACCENT", 14))
+        play.setIcon(_t.icon("play", "ACCENT", 14))
         play.setFixedSize(36, 36)
         top.addWidget(play, 0, Qt.AlignTop)
         col = QVBoxLayout()
         col.setSpacing(1)
         g = p.get("gender")
         pitch = nice(p.get('pitch', '')).lower().replace(" pitch", "")
-        accent = nice(p.get('accent', '').replace(' accent', '')).lower() or "any accent"
+        accent = nice(p.get('accent', '').replace(' accent', '')).lower()   # ("any": nothing)
         sub = " · ".join(x for x in (pitch, accent) if x)      # "low · american"
         self.t = ElidedLabel(p.get("name", ""), "strong")
         self.s = ElidedLabel(sub, "footnote")
@@ -938,7 +981,7 @@ class VoiceTile(QFrame):
         view._stars[pid] = self.star
         top.addWidget(self.star, 0, Qt.AlignTop)
         lay.addLayout(top)
-        lay.addWidget(_MiniWave(pid, "MALE" if g == "male" else "ACCENT"))
+        lay.addWidget(_MiniWave(pid, "TEXT_3"))       # decoration: quiet, not the accent
         foot = QHBoxLayout()
         foot.setSpacing(6)
         users = view.used.get(pid, [])
@@ -1033,7 +1076,8 @@ class PresetsView(QWidget):
             flow.addWidget(c)
         self.filter_chips["all"].setChecked(True)
         for key, c in self.filter_chips.items():   # short names, as on the board
-            short = {"Character Personalities": "Personalities", "Male Voices": "Male",
+            short = {"Character Personalities": "Personalities",
+                     "Male Voices": "Male voices",
                      "NPC & Professional": "NPC"}.get(c.accessibleName())
             short = short or c.accessibleName().split(" & ")[0]
             c.setText(short.replace("&", "&&"))
@@ -1043,6 +1087,13 @@ class PresetsView(QWidget):
                               slot=lambda on: self.set_used_mode("used" if on else "all",
                                                                  emit=True))
         self.chip_used.setProperty("round", True)
+        # groups | your picks: a divider between the two kinds of filter
+        sep = QFrame()
+        sep.setObjectName("vline")
+        sep.setFixedHeight(18)
+        flow.removeWidget(self.filter_chips["fav"])
+        flow.addWidget(sep)
+        flow.addWidget(self.filter_chips["fav"])
         flow.addWidget(self.chip_used)
         self.md.left_layout.insertWidget(1, chips)
         # Gender (combines with a group) and sort order.

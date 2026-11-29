@@ -11,13 +11,13 @@ from __future__ import annotations
 from typing import Callable
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from ..presets import CATEGORIES, CATEGORY, ROLE_CATEGORY, best_for, category_of
 from . import theme
 from .components import (ElidedLabel, Dialog, FlowLayout, GridFlow, IconLabel, SearchField,
-                         SegmentedControl, button, icon_button, label, section, set_tone)
+                         SegmentedControl, button, icon_button, label, section)
 
 CUSTOM = "custom"
 
@@ -54,6 +54,13 @@ def suggestions(presets: list[dict], gender: str, role: str, used: dict[str, lis
     return pool[:n]
 
 
+def _sentence(t: str) -> str:
+    """"Male Voices (10)" -> "Male voices (10)" (acronyms like NPC stay)."""
+    w = t.split(" ")
+    return " ".join([w[0]] + [x if x.isupper() or not x[:1].isalpha() else x.lower()
+                              for x in w[1:]])
+
+
 class VoiceTile(QFrame):
     """One voice card: name, what it's like, tag chips, who uses it and ▶. The whole
     card selects it; double-click uses it."""
@@ -61,7 +68,7 @@ class VoiceTile(QFrame):
     activated = Signal(object)
 
     def __init__(self, p: dict, used_by: list[str], is_current: bool,
-                 on_use: Callable[[str], None], on_play: Callable[[str], None],
+                 on_play: Callable[[str], None],
                  is_playing: Callable[[], bool] | None = None):
         super().__init__()
         self.setObjectName("card")
@@ -87,7 +94,10 @@ class VoiceTile(QFrame):
         ic = IconLabel("mars" if g == "male" else "venus", "MALE" if g == "male" else "FEMALE", 14)
         ic.setToolTip("Male voice" if g == "male" else "Female voice")
         top.addWidget(ic)
-        name = ElidedLabel(p.get("name", ""), "strong")
+        # "Tavern Keeper (M)": the ♂ beside it says that already
+        import re as _re
+        name = ElidedLabel(_re.sub(r"\s*\((?:M|F)\)$", "", p.get("name", "")), "strong")
+        name.setToolTip(p.get("name", ""))
         top.addWidget(name, 1)
         if is_current:
             cur = label("Current", "pill")
@@ -240,7 +250,7 @@ class VoicePicker(Dialog):
         grid = GridFlow(self.MIN_CARD, 8)
         for p in items:
             tile = VoiceTile(p, [n for n in self.used.get(p["id"], []) if n != self.character],
-                             self.current == "preset:" + p["id"], self._use, self._play,
+                             self.current == "preset:" + p["id"], self._play,
                              self.is_playing)
             tile.clicked.connect(self._select)
             tile.activated.connect(lambda t: self._use(t.value))
@@ -280,11 +290,13 @@ class VoicePicker(Dialog):
             w = self.jump.takeAt(0).widget()
             if w is not None:
                 w.deleteLater()
+        from .components import button as _button
         for head, text in self._heads:
-            short = text.split("  ·  ")[0]
-            c = chip(short, tip=f"Go to {short}",
-                     slot=lambda _=False, h=head: self.scroll.verticalScrollBar().setValue(
-                         h.y()))
+            short = _sentence(text.split("  ·  ")[0])
+            # links (they scroll the list), not tags
+            c = _button(short, "", "ghost", tip=f"Go to {short}",
+                        slot=lambda _=False, h=head: self.scroll.verticalScrollBar().setValue(
+                            h.y()))
             self.jump.addWidget(c)
 
     def _build(self):
@@ -360,10 +372,13 @@ class VoicePicker(Dialog):
             if scroll:
                 self.scroll.ensureWidgetVisible(tile, 0, 40)
         self.b_use.setEnabled(tile is not None and tile.value != self.current)
+        self.b_use.setToolTip("")
         if tile is None:
             self.b_use.setText("Use voice")
         elif tile.value == self.current:
-            self.b_use.setText("Already in use")
+            # the button always names its action; why it's off is in the tooltip
+            self.b_use.setText("Use voice")
+            self.b_use.setToolTip(f"Already {self.character}'s voice")
         else:
             self.b_use.setText(f"Use {tile.name} for {self.character}")
 

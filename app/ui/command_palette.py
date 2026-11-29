@@ -9,9 +9,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QDialog, QFrame, QListWidget, QListWidgetItem, QVBoxLayout)
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtWidgets import (QDialog, QFrame, QListWidget, QListWidgetItem,
+                               QStyledItemDelegate, QVBoxLayout)
 
 from . import theme
 from .components import SearchField, float_shadow, label
@@ -57,6 +58,33 @@ def ranked(commands: list[Command], query: str, limit: int = 60) -> list[Command
     return [c for _s, _i, c in scored[:limit]]
 
 
+_KEYS = Qt.UserRole + 1
+
+
+class _KeysDelegate(QStyledItemDelegate):
+    """A command row as usual, plus its shortcut as a keycap at the right edge."""
+
+    def paint(self, p: QPainter, opt, index):
+        super().paint(p, opt, index)
+        keys = index.data(_KEYS)
+        if not keys:
+            return
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        f = QFont(theme.SANS)
+        f.setPixelSize(theme.FS_XS)
+        f.setWeight(QFont.Medium)
+        p.setFont(f)
+        w = p.fontMetrics().horizontalAdvance(keys) + 14
+        r = QRectF(opt.rect.right() - 10 - w, opt.rect.center().y() - 10, w, 20)
+        p.setPen(QColor(theme.BORDER_HOVER))
+        p.setBrush(QColor(theme.ELEVATED))
+        p.drawRoundedRect(r, 5, 5)
+        p.setPen(QColor(theme.TEXT_2))
+        p.drawText(r, Qt.AlignCenter, keys)
+        p.restore()
+
+
 class CommandPalette(QDialog):
     def __init__(self, parent, commands: list[Command]):
         super().__init__(parent)
@@ -81,6 +109,7 @@ class CommandPalette(QDialog):
         self.list = QListWidget()
         self.list.setObjectName("paletteList")
         self.list.setFrameShape(QFrame.NoFrame)
+        self.list.setItemDelegate(_KeysDelegate(self.list))
         self.list.setUniformItemSizes(True)
         self.list.itemActivated.connect(self._run)
         self.list.itemClicked.connect(self._run)
@@ -146,14 +175,13 @@ class CommandPalette(QDialog):
             self.list.setCurrentRow(first)
 
     def _add(self, c: Command):
-        if True:
-            it = QListWidgetItem(f"{c.title}")
-            if c.icon:
-                it.setIcon(theme.icon(c.icon, "TEXT_2", 16))
-            it.setToolTip(c.kind)
-            it.setData(Qt.UserRole, c)
-            it.setText(f"{c.title}" + (f"      {c.keys}" if c.keys else ""))
-            self.list.addItem(it)
+        it = QListWidgetItem(c.title)
+        it.setData(_KEYS, c.keys.replace("Return", "Enter") if c.keys else "")
+        if c.icon:
+            it.setIcon(theme.icon(c.icon, "TEXT_2", 16))
+        it.setToolTip(c.kind)
+        it.setData(Qt.UserRole, c)
+        self.list.addItem(it)
 
     def visible_titles(self) -> list[str]:
         return [self.list.item(i).data(Qt.UserRole).title for i in range(self.list.count())
