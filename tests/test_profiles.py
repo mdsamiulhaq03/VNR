@@ -79,7 +79,7 @@ def test_old_records_and_odd_values_load_safely(tmp_path):
     data = json.loads(path.read_text(encoding="utf-8"))
     data["voices"]["G"]["Old"]["profile"] = {"personality": "Shy", "description": 5,
                                              "junk": {"value": "x"}}
-    data["voices"]["G"]["Older"] = {"gender": "female", "preset": "f-kuudere"}
+    data["voices"]["G"]["Older"] = {"gender": "female", "preset": "f-aiko"}
     path.write_text(json.dumps(data), encoding="utf-8")
     c2 = Config(path)
     assert profiles.value(c2.character("G", "Old"), "personality") == "Shy"

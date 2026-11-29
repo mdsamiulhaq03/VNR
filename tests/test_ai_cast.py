@@ -456,7 +456,7 @@ def test_design_from_profile_reads_the_profile_words(cfg):
     assert d["gender"] == "female" and d["accent"] == "british accent"
     assert d["pitch"] == "high pitch"                       # energetic, sweet, playful
     assert d["age"] == "young adult" and d["style"] == ""
-    assert d["category"] == "seductive"                     # love interest
+    assert d["category"] == "lead-f"                        # love interest
     assert "Cheerful" in d["note"]
     takes = d["script"]
     assert len(takes) == 3 and takes[0].startswith("Oh, you're back!")    # her own lines
@@ -465,7 +465,7 @@ def test_design_from_profile_reads_the_profile_words(cfg):
                                          "source": "user"}}, "gender": "female"}
     d2 = ai_cast.design_from_profile(older, "Queen")
     assert d2["age"] == "middle-aged" and d2["pitch"] == "low pitch"
-    assert d2["category"] == "mature" and d2["script"] is None
+    assert d2["category"] == "support-f" and d2["script"] is None
 
 
 def test_voice_from_profile_without_ai_makes_a_new_voice_on_apply(cfg, monkeypatch):

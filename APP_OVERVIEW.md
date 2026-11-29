@@ -32,7 +32,7 @@ The loop:
    script, or the hook. Name tags like `Zalton (thinking)` become a mood, not a new
    character. Misread names are matched to known ones.
 3. **Give every character a voice.** New characters get a gender guess and an unused
-   voice preset (60 built-in presets in 12 categories). Each voice is turned into a
+   voice preset (47 built-in voices in 6 tier groups). Each voice is turned into a
    stable **VoiceStudio clone profile** so it sounds the same on every sentence.
 4. **Work out the emotion.** Stage directions (`*whispers*`), hearts, `~`, stutters,
    capitals, moans and name tags pick a mood. The mood selects an emotional *variant*
@@ -142,7 +142,8 @@ requirements*.txt
 README.md                   user-facing readme (features, hotkeys, troubleshooting)
 app/
   config.py                 Settings dataclass, Config (load/migrate/save), per-game records
-  presets.py                60 built-in voice presets, 12 categories, roles, sample lines
+  presets.py                47 built-in voices in 6 tier groups, roles, identities, v4 map
+  ref_scripts.py            each voice's reference script, preview lines, dialogue test suite
   voices.py                 gender guessing, effective design, instruct string, voice key,
                             preset picking, "Younger X" age variants
   name_data.py              given names by sex (public-domain US baby-name records)
@@ -565,83 +566,104 @@ renamed or merged.
 
 ### 8.2 Presets (`app/presets.py`, `app/ref_scripts.py`, `app/voice_refs.py`)
 
-`PRESETS_VERSION = 4`: the AVN voice library, **50 voices (40 female, 10 male) in 6
-groups**:
-- Seductive & Romantic (8).
-- Mature & Elegant (8).
-- Fantasy & Supernatural (10).
-- Character Personalities (8).
-- NPC & Professional (6, including Female Narrator).
-- Male Voices (10, including Male Narrator).
+`PRESETS_VERSION = 5`: the adult-VN voice library, **47 voices (35 female, 12 male) in 6
+tier groups** (`CATEGORIES`, each with a `tier`; `TIERS` names the effort):
 
-IDs look like `f-succubus`, `f-elven-princess`, `m-dark-lord`. The two shopkeepers and two
-tavern keepers are `f-…` / `m-…` ("Shopkeeper (M)"). User presets are `u-<hex>`.
+| Group key | Title | Tier | Voices |
+|---|---|---|---|
+| `lead-f` | Leading Ladies | main (extra effort) | 10 |
+| `support-f` | Supporting Women | side (medium) | 15 |
+| `extra-f` | Background Women | background (generic) | 10 |
+| `lead-m` | Leading Men | main (extra effort) | 2 |
+| `support-m` | Supporting Men | side (medium) | 5 |
+| `extra-m` | Background Men | background (generic) | 5 |
+
+IDs are names (`f-mara`, `m-adrian`) or `f-bg-…` / `m-bg-…` for background voices. The two
+narrators are `f-bg-narrator` and `m-bg-narrator` (`"narration"` in `best_for`). There is
+no whisper preset: whispering is a mood variant of every voice. User presets are `u-<hex>`.
+The full list with designs, scripts and measurements is `docs/VOICE_LIBRARY.md`.
 
 Each preset has:
-- `id`, `name`, `gender`;
-- `age` (young adult / middle-aged / elderly), `pitch` (5 levels), `accent` (10),
-  `style` (`""` or `"whisper"`, only Whisper);
-- `vibe` (= its own id), `seed`;
-- `note` (personality), `texture` (target delivery), `speed` (0.85–1.15, played, not
-  part of the key), `category`, `best_for`.
+- `id`, `name`, `gender`, `age` (young adult / middle-aged / elderly; elderly only for
+  background voices), `pitch` (5 levels), `accent` (OmniVoice's 10, `presets.ACCENTS`),
+  `style` (`""`), `vibe` (= its own id), `seed`;
+- `category`, `tier`, `effort`, `best_for` (roles; `ROLE_CATEGORIES` maps a role to its
+  group per gender, `category_for_role(role, gender)`, `fit_category(cat, gender)` moves a
+  group to the same tier of the other gender and maps v4 keys);
+- `note` (personality), `texture` (short delivery), `speed` (0.85–1.15, played, not part of
+  the key);
+- `identity`: texture, resonance, weight, brightness, breathiness, articulation, pacing,
+  rhythm, emotion, personality, signature (+ `scenes` for main voices: relaxed,
+  embarrassed, teased, flirting, vulnerable, arguing, intimate). Shown on the Voices page
+  (`identity_summary`). These describe the performance; they are not engine settings;
+- `gen`: `{"num_step": 32, "guidance_scale": 2.0}`, the settings its reference take was
+  made with.
 
-What really differs, and the limits:
-- The engine only takes gender/age/pitch/accent/style + seed. No two female voices share
-  age + pitch + accent + style.
-- Each voice reads its **own reference script**. `ref_scripts.REF_SCRIPTS[id]` holds 3
-  takes of 25-45 words written as that character speaking. The designed voice reads
-  take 1, and the clone copies that delivery.
-- Words like "husky" are the delivery the script aims for, not engine parameters.
-- Measured on OmniVoice: the pitch tags are followed loosely. Seeds were tuned with
-  `tools/check_voices.py` (every same-gender pair). Pairs that still measure alike are
-  in `MEASURED_ALIKE`, and the details panel names them.
+What really differs, and the limits (checked in the installed VoiceStudio, Nov 2026):
+- OmniVoice's `instruct` is a closed list (gender, age, pitch, `whisper`, 10 accents;
+  anything else is an error). No two voices of a gender share age + pitch + accent +
+  style (`distinct_problems()` must stay empty).
+- `/v1/audio/speech` forwards only `num_step`, `guidance_scale`, `seed`, `speed`,
+  `duration`, `denoise`, `preprocess_prompt`, `language`, `instruct`; `t_shift`, the
+  temperatures and the layer penalty stay at OmniVoice's defaults. Its default is 16 steps.
+- Inline tags OmniVoice reads there: the 13 reaction tags (`[laughter]`, `[sigh]`,
+  `[question-en]`, `[surprise-ah]`, `[dissatisfaction-hnn]`...). `[pause]`, `[slow]`,
+  `[fast]`, `[emphasis]` are only parsed by VoiceStudio's `/generate` / audiobook path, so
+  the app doesn't use them.
+- Personality comes from the voice's own **reference script** and its **reference take**.
+  `ref_scripts.REF_SCRIPTS[id]` is a run of 4-10 s passages written as that character
+  speaking: 8-10 passages (150-250 words) for main voices, 5-7 (~100-120) for side voices,
+  3 (~50-60) for background ones. `TEST_LINES` / `TEST_SETS` are the dialogue suite every
+  voice is tested with (casual, flirt, shy, confession, intimate, jealous, angry, sad,
+  excited with `[laughter]`, reconcile with `[sigh]`, a long line).
 
-**Real recordings.** A voice is cloned from a real clip instead of a design when it has
-one. `presets.active_ref(p)` picks, in order:
-1. the user's chosen take (`p["takes"][n]`, `p["use_take"]`; files in
-   `%APPDATA%/VNReader/voice_refs/<id>/take<n>.wav`);
-2. the bundled sample (`p["sample"]`, from `assets/voices/refs.json`);
-3. otherwise the designed voice.
+**Bundled reference takes.** Every built-in voice is cloned from its own take,
+`assets/voices/<id>.flac`, listed in `assets/voices/refs.json` with its exact transcript
+(one passage of its script), instruct, seed, steps and guidance. `presets.defaults()`
+attaches it as `p["sample"]` and sets the preset's seed to the take's. They are made by
+`tools/voice_lab/build.py` (needs VoiceStudio; see "Voice lab" in section 15): for each voice, takes of
+several passages x seeds at 32 steps, each measured (`tools/voice_lab/score.py`: clip
+checks, transcript accuracy through a local ASR, pitch band and movement, pauses, closeness
+to voices already made); the best are cloned and read the test suite at the app's Best
+quality (transcript accuracy, failed lines, pitch/timbre drift from the reference); the best
+combined take is saved. Main voices: 30 takes, 4 finalists, all 12 test lines, stricter
+limits (clone WER <= 3 %, no failed line, drift <= 2 semitones), up to 3 rounds of new
+seeds. Nobody listened to the takes: `build/voice_lab/library_status.json` says
+"technically tested". `VoiceBank.read_ref` sends a FLAC take as WAV.
 
-The voice key then gets `|ref:<hash>` (audio + transcript), so a new take means a new
-clone, and `prune()` deletes the old one. An edited script (`p["script"]`) adds `|s:<hash>`.
+`presets.active_ref(p)` picks, in order:
+1. the user's chosen take (`p["takes"][n]`, `p["use_take"]`, n up to the script's length;
+   files in `%APPDATA%/VNReader/voice_refs/<id>/take<n>.wav`);
+2. the bundled take (`p["sample"]`);
+3. otherwise the designed voice (only user voices): it reads the first ~24 words of
+   passage 1 (`presets.design_reference`).
 
-`voice_refs.save_take` trims silence and checks every clip before it is used: 4-10 s
-(OmniVoice: "Use a 3–10 seconds reference audio clip"),
-not clipped, loud enough, at least 18 dB above the background, plus
-`audio_qa.reference_ok`. Measured: a 7-10 s reference makes a line in ~3.3 s, 27 s in
-~4.7 s, so a reference is part of one take, never a whole script. User takes are sent
-without a transcript: VoiceStudio transcribes them itself (Whisper), so a take may stop
-after a few sentences. A designed voice reads the first ~24 words of take 1
-(`presets.design_reference`).
+The voice key gets `|ref:<hash>` (audio + transcript), so a new take means a new clone, and
+`prune()` deletes the old one. An edited script (`p["script"]`, 3+ passages) adds
+`|s:<hash>` for designed voices.
 
-**Bundled samples** (`tools/import_samples.py`, one real speaker per voice):
+`voice_refs.save_take` trims silence and checks every clip before it is used: 4-10 s, not
+clipped, loud enough, at least 18 dB above the background, plus `audio_qa.reference_ok`.
+User takes are sent without a transcript (VoiceStudio transcribes them).
 
-| Speaker | Voice | License |
-|---|---|---|
-| LibriSpeech 8463 | Female Innkeeper | CC BY 4.0 |
-| LibriSpeech 1995 | Lady Evelyn | CC BY 4.0 |
-| LibriSpeech 2961 | Kuudere | CC BY 4.0 |
-| LibriSpeech 3575 | Shopkeeper | CC BY 4.0 |
-| LibriSpeech 2094 | Guild Receptionist | CC BY 4.0 |
-| LJSpeech | Female Narrator | public domain |
-
-Attribution: LibriSpeech ASR corpus (V. Panayotov, G. Chen, D. Povey, S. Khudanpur),
-CC BY 4.0. The LJ Speech Dataset (K. Ito, L. Johnson), public domain. These are neutral
-audiobook readings, so those 6 voices sound calm.
-
-Other helpers: `distinct_problems()` must stay empty. `close_to(p)` lists voices one
-setting apart or measured alike. `ROLES`/`ROLE_CATEGORY` map roles to groups.
-`sample_line(p)` and `STANDARD_LINE` give the previews. The old group keys resolve
-through `LEGACY_CATEGORY`. Narrator voices (`"narration"` in `best_for`) are kept for
-the narrator (`voices.is_narrator_voice`).
+Other helpers: `close_to(p)` lists voices one setting apart or in `MEASURED_ALIKE`.
+`sample_line(p)` and `STANDARD_LINE` give the previews. Narrator voices are kept for the
+narrator (`voices.is_narrator_voice`). New characters get the leading voices first, then
+supporting, then background (`voices.AUTO_ORDER`), the role's group first.
 
 On load (`Config._load`):
-- Settings from an older `PRESETS_VERSION` get the whole set replaced, user presets
-  included. Every character is re-cast, and favourites are cleared (`_replace_presets`).
-  The user's own `voice_override`s are kept.
-- New built-in presets are added once (`preset_defaults_seen`); deleted ones never
-  return.
+- **v4 settings** go through `_migrate_presets_v5` (nothing re-cast at random): every old
+  built-in id maps to the new voice of the same kind (`presets.LEGACY_PRESET_MAP`, all 50).
+  Hand-picked characters (`preset_auto` False) keep the mapped voice even if it is shared;
+  automatic ones that would collide get the next free voice. Every `voice_override` stays,
+  except one pointing at an old built-in voice's own clone, which becomes the mapped preset.
+  User presets stay (a "Like X" vibe follows the map; v4 group keys become tier groups);
+  favourites, per-game voice names and removed voices follow the map. Takes recorded for
+  old built-ins are not carried over (files stay). Notes go to the log
+  (`cfg.migration_notes`).
+- Settings older than v4 get the whole set replaced and every character re-cast
+  (`_replace_presets`); the user's own `voice_override`s are kept.
+- New built-in presets are added once (`preset_defaults_seen`); deleted ones never return.
 
 ### 8.3 Designs and keys (`app/voices.py`)
 
@@ -1418,7 +1440,23 @@ which the feature arrived (`test_v5.py` … `test_v9_ui.py`, `test_*_v10.py`). N
 | `test_covers.py` | cover art: loose, menu folder, inside `.rpa`, survives folder deletion, follows rename/merge |
 | `test_cast_groups.py` | the five Cast groups, moves keep the character and own voices, Main by hand only, portraits (paste/drop/grab files, rename/merge/delete), voice clashes, new-character popup and skipping |
 
-`tools/check_voices.py` was used to tune preset seeds against a running VoiceStudio;
+| `test_voice_library.py` | the 47-voice set, scripts per tier, dialogue suite, bundled takes (exist, pass the clip check, exact transcript), v4 -> v5 and v3 migration, Voices page filters/details/scripts |
+| `test_voice_library_live.py` | needs VoiceStudio (skipped otherwise): every bundled take cloned and speaking through `/v1/audio/speech` (WAV, clip check, transcript), a character's preset and override through `SpeechQueue` |
+
+**Voice lab** (`tools/voice_lab/`, makes the bundled reference takes; needs VoiceStudio):
+- `asr_worker.py`: a local transcription server (NVIDIA Parakeet TDT 0.6b v3, int8, via
+  sherpa-onnx, ~0.5 s per clip on the CPU). Run it with VoiceStudio's own Python
+  (`E:\Voice Studio\VoiceStudio\project\.venv\Scripts\python.exe tools\voice_lab\asr_worker.py`),
+  which has sherpa-onnx and the model already; VoiceStudio's own `/v1/audio/transcriptions`
+  (WhisperX on the CPU here, ~15 s a clip) is the fallback.
+- `build.py --phase 1..7` (1 leading ladies, 2 leading men, 3/4 supporting women/men,
+  5/6 background women/men, 7 compare every same-gender pair) or `--ids f-mara ...`;
+  `--fresh` forgets cached takes. Every take and test line stays in `build/voice_lab/<id>/`
+  (reruns reuse them); results in `build/voice_lab/library_status.json` and `pairs.json`.
+- `score.py`: the measurements (pitch track, timbre fingerprint, pauses, word error rate).
+- `report.py`: writes `docs/VOICE_LIBRARY.md` from the presets, scripts and status file.
+
+`tools/check_voices.py` compares the voices' pitch/timbre against a running VoiceStudio;
 `tools/emotion_demo.py` prints what `emotion.parse` does to sample lines;
 `tools/make_icon.py` renders the app icon.
 

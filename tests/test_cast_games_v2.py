@@ -31,64 +31,64 @@ def test_quality_steps_no_more_crackly_first_sentence(win):
 # ------------------------------------------------------------------ picker
 def test_suggestions_follow_role_then_gender():
     ps = presets.defaults()
-    used = {"f-tomboy": ["Mila"]}
+    used = {"f-anya": ["Mila"]}
     sug = suggestions(ps, "female", "tomboy", used)
-    assert [presets.category_of(p) for p in sug] == ["personality"] * 5
-    assert "f-tomboy" not in [p["id"] for p in sug[:-1]]   # used ones last (or not shown)
+    assert [presets.category_of(p) for p in sug] == ["support-f"] * 5
+    assert "f-anya" not in [p["id"] for p in sug[:-1]]   # used ones last (or not shown)
     plain = suggestions(ps, "male", "", {})
     assert all(p["gender"] == "male" for p in plain)
     narr = suggestions(ps, "female", "narration", {})
-    assert [p["id"] for p in narr] == ["f-female-narrator", "m-male-narrator"]
+    assert [p["id"] for p in narr] == ["f-bg-narrator", "m-bg-narrator"]
 
 
 def test_voice_picker_lists_groups_and_chooses(win, app):
-    rec = {"gender": "female", "preset": "f-velvet", "role": "boss"}
-    dlg = VoicePicker(win, "Aida", rec, win.cfg.settings.presets, {"f-velvet": ["Aida"]},
+    rec = {"gender": "female", "preset": "f-celeste", "role": "boss"}
+    dlg = VoicePicker(win, "Aida", rec, win.cfg.settings.presets, {"f-celeste": ["Aida"]},
                       win.chars.sources, lambda pid: None)
     tiles = dlg.tiles()
     n_female = sum(p["gender"] == "female" for p in win.cfg.settings.presets)
     # the current voice first, 5 suggested, then every female voice (filter: female)
-    assert tiles[0].pid == "f-velvet" and tiles[0].is_current
+    assert tiles[0].pid == "f-celeste" and tiles[0].is_current
     assert len(tiles) == 1 + 5 + n_female
-    assert "boss" in presets.CATEGORY["mature"]["best_for"]
+    assert "boss" in presets.CATEGORY["support-f"]["best_for"]
     first5 = [t.pid for t in tiles[1:6]]
-    assert all(presets.category_of(presets.by_id(win.cfg.settings.presets)[p]) == "mature"
+    assert all(presets.category_of(presets.by_id(win.cfg.settings.presets)[p]) == "support-f"
                for p in first5)
     dlg.gender.set_value("all", emit=True)
-    assert len(dlg.tiles()) == 1 + 5 + 50
+    assert len(dlg.tiles()) == 1 + 5 + 47
     dlg.search.setText("american boss")
-    assert {t.pid for t in dlg.tiles()} == {"f-empress", "m-deep-voice"}   # female + male
+    assert {t.pid for t in dlg.tiles()} == {"f-diane", "f-celeste", "m-marcus"}   # f + m
     dlg.gender.set_value("female", emit=True)
-    assert {t.pid for t in dlg.tiles()} == {"f-empress"}
-    dlg._use("preset:f-empress")
-    assert dlg.choice == "preset:f-empress"
+    assert {t.pid for t in dlg.tiles()} == {"f-diane", "f-celeste"}
+    dlg._use("preset:f-helena")
+    assert dlg.choice == "preset:f-helena"
 
 
 def test_role_switches_to_a_fitting_voice(win, app, monkeypatch):
     monkeypatch.setattr(win, "_preview", lambda name: None)
-    win.cfg.character(win.game, "Aida").update(gender="female", preset="f-sweetheart")
+    win.cfg.character(win.game, "Aida").update(gender="female", preset="f-mara")
     win._char_role("Aida", "boss")
     rec = win.cfg.character(win.game, "Aida")
     assert rec["role"] == "boss"
     assert presets.category_of(presets.by_id(win.cfg.settings.presets)[rec["preset"]]) == \
-        "mature"
+        "support-f"
     win._char_reroll("Aida")                        # ✨ stays in the role's group
     rec = win.cfg.character(win.game, "Aida")
     assert presets.category_of(presets.by_id(win.cfg.settings.presets)[rec["preset"]]) == \
-        "mature"
+        "support-f"
     card = win.chars.cards["Aida"]
     assert card.lbl_voice.text() == presets.by_id(win.cfg.settings.presets)[rec["preset"]]["name"]
-    assert "Mature" in card.lbl_kind.text()
+    assert "Supporting Women" in card.lbl_kind.text()
 
 
 def test_cast_grouped_by_voice_type(win, app):
-    win.cfg.character(win.game, "Mila").update(gender="female", preset="f-sweetheart")
-    win.cfg.character(win.game, "Jake").update(gender="male", preset="m-young-hero")
+    win.cfg.character(win.game, "Mila").update(gender="female", preset="f-mara")
+    win.cfg.character(win.game, "Jake").update(gender="male", preset="m-daniel")
     win._reload_characters()
     headers = [win.chars.md.list.item(i).text() for i in range(win.chars.md.list.count())
                if win.chars.md.list.item(i).data(0x0100) is None]
     # Group headings are sentence case (the redesign dropped all-caps labels).
-    assert "Seductive & Romantic" in headers and "Male Voices" in headers
+    assert "Leading Ladies" in headers and "Leading Men" in headers
     assert headers[0] == "Narrator"
     win.chars.cb_group.setCurrentIndex(win.chars.cb_group.findData("name"))
     assert win.cfg.settings.cast_group == "name"

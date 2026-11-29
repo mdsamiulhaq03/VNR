@@ -50,9 +50,10 @@
 ## Features
 
 - **A voice per character.** Speaker names are read from the name box; each new character
-  gets their own gender-matched voice from 60 built-in presets in 12 groups (seductive,
-  sweet, mature, male lead, narrator…). Voices are saved once in VoiceStudio, so a character
-  sounds the same on every line.
+  gets their own gender-matched voice from 47 built-in adult voices: 10 leading ladies and
+  2 leading men for the main cast, 20 supporting characters and 15 background voices
+  (including two narrators). Each has its own personality, script and reference take, and
+  is cloned once in VoiceStudio, so a character sounds the same on every line.
 - **Works with any game.** Screen OCR with PaddleOCR (PP-OCRv6, default) or Windows OCR (any
   language). For Ren'Py games it can read the game's script to fix OCR mistakes, or take
   every line straight from the game through an optional hook.

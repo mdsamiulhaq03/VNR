@@ -251,7 +251,7 @@ def test_voice_picker_keyboard_and_selection(win, app):  # noqa: F811
     from PySide6.QtGui import QKeyEvent
     from PySide6.QtCore import QEvent
     from app.ui.voice_picker import VoicePicker
-    rec = {"gender": "female", "preset": "f-velvet"}
+    rec = {"gender": "female", "preset": "f-celeste"}
     played = []
     dlg = VoicePicker(win, "Aida", rec, win.cfg.settings.presets, {}, win.chars.sources,
                       played.append)

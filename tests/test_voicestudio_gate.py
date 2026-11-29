@@ -109,7 +109,7 @@ def test_busy_voicestudio_is_not_a_failed_voice():
 
     c, _vs, bank, _ready = _bank()
     bank.vs = BusyOnce()
-    design = voices.effective({"preset": "f-temptress"}, presets.by_id(c.settings.presets))
+    design = voices.effective({"preset": "f-valentina"}, presets.by_id(c.settings.presets))
     assert bank.get_profile(design) == ""               # busy this time
     assert voices.voice_key(design) not in bank._failed
     assert bank.get_profile(design)                     # works the next time
