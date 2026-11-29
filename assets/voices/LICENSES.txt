@@ -1,15 +1,14 @@
-Bundled voice reference clips (assets/voices), one real speaker per VN Reader voice.
+Bundled voice reference takes (assets/voices), one per built-in VN Reader voice.
 
-LibriSpeech ASR corpus - Creative Commons Attribution 4.0 (CC BY 4.0)
-  V. Panayotov, G. Chen, D. Povey, S. Khudanpur, "LibriSpeech: an ASR corpus based on
-  public domain audio books", ICASSP 2015. https://www.openslr.org/12
-  f-female-innkeeper.wav   speaker 8463
-  f-lady-evelyn.wav        speaker 1995
-  f-kuudere.wav            speaker 2961
-  f-shopkeeper.wav         speaker 3575
-  f-guild-receptionist.wav speaker 2094
-  Changes: trimmed of silence, scaled down where they peaked above 0.95, 16-bit WAV.
+Every <voice id>.flac here was generated, not recorded: VoiceStudio's OmniVoice engine
+(k2-fsa/OmniVoice) read one passage of that voice's own reference script
+(app/ref_scripts.py, written for VN Reader) with the voice's design (gender, age, pitch,
+accent and a seed). tools/voice_lab/build.py made many takes per voice, measured them and
+kept the best one. No real person's voice is in these files.
 
-The LJ Speech Dataset - public domain
-  K. Ito, L. Johnson, https://keithito.com/LJ-Speech-Dataset/
-  f-female-narrator.wav    LJ001-0007
+refs.json lists, for each take, the exact transcript (the passage it reads), the
+instruct, seed, decoding steps and guidance it was made with.
+
+Changes after generation: silence trimmed at the start and end, stored as 16-bit FLAC.
+(The LibriSpeech / LJ Speech clips bundled before version 5 of the voice library are no
+longer included.)
