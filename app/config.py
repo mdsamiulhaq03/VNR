@@ -208,6 +208,101 @@ def _replace_presets(s: "Settings") -> None:
     s.presets_version = PRESETS_VERSION
 
 
+def _migrate_presets_v5(s: "Settings") -> list[str]:
+    """v4 -> v5 (the 47-voice library). Unlike _replace_presets nothing is re-cast at
+    random and nothing the user chose is dropped:
+      * every character on an old built-in voice gets the new voice of the same kind
+        (presets.LEGACY_PRESET_MAP). Hand-picked ones (preset_auto False) keep that voice
+        even if someone else in the game now has it too (the Cast page shows the clash);
+        automatic ones that would collide get the next free voice;
+      * voice_overrides stay. One pointing at an old built-in voice's own VoiceStudio
+        clone (deleted with that voice) becomes the mapped built-in voice instead;
+      * the user's own voices stay (a "Like X" vibe of an old voice follows the map);
+        favourites, per-game voice names and removed voices follow the map;
+      * recordings made for an old built-in voice are not carried over (the files stay
+        in voice_refs). Returns what changed, for the log."""
+    from .presets import LEGACY_PRESET_MAP as MAP, PRESETS_VERSION, defaults, fit_category
+    from .voices import pick_preset
+    notes: list[str] = []
+    new_builtin = defaults()
+    new_ids = {p["id"] for p in new_builtin}
+    own = []
+    for p in s.presets:
+        pid = str(p.get("id") or "")
+        if pid in MAP or pid in new_ids or not pid:
+            if p.get("takes"):
+                notes.append(f"recordings for old voice {p.get('name') or pid} not carried over")
+            continue                                  # an old (or already new) built-in
+        p = dict(p)
+        if p.get("vibe") in MAP:
+            p["vibe"] = MAP[p["vibe"]]
+        p["category"] = fit_category(p.get("category"), p.get("gender") or "female")
+        own.append(p)
+    s.presets = new_builtin + own
+    s.preset_defaults_seen = sorted(new_ids)
+    s.favorite_presets = list(dict.fromkeys(MAP.get(x, x) for x in s.favorite_presets
+                                            if MAP.get(x, x) in new_ids or
+                                            any(o["id"] == x for o in own)))
+    # Old built-in clones: bank entry id -> the old preset its key belongs to.
+    clone_of: dict[str, str] = {}
+    for key, e in (s.vs_voice_bank or {}).items():
+        parts = key.split("#")[0].split("|")
+        if len(parts) >= 3 and parts[2] in MAP and isinstance(e, dict) and e.get("id"):
+            clone_of[e["id"]] = parts[2]
+    by_id = {p["id"]: p for p in s.presets}
+    for game, chars in s.voices.items():
+        if not isinstance(chars, dict):
+            continue
+        for name, rec in chars.items():
+            if not isinstance(rec, dict):
+                continue
+            over = str(rec.get("voice_override") or "")
+            if over.startswith("vs:") and over[3:] in clone_of:
+                rec["voice_override"] = ""
+                rec["preset"] = MAP[clone_of[over[3:]]]
+                notes.append(f"{game}/{name}: override of old voice clone -> "
+                             f"{rec['preset']}")
+            old = rec.get("preset")
+            if old in MAP:
+                rec["preset"] = MAP[old]
+        # Automatic picks that now share a voice: hand-picked ones keep it, then the main
+        # cast, the one with the most lines, one already heard, one of the voice's gender;
+        # the rest move on to a free voice.
+        def rank(kv):
+            r = kv[1] if isinstance(kv[1], dict) else {}
+            voice = by_id.get(r.get("preset") or "", {})
+            return (r.get("preset_auto") is not False, r.get("main_cast") is not True,
+                    -int(r.get("lines") or 0), bool(r.get("unmet")),
+                    r.get("gender") != voice.get("gender"))
+        held: dict[str, str] = {}
+        for name, rec in sorted(chars.items(), key=rank):
+            if not isinstance(rec, dict) or not rec.get("preset") or rec.get("voice_override"):
+                continue
+            pid = rec["preset"]
+            if pid not in by_id:
+                continue
+            if pid not in held or rec.get("preset_auto") is False:
+                held.setdefault(pid, name)
+                continue
+            others = {k: v for k, v in chars.items() if k != name and isinstance(v, dict)}
+            narrator = name == NARRATOR
+            new = pick_preset(rec.get("gender", "unknown"), others, s.presets,
+                              rec.get("role", ""), narrator=narrator)
+            if new:
+                notes.append(f"{game}/{name}: {pid} already used by {held[pid]} -> {new}")
+                rec["preset"] = new
+                held[new] = name
+        info = (s.games or {}).get(game)
+        if isinstance(info, dict):
+            if info.get("removed_voices"):
+                info["removed_voices"] = sorted({MAP.get(x, x) for x in info["removed_voices"]})
+            if isinstance(info.get("voice_names"), dict):
+                info["voice_names"] = {MAP.get(k, k): v for k, v in info["voice_names"].items()
+                                       if MAP.get(k, k) in by_id}
+    s.presets_version = PRESETS_VERSION
+    return notes
+
+
 def _whisper_fix(s: "Settings") -> None:
     """Once: characters that were given a whisper preset (Yumi, Raven) automatically get a
     normal voice, since those whisper every line. Picking one again later sticks."""
@@ -230,7 +325,12 @@ class Config:
         self._lock = threading.RLock()
         self._migrated = False
         self.load_problem = ""                   # shown once by the UI when not ""
+        self.migration_notes: list[str] = []     # what the v4 -> v5 voice move changed
         self.settings = self._load()
+        if self.migration_notes:
+            from . import applog
+            for n in self.migration_notes:
+                applog.log("voices", f"voice library v5: {n}")
         if self._migrated:
             self.save()                          # the new voice set sticks
 
@@ -257,7 +357,11 @@ class Config:
                                  + (f" A copy was kept as {kept.name}." if kept else ""))
             return Settings()
         from .presets import PRESETS_VERSION, defaults
-        if int(data.get("presets_version") or 0) < PRESETS_VERSION:   # older settings
+        version = int(data.get("presets_version") or 0)
+        if version == 4:                                  # the 50-voice set -> 47 voices
+            self.migration_notes = _migrate_presets_v5(s)
+            self._migrated = True
+        elif version < PRESETS_VERSION:                   # much older settings
             _replace_presets(s)
             self._migrated = True
         else:
