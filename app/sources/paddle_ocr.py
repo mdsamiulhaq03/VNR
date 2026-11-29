@@ -120,10 +120,6 @@ def _cpu_engine(limit: int):
     return eng
 
 
-def gpu_failed() -> bool:
-    return _gpu_failed
-
-
 def _plain(s: str) -> str:
     """'cloše' -> 'close': the model's character set has accents English text doesn't."""
     s = unicodedata.normalize("NFKD", s)

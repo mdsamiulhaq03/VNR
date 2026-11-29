@@ -53,13 +53,15 @@ class PlayLog:
         self._lock = threading.RLock()
         self.games: dict[str, dict] = {}
         self._dirty = False
-        self._saved = 0.0
         from . import jsonfile
         raw, self.load_problem = jsonfile.read(self.path)
+        self.untrusted = bool(self.load_problem)          # see Config._load
+        self.read_only = self.load_problem.startswith("Couldn't open")
         if isinstance(raw, dict) and isinstance(raw.get("games") or {}, dict):
             self.games = raw.get("games") or {}
         elif raw is not None:                        # readable JSON, wrong shape
             kept = jsonfile.keep_copy(self.path)
+            self.untrusted = True
             self.load_problem = (f"{self.path.name} couldn't be used: started fresh."
                                  + (f" A copy was kept as {kept.name}." if kept else ""))
 
@@ -171,10 +173,10 @@ class PlayLog:
                 for n, g in self.games.items()}}
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = self.path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
-                tmp.replace(self.path)
-                self._dirty, self._saved = False, time.time()
+                if not self.read_only:
+                    from . import jsonfile
+                    jsonfile.write(self.path, json.dumps(data, ensure_ascii=False))
+                self._dirty = False
             except OSError:
                 pass
 

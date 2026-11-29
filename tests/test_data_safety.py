@@ -137,3 +137,141 @@ def test_ocr_stop_waits_for_the_loop(monkeypatch):
     src._thread.start()
     src.stop(wait=1.0)
     assert done.is_set()                                 # finished before stop returned
+
+
+# ---- power cuts: fsync, last-good copies, daily snapshots ----
+def test_saves_are_flushed_to_disk(tmp_path, monkeypatch):
+    import os
+    synced = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real(fd)))
+    cfg = Config(tmp_path / "settings.json")
+    cfg.settings.volume = 0.7
+    cfg.save()
+    assert synced, "settings were renamed into place without fsync"
+    synced.clear()
+    log = PlayLog(tmp_path / "playlog.json")
+    log.game("Eden")["notes"] = "x"
+    log.save(force=True)
+    assert synced
+
+
+def test_zero_filled_settings_come_back_from_the_last_good_copy(tmp_path):
+    p = tmp_path / "settings.json"
+    cfg = Config(p)
+    cfg.settings.volume = 0.33
+    cfg.save()
+    cfg.settings.volume = 0.44
+    cfg.save()                                   # the 0.33 file became the last-good copy
+    assert jsonfile.bak_path(p).is_file()
+    p.write_bytes(b"\0" * 4096)                  # what a power cut left behind
+    again = Config(p)
+    assert again.settings.volume in (0.33, 0.44)
+    assert "restored" in again.load_problem and again.untrusted
+    assert list(tmp_path.glob("settings.corrupt-*.json"))
+
+
+def test_daily_snapshot_is_used_when_nothing_newer_reads(tmp_path):
+    p = tmp_path / "playlog.json"
+    snap = jsonfile.snapshot_path(p, "20260101")
+    snap.parent.mkdir()
+    snap.write_text(json.dumps({"version": 1, "games": {"Eden": {"notes": "kept"}}}),
+                    "utf-8")
+    p.write_bytes(b"\0" * 100)
+    log = PlayLog(p)
+    assert log.games["Eden"]["notes"] == "kept" and "daily copy" in log.load_problem
+
+
+def test_auto_backup_zip_is_the_last_resort(tmp_path):
+    from app import backup
+    _data(tmp_path)
+    assert backup.auto_backup(tmp_path) is not None
+    (tmp_path / "settings.json").write_bytes(b"\0" * 10)
+    cfg = Config(tmp_path / "settings.json")
+    assert cfg.settings.volume == 0.3 and "automatic backup" in cfg.load_problem
+
+
+def test_a_deleted_settings_file_comes_back(tmp_path):
+    p = tmp_path / "settings.json"
+    cfg = Config(p)
+    cfg.settings.volume = 0.21
+    cfg.save()
+    cfg.save()
+    p.unlink()
+    assert Config(p).settings.volume == 0.21
+
+
+def test_a_damaged_file_never_replaces_a_good_copy(tmp_path):
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"volume": 0.5}), "utf-8")
+    jsonfile.keep_good_copies(p)
+    good = jsonfile.bak_path(p).read_text("utf-8")
+    p.write_bytes(b"\0" * 10)
+    jsonfile.keep_good_copies(p, now=10 ** 10)    # long after: would refresh the copy
+    assert jsonfile.bak_path(p).read_text("utf-8") == good
+
+
+def test_snapshots_keep_two_weeks(tmp_path):
+    p = tmp_path / "settings.json"
+    (tmp_path / "snapshots").mkdir()
+    for d in range(1, 21):
+        jsonfile.snapshot_path(p, f"202601{d:02d}").write_text("{}", "utf-8")
+    jsonfile.prune_snapshots(p)
+    left = sorted(x.name for x in (tmp_path / "snapshots").iterdir())
+    assert len(left) == 14 and left[0] == "settings-20260107.json"
+
+
+def test_unopenable_file_is_never_saved_over(tmp_path, monkeypatch):
+    from pathlib import Path
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"volume": 0.9}), "utf-8")
+    real = Path.read_text
+
+    def locked(self, *a, **k):
+        if self == p:
+            raise PermissionError("in use")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", locked)
+    cfg = Config(p)
+    monkeypatch.setattr(Path, "read_text", real)
+    assert cfg.read_only
+    cfg.settings.volume = 0.1
+    cfg.save()
+    assert json.loads(p.read_text("utf-8"))["volume"] == 0.9
+
+
+def test_no_voices_are_deleted_after_a_damaged_start(tmp_path):
+    from app.voice_bank import VoiceBank
+    p = tmp_path / "settings.json"
+    p.write_bytes(b"\0" * 10)
+    cfg = Config(p)
+    assert cfg.untrusted
+    cfg.settings.vs_voice_bank = {"k1": {"id": "p1"}}
+    deleted = []
+
+    class VS:
+        def delete_profile(self, pid):
+            deleted.append(pid)
+            return True
+
+        def profiles(self):
+            return [{"id": "x", "name": "VNR - A", "kind": "design"}]
+    bank = VoiceBank.__new__(VoiceBank)
+    bank.cfg, bank.vs = cfg, VS()
+    assert bank.prune(set()) == [] and bank.cleanup_legacy() == 0
+    assert cfg.settings.vs_voice_bank == {"k1": {"id": "p1"}} and not deleted
+
+
+def test_daily_copy_in_another_folder(tmp_path):
+    from app import backup
+    _data(tmp_path)
+    out = tmp_path / "other drive"
+    first = backup.daily_copy(tmp_path, out)
+    assert first is not None and first.is_file()
+    assert backup.daily_copy(tmp_path, out) is None          # once a day
+    for d in range(1, 20):
+        (out / f"{backup.DAILY_PREFIX}2026-01-{d:02d}.zip").write_bytes(b"x")
+    (out / f"{backup.DAILY_PREFIX}2026-01-01.zip").unlink()
+    first.unlink()
+    backup.daily_copy(tmp_path, out)
+    assert len(list(out.glob(f"{backup.DAILY_PREFIX}*.zip"))) == 14

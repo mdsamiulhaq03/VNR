@@ -53,7 +53,6 @@ class FilterResult:
     lines: list[str] = field(default_factory=list)
     boxes: list[tuple] = field(default_factory=list)    # (height, top, left, width) per line
     dropped: list[tuple[str, str]] = field(default_factory=list)       # (line, reason)
-    corrections: list[tuple[str, str]] = field(default_factory=list)   # (wrong, right)
     # Is the top line styled differently from the rest (other colour / size)? A name
     # line usually is. None = can't tell (one line, no boxes).
     top_styled: bool | None = None

@@ -107,9 +107,6 @@ class VoiceStudioEngine(TTSEngine):
     def _tier_now(self) -> str:
         return (getattr(self._local, "tier", None) or ("line", None))[0]
 
-    def _is_bg(self) -> bool:
-        return self._tier_now() != "line"
-
     @staticmethod
     def _rank(e: dict) -> int:
         if e["tier"] != "line" and e["urgent"] is not None:
@@ -319,19 +316,6 @@ class VoiceStudioEngine(TTSEngine):
     def voices(self) -> list[str]:
         return ["default"] + [p["id"] for p in self.profiles()]
 
-    def create_design_profile(self, name: str, instruct: str, vd_states: str, seed: int,
-                              language: str = "English") -> str:
-        """Save a designed voice as a profile so it never drifts. Returns the profile id."""
-        data = {"name": name, "kind": "design", "vd_states": vd_states, "instruct": instruct,
-                "seed": str(int(seed)), "language": language or "Auto", "ref_text": ""}
-        r = self._post("/profiles", 60, data=data)
-        if r.status_code != 200:
-            raise self._error(f"Couldn't create voice profile: HTTP {r.status_code} {r.text[:200]}")
-        pid = (r.json() or {}).get("id")
-        if not pid:
-            raise TTSError("VoiceStudio didn't return a profile id")
-        return pid
-
     def create_clone_profile(self, name: str, wav: bytes, ref_text: str,
                              language: str = "English") -> str:
         """Save a voice cloned from a reference clip. Every line spoken with it keeps
@@ -346,25 +330,6 @@ class VoiceStudioEngine(TTSEngine):
         if not pid:
             raise TTSError("VoiceStudio didn't return a profile id")
         return pid
-
-    def profile_reference(self, profile_id: str) -> tuple[bytes, str]:
-        """A saved voice's reference clip and its transcript."""
-        try:
-            r = self._session.get(self._url(f"/profiles/{profile_id}/audio"),
-                                  headers=self._headers(), timeout=30)
-            meta = self._session.get(self._url(f"/profiles/{profile_id}"),
-                                     headers=self._headers(), timeout=15)
-        except requests.RequestException as e:
-            raise self._error(f"VoiceStudio unreachable: {e}") from e
-        if r.status_code != 200 or not r.content:
-            raise self._error(f"Couldn't read the voice's reference: HTTP {r.status_code}")
-        text = ""
-        if meta.status_code == 200:
-            try:
-                text = (meta.json() or {}).get("ref_text") or ""
-            except ValueError:
-                pass
-        return r.content, text
 
     def delete_profile(self, profile_id: str) -> bool:
         try:

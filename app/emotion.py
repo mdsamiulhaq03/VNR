@@ -19,14 +19,12 @@ from dataclasses import dataclass
 _I = re.IGNORECASE
 
 # ------------------------------------------------------------------ moods
-# Variants: emotional clones every voice can have (see voice_bank.MOOD_SCRIPTS).
-VARIANTS = ("seductive", "aroused", "whisper", "happy", "sad", "angry")
 
 
 @dataclass(frozen=True)
 class Mood:
     name: str
-    variant: str          # one of VARIANTS, or "" = the normal voice
+    variant: str          # a voice_bank.MOOD_SCRIPTS mood, or "" = the normal voice
     speed: float
     triggers: str         # regex alternatives, matched at the start of a word
     tag: str = ""         # expression tag placed where the direction stood
@@ -154,7 +152,7 @@ _PH = "\x00"
 class Directed:
     spoken: str                  # text to synthesize ("" = nothing to say)
     mood: str = ""               # mood name, "" = neutral
-    variant: str = ""            # voice variant (VARIANTS) or ""
+    variant: str = ""            # voice variant (a mood clone) or ""
     speed: float = 1.0           # multiplier for the user's speed
     directions: tuple[str, ...] = ()
 
@@ -316,9 +314,6 @@ def split_speaker_tag(name: str) -> tuple[str, str]:
     if mood is None or not base or not re.search(r"\w", base):
         return name, ""
     return base, mood
-
-
-STRENGTHS = ("subtle", "normal", "strong")
 
 
 runs = 0          # parse() calls (mood detection) since start: see app/perf.py

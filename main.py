@@ -113,6 +113,14 @@ def main() -> int:
 
     from PySide6.QtWidgets import QApplication
 
+    from app import single_instance
+    if not single_instance.acquire():
+        # VN Reader is already open: show it. Never run two (each would save its own
+        # settings over the other's).
+        app = QApplication(sys.argv)
+        single_instance.show_running()
+        return 0
+
     from app import applog
     applog.install()                           # crashes + warnings -> Settings → Logs
 
@@ -151,6 +159,13 @@ def main() -> int:
     theme.apply(app, s.theme)                 # before any window: no flash of the other theme
     win = MainWindow(cfg)
     win.show()
+
+    def bring_to_front():
+        if win.isMinimized() or not win.isVisible():
+            win.showNormal()
+        win.raise_()
+        win.activateWindow()
+    server = single_instance.listen(bring_to_front)   # noqa: F841 (kept alive)
     return app.exec()
 
 

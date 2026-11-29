@@ -21,14 +21,12 @@ import re
 from .config import NARRATOR
 
 GENDERS = ["female", "male", "unknown"]
-AGES = ["child", "teenager", "young adult", "middle-aged", "elderly"]
 # The ages that can be picked (adult content: every voice has seductive variants).
 ADULT_AGES = ["young adult", "middle-aged", "elderly"]
 PITCHES = ["very low pitch", "low pitch", "moderate pitch", "high pitch", "very high pitch"]
 ACCENTS = ["american accent", "british accent", "australian accent", "canadian accent",
            "indian accent", "japanese accent", "korean accent", "chinese accent",
            "russian accent", "portuguese accent"]
-STYLES = ["", "whisper"]
 
 # Variety cycles for custom designs (used once a gender's presets run out).
 _PITCH_CYCLE = {

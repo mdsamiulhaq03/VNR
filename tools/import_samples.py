@@ -16,7 +16,6 @@ same checks as a user's recording (app/voice_refs.py).
 """
 from __future__ import annotations
 
-import io
 import json
 import re
 import sys

@@ -32,6 +32,8 @@ def backup(folder: Path, dest: Path) -> list[str]:
                     saved.append(name)
             z.writestr(MARK, json.dumps({"version": 1, "made": time.time(),
                                          "files": saved}))
+        from .jsonfile import _fsync_file
+        _fsync_file(part)                    # on the disk before it counts as a backup
         part.replace(dest)
     except BaseException:
         part.unlink(missing_ok=True)
@@ -81,7 +83,30 @@ def restore(src: Path, folder: Path) -> list[str]:
         p = folder / name
         if p.exists():
             shutil.copy2(p, p.with_suffix(p.suffix + ".before-restore"))
-        tmp = p.with_suffix(".restore-tmp")
-        tmp.write_bytes(raw)
-        tmp.replace(p)
+        from .jsonfile import write_bytes_atomic
+        write_bytes_atomic(p, raw)
     return sorted(data)
+
+
+DAILY_PREFIX = "vn-reader-daily-"
+
+
+def daily_copy(folder: Path, dest_dir: Path, keep: int = 14) -> Path | None:
+    """Once a day: a backup zip of the data files in another folder (e.g. on another
+    drive, so a dead disk doesn't take the history with it). Keeps the newest `keep`.
+    Returns the zip made, or None (made already today, or the folder can't be used)."""
+    dest_dir = Path(dest_dir)
+    dest = dest_dir / f"{DAILY_PREFIX}{time.strftime('%Y-%m-%d')}.zip"
+    try:
+        if dest.exists():
+            return None
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        backup(folder, dest)
+        for stale in dest_dir.glob(f"{DAILY_PREFIX}*.zip.part"):
+            stale.unlink(missing_ok=True)
+        old = sorted(dest_dir.glob(f"{DAILY_PREFIX}*.zip"))
+        for p in old[:-keep] if keep > 0 else old:
+            p.unlink(missing_ok=True)
+    except OSError:
+        return None
+    return dest

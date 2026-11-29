@@ -22,7 +22,6 @@ FIELDS: list[tuple[str, str, str]] = [
 ]
 KEYS = [k for k, _l, _h in FIELDS]
 LABELS = {k: l for k, l, _h in FIELDS}
-HINTS = {k: h for k, _l, h in FIELDS}
 
 PERSONALITIES = ["Shy", "Confident", "Aggressive", "Playful", "Calm", "Cheerful", "Cold",
                  "Tsundere", "Kuudere", "Yandere", "Dandere", "Seductive", "Serious",

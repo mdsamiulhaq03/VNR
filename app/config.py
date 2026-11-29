@@ -44,6 +44,8 @@ class Settings:
     vs_exe: str = ""                      # its program ("" = where its installer puts it)
     vs_model: str = "tts-1"               # the "model" sent with each request (advanced)
     save_vs_profiles: bool = True         # store each character's voice in VoiceStudio
+    extra_backup_dir: str = ""            # a daily backup zip also goes here ("" = off)
+    vndb_covers: bool = True              # games with no art: look the cover up on VNDB
     vs_quality: str = "best"              # "fast" | "balanced" | "best"
     quick_start: bool = True              # first sentence on fast quality: starts ~1 s sooner
     prepare_ahead: bool = True            # quiet time: next lines + main cast's voices made ahead
@@ -235,6 +237,11 @@ class Config:
     def _load(self) -> Settings:
         from . import jsonfile
         raw, self.load_problem = jsonfile.read(self.path)
+        # Anything but a clean read: the data may be incomplete, so nothing is deleted
+        # from it this run (VoiceStudio voices) - see `untrusted`. A file that is there
+        # but couldn't be opened is never saved over this run (it may be fine).
+        self.untrusted = bool(self.load_problem)
+        self.read_only = self.load_problem.startswith("Couldn't open")
         if raw is None:
             return Settings()
         try:
@@ -245,6 +252,7 @@ class Config:
             s = Settings(**known)
         except (ValueError, TypeError, AttributeError) as e:
             kept = jsonfile.keep_copy(self.path)        # readable JSON, wrong shape
+            self.untrusted = True
             self.load_problem = (f"{self.path.name} couldn't be used ({e}): started fresh."
                                  + (f" A copy was kept as {kept.name}." if kept else ""))
             return Settings()
@@ -300,9 +308,11 @@ class Config:
         with io:
             if seq <= getattr(self, "_written", 0):
                 return                          # a newer snapshot is already on disk
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(snap, indent=2, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(self.path)
+            if getattr(self, "read_only", False):
+                self._written = seq             # the real file couldn't be opened: keep it
+                return
+            from . import jsonfile
+            jsonfile.write(self.path, json.dumps(snap, indent=2, ensure_ascii=False))
             self._written = seq
 
     SAVE_EVERY = 1.5       # s: changes made while reading are written at most this often
@@ -456,8 +466,19 @@ class Config:
     def design(self, game: str, speaker: str) -> dict:
         """Effective voice design (preset + character + global accent)."""
         from .presets import by_id
-        from .voices import effective
-        rec = self.character(game, speaker)
+        from .voices import complete_character, effective
+        key = speaker or NARRATOR
+        with self._lock:
+            chars = self.characters(game)
+            rec = chars.get(key)
+            others = None if rec is not None else {k: v for k, v in chars.items()}
+        if rec is None:
+            # Only a look-up (a voice's state, a label): never adds the speaker to this
+            # game. Asking about the last speaker of the game just closed used to file
+            # them, and the rest of that cast, under the game opened next.
+            rec = complete_character(key, {}, others, self.game_presets(game))
+        elif rec.get("legacy") or "preset" not in rec:
+            rec = self.character(game, speaker)
         return effective(rec, by_id(self.settings.presets), self.settings.accent_override,
                          speaker or NARRATOR)
 

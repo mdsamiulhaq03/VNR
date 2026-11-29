@@ -24,6 +24,7 @@ class HookSource:
         self.on_live = on_live
         self.port = port
         self.game = ""                       # config.name reported by the game
+        self.dir = ""                        # ...and its folder (config.basedir), hook v5+
         self._seen = 0.0
         self._was_live = False
         self._last_id = None
@@ -77,6 +78,7 @@ class HookSource:
         self._check_live()
         if msg.get("t") == "hb":
             self.game = str(msg.get("game") or self.game)
+            self.dir = str(msg.get("dir") or "")
         elif msg.get("t") == "say":
             text = " ".join(str(msg.get("what") or "").split())
             lid = str(msg.get("id") or "")
@@ -88,7 +90,11 @@ class HookSource:
             try:
                 self.on_line(str(msg.get("who") or ""), text, lid,
                              {"odd": bool(msg.get("odd")), "how": str(msg.get("how") or ""),
-                              "dyn": bool(msg.get("dyn"))})
+                              "dyn": bool(msg.get("dyn")),
+                              # the game that sent it (an older hook: its last heartbeat's)
+                              "game": str(msg.get("game") or self.game or ""),
+                              "dir": str(msg.get("dir") or ("" if "game" in msg
+                                                            else self.dir))})
             except Exception:
                 pass
 

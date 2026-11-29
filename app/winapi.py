@@ -244,12 +244,6 @@ def title_bar(hwnd: int, dark: bool, caption: int, text: int, border: int) -> No
             pass
 
 
-def dark_title_bar(hwnd: int, caption: int = 0x000000, text: int = 0xF5F5F7,
-                   border: int = 0x38383A) -> None:
-    """Black native title bar (kept for older callers)."""
-    title_bar(hwnd, True, caption, text, border)
-
-
 def is_window(hwnd: int) -> bool:
     return bool(hwnd) and bool(user32.IsWindow(hwnd))
 

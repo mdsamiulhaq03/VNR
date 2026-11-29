@@ -12,7 +12,7 @@ from pathlib import Path
 from .detect import game_root
 
 PORT = 47811
-VERSION = 4
+VERSION = 5
 FILE = "zz_vnreader_hook.rpy"
 MARKER = "# VN Reader hook"
 
@@ -67,6 +67,17 @@ init 999 python:
         _vnr_strs = (str,)
 
     _vnr_line = {{"id": None, "what": "", "sent": True}}
+
+    # Which game sent a line: every hooked game uses the same port, so VN Reader files
+    # each line under the game it came from, not under whichever game it has open.
+    try:
+        _vnr_game = u"%s" % (config.name,)
+    except Exception:
+        _vnr_game = ""
+    try:
+        _vnr_dir = u"%s" % (config.basedir,)
+    except Exception:
+        _vnr_dir = ""
 
     def _vnr_name_of(c):
         """The speaker's name as the player sees it: the name box of the game's say
@@ -130,7 +141,8 @@ init 999 python:
         except Exception:
             dyn = False
         _vnr_send({{"t": "say", "who": who or "", "what": line["what"], "id": line["id"],
-                   "how": how, "odd": odd, "dyn": dyn}})
+                   "how": how, "odd": odd, "dyn": dyn, "game": _vnr_game,
+                   "dir": _vnr_dir}})
 
     def _vnr_say(event, interact=True, **kw):
         if not interact:
@@ -157,7 +169,7 @@ init 999 python:
             now = _vnr_time.time()
             if now - _last[0] >= 1.0:
                 _last[0] = now
-                _vnr_send({{"t": "hb", "v": {version}, "game": config.name}})
+                _vnr_send({{"t": "hb", "v": {version}, "game": _vnr_game, "dir": _vnr_dir}})
         except Exception:
             pass
 

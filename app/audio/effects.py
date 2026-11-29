@@ -7,9 +7,6 @@ from __future__ import annotations
 
 import numpy as np
 
-NAMES = ("phone", "radio")
-
-
 def _band(x: np.ndarray, sr: int, lo: float, hi: float, soft: float = 0.15) -> np.ndarray:
     """Band-pass through an FFT mask with soft (cosine) edges, so it doesn't ring."""
     n = len(x)

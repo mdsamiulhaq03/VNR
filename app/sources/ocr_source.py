@@ -112,10 +112,6 @@ class WindowsOcr:
         sep = "" if _is_cjk(self.lang) else " "
         return sep.join(self.read_lines(img, opts)).strip()
 
-    def read_prepared(self, img: Image.Image) -> str:
-        sep = "" if _is_cjk(self.lang) else " "
-        return sep.join(t for t, *_ in self.lines_prepared(img)).strip()
-
     def _reread_extra(self, img: Image.Image, plain: list[tuple], cleaned_txt: list[str]):
         """Lines only the plain read found (e.g. a name on a coloured name box) are often
         misread because of low contrast. Re-read each one from a tight crop, cleaned up
@@ -364,12 +360,6 @@ def clean_name_read(text: str, ignore_words: list[str] | None = None) -> str:
 
 def _changed(a: np.ndarray | None, b: np.ndarray, thresh: float = 3.0) -> bool:
     return a is None or a.shape != b.shape or float(np.abs(a - b).mean()) > thresh
-
-
-def _changed_sig(a, b) -> bool:
-    if isinstance(b, tuple):
-        return not isinstance(a, tuple) or _changed(a[0], b[0]) or _changed(a[1], b[1])
-    return isinstance(a, tuple) or _changed(a, b)
 
 
 def _same_line(a: tuple, b: tuple) -> bool:

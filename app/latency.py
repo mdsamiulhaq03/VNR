@@ -25,7 +25,6 @@ _cur: dict | None = None          # {"t0", "marks": [(stage, secs, note)], "arme
 _out: "queue.SimpleQueue[str]" = queue.SimpleQueue()
 _writer: threading.Thread | None = None
 on_result: Callable[[float, str], None] = lambda total, text: None   # UI hook
-last_total: float | None = None
 last_marks: list = []             # [(stage, secs, note)] of the last spoken line
 history: list[float] = []         # the last totals, oldest first (Voice console bars)
 HISTORY = 24
@@ -61,7 +60,6 @@ def speak(text: str) -> None:
 
 def audio_started() -> None:
     """Sound started playing (called from the audio callback: no I/O here)."""
-    global last_total
     with _lock:
         if _cur is None or not _cur["armed"] or _cur.get("done"):
             return
@@ -69,7 +67,6 @@ def audio_started() -> None:
         _cur["done"] = True
         _cur["marks"].append(("audio", total, ""))
         marks, text = list(_cur["marks"]), _cur["text"]
-        last_total = total
         last_marks[:] = marks
         history.append(total)
         del history[:-HISTORY]

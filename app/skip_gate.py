@@ -27,7 +27,6 @@ class SkipGate:
         self._held = None                # the newest line not spoken yet (while skipping)
         self._held_at = 0.0
         self.skipped = 0                 # lines not spoken in the current skip
-        self.total_skipped = 0
 
     @property
     def threshold(self) -> float:
@@ -53,7 +52,6 @@ class SkipGate:
     def _hold(self, line, now: float) -> None:
         if self._held is not None:
             self.skipped += 1
-            self.total_skipped += 1
         self._held, self._held_at = line, now
 
     def due(self) -> float:

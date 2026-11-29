@@ -287,10 +287,12 @@ def validate(reply: dict, asked: list[str], preset_ids: set[str]) -> dict[str, d
 # ---------------------------------------------------------------- asking
 def ask_cast(settings, chars: list[CharInfo], presets: list[dict], recs: dict[str, dict],
              names: dict[str, str] | None = None, taken: set[str] = frozenset(),
-             exclude: dict[str, list[str]] | None = None) -> tuple[dict[str, dict], str]:
+             exclude: dict[str, list[str]] | None = None,
+             on_progress=None) -> tuple[dict[str, dict], str]:
     """The model's picks for these characters, in batches. Returns ({name: result},
     the provider label that answered last). Batches that fail are left out (those
-    characters keep the normal casting); raises LlmError only when nothing worked."""
+    characters keep the normal casting); raises LlmError only when nothing worked.
+    on_progress(done, total, label) is called after every batch (answered or not)."""
     if not chars:
         return {}, ""
     cat = catalogue(presets, names, taken)
@@ -300,6 +302,14 @@ def ask_cast(settings, chars: list[CharInfo], presets: list[dict], recs: dict[st
     online_first = settings.ai_provider != "ollama"
     size = BATCH_ONLINE if online_first else BATCH_OLLAMA
     queue = [chars[i:i + size] for i in range(0, len(chars), size)]
+    total, done = len(chars), 0
+
+    def tell():
+        if on_progress is not None:
+            try:
+                on_progress(done, total, label)
+            except Exception:                   # (the window went away)
+                pass
     while queue:
         batch = queue.pop(0)
         asked = [c.name for c in batch]
@@ -310,9 +320,14 @@ def ask_cast(settings, chars: list[CharInfo], presets: list[dict], recs: dict[st
             if e.kind in ("bad_json", "blocked") and len(batch) > 1:   # smaller: try again
                 half = len(batch) // 2
                 queue[:0] = [batch[:half], batch[half:]]
+            else:
+                done += len(batch)                 # (given up on: they keep their voice)
+                tell()
             continue
         label = p.label
         results.update(validate(reply, asked, ids))
+        done += len(batch)
+        tell()
     if not results and last_err is not None:
         raise last_err
     return results, label
@@ -711,11 +726,6 @@ def apply_profile(cfg, game: str, name: str, suggested: dict, lines: int) -> lis
     return changed
 
 
-def regenerate_profile(cfg, game: str, info: CharInfo) -> list[str]:
-    """ask_profile + apply_profile in one (tests, tools)."""
-    return apply_profile(cfg, game, info.name, ask_profile(cfg, game, info), info.lines)
-
-
 # ---------------------------------------------------------------- cache
 def _slug(game: str) -> str:
     s = re.sub(r"[^A-Za-z0-9._-]+", "_", game).strip("._") or "game"
@@ -754,7 +764,8 @@ def save_cache(game: str, h: str, provider: str, results: dict,
         applog.log("app", f"AI casting: couldn't save the cache: {e}")
 
 
-def run(cfg, game: str, script, speaker_tag, force: bool = False) -> tuple[dict, dict, str]:
+def run(cfg, game: str, script, speaker_tag, force: bool = False,
+        on_progress=None) -> tuple[dict, dict, str]:
     """Whole-game casting (background thread). Returns (results, line counts, provider
     label or "cache"). Raises LlmError when the model couldn't be reached at all."""
     chars = collect(script, speaker_tag, cfg.settings.read_narrator)
@@ -771,7 +782,7 @@ def run(cfg, game: str, script, speaker_tag, force: bool = False) -> tuple[dict,
     taken = {r.get("preset") for n, r in recs.items()
              if n not in lines and r.get("preset") and not r.get("voice_override")}
     results, label = ask_cast(cfg.settings, chars, cfg.game_presets(game), recs,
-                              cfg.voice_names(game), taken)
+                              cfg.voice_names(game), taken, on_progress=on_progress)
     if results:
         save_cache(game, h, label, results, base)
     applog.log("app", f"AI cast: {len(results)} of {len(chars)} characters ({label})")

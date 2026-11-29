@@ -40,7 +40,6 @@ def _design_ref(take: str) -> str:
 
 VIBE_SCRIPTS: dict[str, tuple[str, float]] = {"": (REF_TEXT, 1.0)} | {
     pid: (_design_ref(takes[0]), 1.0) for pid, takes in REF_SCRIPTS.items()}
-VIBES = [v for v in VIBE_SCRIPTS if v]
 
 # mood variant -> (script, reference speed)
 MOOD_SCRIPTS: dict[str, tuple[str, float]] = {
@@ -217,8 +216,8 @@ class VoiceBank:
                          daemon=True).start()
         return ""
 
-    @classmethod
-    def _variant_key(cls, design: dict, mood: str) -> str:
+    @staticmethod
+    def _variant_key(design: dict, mood: str) -> str:
         return f"{voices.voice_key(design)}#{MOOD_KEYS[mood]}"
 
     def _make_variant(self, design: dict, mood: str, key: str) -> None:
@@ -357,7 +356,11 @@ class VoiceBank:
 
     def prune(self, used_keys: set[str]) -> list[str]:
         """Delete clones no character or preset uses any more (after deletes / merges).
-        A mood variant ("<key>#<mood>") lives as long as its voice."""
+        A mood variant ("<key>#<mood>") lives as long as its voice. Never after settings
+        had to be restored or started fresh this run: the cast may be incomplete, and a
+        voice deleted from VoiceStudio can't come back."""
+        if getattr(self.cfg, "untrusted", False):
+            return []
         bank = self.cfg.settings.vs_voice_bank
         current = set(MOOD_KEYS.values())
         orphans = [k for k in list(bank) if k.split("#")[0] not in used_keys
@@ -379,6 +382,8 @@ class VoiceBank:
 
     def cleanup_legacy(self) -> int:
         """Delete v3 'design' profiles made by this app (they drift between sentences)."""
+        if getattr(self.cfg, "untrusted", False):        # see prune()
+            return 0
         n = 0
         for p in self.vs.profiles():
             if str(p.get("name", "")).startswith(PREFIX) and p.get("kind") == "design":

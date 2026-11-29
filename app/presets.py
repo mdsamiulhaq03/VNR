@@ -245,8 +245,6 @@ DEFAULT_PRESETS: list[dict] = [
        ["narration", "inner thoughts", "storyteller"]),
 ]
 
-DESIGN_KEYS = ("gender", "age", "pitch", "accent", "style", "vibe", "seed")
-
 # Sample line per vibe (each built-in voice's vibe is its own id).
 VIBE_SAMPLES = dict(SAMPLES)
 
