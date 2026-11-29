@@ -511,7 +511,7 @@ class VoicesMixin:
         isn't from it (your own and Windows voices are kept)."""
         self.cfg.update_character(self.game, name, role=role)
         rec = self.cfg.character(self.game, name)
-        want = presets_mod.ROLE_CATEGORY.get(role)
+        want = presets_mod.category_for_role(role, rec.get("gender", "unknown"))
         cur = presets_mod.by_id(self.cfg.settings.presets).get(rec.get("preset") or "")
         if want and not rec.get("voice_override") and \
                 (cur is None or presets_mod.category_of(cur) != want):
@@ -538,7 +538,7 @@ class VoicesMixin:
         rec = self.cfg.character(self.game, name)
         others = self._others(name)
         g = rec.get("gender", "unknown")
-        want = presets_mod.ROLE_CATEGORY.get(rec.get("role", ""))
+        want = presets_mod.category_for_role(rec.get("role", ""), g)
         game_presets = self.cfg.game_presets(self.game)
         pool = [p for p in game_presets
                 if (g == "unknown" or p.get("gender") == g)

@@ -307,9 +307,17 @@ class VoiceBank:
         else:
             raise TTSError("unknown reference")
         try:
-            return path.read_bytes()
+            data = path.read_bytes()
         except OSError as e:
             raise TTSError(f"reference recording missing ({path.name})") from e
+        if path.suffix.lower() != ".wav":        # bundled takes are FLAC: send a WAV
+            from . import voice_refs
+            try:
+                x, sr = voice_refs.decode(data)
+            except Exception as e:               # noqa: BLE001 (damaged file)
+                raise TTSError(f"reference recording unreadable ({path.name})") from e
+            data = voice_refs.to_wav(x, sr)
+        return data
 
     def _create(self, design: dict) -> str:
         ref = design.get("ref")

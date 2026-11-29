@@ -2,18 +2,21 @@
 
 A voice clone copies the *delivery* of its reference clip (rhythm, energy, how warm or flat
 it is) into every line it reads, so each script is written the way that character talks.
-Every script is three takes, each a clip-sized passage of about 10-14 seconds:
+A script is a run of clip-sized passages (about 7-10 seconds each, 15-30 words):
 
-    take 1  everyday delivery
-    take 2  the character's signature trait
-    take 3  a softer or more emotional moment
+    main voices        8-10 passages, 150-250 words
+    side voices        5-7 passages, about 100-120 words
+    background voices  3 passages, about 50-60 words
 
-Measured on VoiceStudio / OmniVoice (RTX 3060 Ti): a 7-10 s reference makes a line in about
-3.3 s, a 15 s one in 4.3 s and a 27 s one in 4.7 s, so one take (not the whole script) is
-the reference. A take's text is sent as the clip's exact transcript.
+The passages move through the character's range: everyday talk, questions, teasing or
+affection, a quiet close moment and an emotional beat. OmniVoice clones best from a 3-10 s
+clip (VoiceStudio: "Use a 3-10 seconds reference audio clip"), so the whole script is
+never one reference. tools/voice_lab reads every passage with the voice's design, scores
+the takes, and the best one becomes the bundled reference (assets/voices/<id>.flac) with
+that passage as its exact transcript.
 
-No stage directions, bracket tags or runs of punctuation: pauses come from commas, full
-stops and sentence length. Every character is a fictional adult.
+No stage directions, bracket tags or runs of punctuation in the scripts: pauses come from
+commas, full stops and sentence length. Every character is a fictional adult.
 """
 from __future__ import annotations
 
@@ -21,475 +24,698 @@ from __future__ import annotations
 STANDARD_LINE = ("The lanterns along the harbour were already lit when the last ship came "
                  "in, and somewhere above the market, a bell rang twice.")
 
-REF_SCRIPTS: dict[str, tuple[str, str, str]] = {
-    # ------------------------------------------------ seductive & romantic
-    "f-velvet": (
-        "Take your time. There is no rush tonight, none at all. Sit down, let your shoulders "
-        "drop, and tell me how your day really went. I want the true version, not the polite one.",
-        "You keep looking at the door, as if someone might save you. Nobody is coming, darling. "
-        "And honestly, I think you are glad about that. Stay. Finish your drink. Then we will see.",
-        "I used to think nights like this were for other people. Quiet ones, slow ones, with "
-        "someone who listens. Then you walked in, a little lost, and somehow I stopped minding the hour.",
+REF_SCRIPTS: dict[str, tuple[str, ...]] = {
+    # ================================================= leading ladies (main, female)
+    "f-mara": (
+        "Hey, you made it. I was just about to text you. Come in, take your shoes off, "
+        "I made way too much pasta again.",
+        "So how was it, honestly? Did they actually listen to you this time, or did you "
+        "just nod along and smile like always?",
+        "Okay, I have to tell you something, and you have to promise not to laugh. I cried "
+        "at a dog food commercial today. Twice.",
+        "You know what I like about you? You notice things. Like how I take my coffee, or "
+        "when I'm pretending to be fine.",
+        "Come here. No, closer. I just want to sit like this for a minute, with my head on "
+        "your shoulder, and not talk.",
+        "I was so scared when you didn't call. I kept telling myself it was nothing, but my "
+        "hands would not stop shaking.",
+        "I'm not angry, I'm hurt. There's a difference. I needed you there tonight, and you "
+        "just weren't. Can you understand that?",
+        "Hey. Look at me. I'm still here, okay? I'm not going anywhere. We'll figure this "
+        "out together, like we always do.",
     ),
-    "f-siren": (
-        "Listen closely. Can you hear the tide pulling at the stones? It never hurries, and it "
-        "never stops. That is how a song works, too. It finds you slowly, and then it simply keeps you.",
-        "Come a little nearer to the water. There, that is better. You have such a lovely face "
-        "when you forget to be careful. Let the music carry you. It knows exactly where you belong.",
-        "Sailors always called it a curse. I never wanted that. I only sang because the sea was "
-        "lonely, and so was I. Stay until the moon sets, and perhaps neither of us will be.",
+    "f-celeste": (
+        "You're early. I like that in a person. Sit down, pour yourself a glass, and please "
+        "don't tell me about the traffic.",
+        "I've been to a great many parties, and I can tell you most of them end the same "
+        "way. Someone cries in the kitchen.",
+        "That's a lovely tie. Did someone pick it out for you, or are you secretly much more "
+        "interesting than you let on?",
+        "I don't do flattery, darling. If I say you look good tonight, it simply means you "
+        "look good tonight. Take the compliment.",
+        "Stay a little longer. The city's quieter after midnight, and I find I like the "
+        "sound of your voice when it's quiet.",
+        "People assume I'm never lonely. It's an easy mistake. I'm simply very good at "
+        "choosing who gets to see it.",
+        "Don't make promises you can't keep. I've heard every kind. I'd rather have one "
+        "honest maybe than a dozen pretty lies.",
+        "Come here. Let me fix your collar. There. Now you look like someone who knows "
+        "exactly what they want.",
     ),
-    "f-temptress": (
-        "So you finally came over. Good. I was starting to think I would have to walk across this "
-        "whole room myself. Sit. No, closer than that. I promise I am much nicer up close.",
-        "You want to know what I am thinking? Of course you do. But a secret is only worth "
-        "something if you earn it. So, tell me, what are you willing to trade for mine?",
-        "Do not look at me like that. I am allowed to be soft sometimes. It just has to be "
-        "the right person, on the right night. And tonight, I think, it might be you.",
+    "f-jess": (
+        "Oh, you're blushing. No, you totally are. It's cute, don't hide it. Here, budge "
+        "over, I'm stealing half your chips.",
+        "Okay, bet. If I beat you at pool, you buy the next round. If you win, well, I'll "
+        "think of something fun.",
+        "Did you just wink at me? That was terrible. Like, genuinely the worst wink I've "
+        "ever seen. Do it again.",
+        "I'm not flirting, I'm just being friendly. Very friendly. Extremely friendly, with "
+        "you specifically. Is that a problem?",
+        "Honestly, I'm a bit nervous. I talk a lot when I'm nervous. You've probably "
+        "noticed. Just tell me to shut up.",
+        "Wait, you remembered my birthday? Nobody remembers my birthday. Oh my gosh, I "
+        "think I'm actually going to cry.",
+        "Hey, don't walk off like that. I was joking. Mostly. Come back here and let me "
+        "make it up to you.",
+        "Can I tell you a secret? I don't actually like the beach that much. I just like "
+        "going there with you.",
+        "Okay, last one, I swear. Do you want to get breakfast tomorrow? Like a real date? You can say no. Please don't say no.",
     ),
-    "f-sweetheart": (
-        "There you are. I saved you the good seat by the window, and I made tea, the kind you "
-        "like with honey. Come and sit with me. I want to hear everything about your day.",
-        "You forgot your scarf again this morning. I ran after you halfway down the street, "
-        "but you were already gone. So I kept it warm for you. See? It still smells like home.",
-        "Sometimes I wake up early just to watch the light come in, and I think how lucky I am. "
-        "Not because of anything big. Just because you are here, and you stayed.",
+    "f-valentina": (
+        "Sit down. No, not there, here, where I can see you. We need to talk about last "
+        "night, and you are not leaving.",
+        "I know what I want, and I don't waste time pretending I don't. So the real "
+        "question is, do you?",
+        "You think I'm intimidating? Good. It keeps the boring people away. You, "
+        "apparently, are not one of them.",
+        "Stop apologizing. Just tell me the truth. I can handle anything except being "
+        "treated like I'm fragile.",
+        "When I said I would wait for you, I meant it. I don't say things I don't mean. "
+        "Remember that.",
+        "Come closer. I'm not going to bite. Unless you ask very nicely, of course. Then "
+        "we'll see.",
+        "Do you have any idea how angry I am? You went behind my back. To her. Of all the "
+        "people in this city.",
+        "I'm not crying. I'm just tired. Fine, maybe a little. Don't look at me like that. "
+        "Just hold me.",
+        "You stayed. Most people leave when I get like this. You just sat there and let me be angry. Thank you.",
     ),
-    "f-whisper": (
-        "Shh, keep your voice down. Everyone else is asleep. Come here, sit next to me on the "
-        "floor. The house is so quiet at this hour. It feels like the whole world belongs to us.",
-        "Close your eyes for a moment. Breathe in, slowly, and out again. Good. Now listen to "
-        "the rain on the window. Just the rain, and my voice, and nothing else at all.",
-        "I have something to tell you, and I can only say it softly, or I will lose my nerve. "
-        "I am glad it was you. Of everyone, I am glad it was you. There. Now you know.",
+    "f-hana": (
+        "Welcome home. You must be tired. I warmed up the bath for you, and dinner will be "
+        "ready in a little while.",
+        "Did you sleep at all last night? You have shadows under your eyes. Please don't "
+        "push yourself so hard.",
+        "I bought these flowers at the station. They were so small and pretty, I thought "
+        "of you right away.",
+        "Can I hold your hand? Just for a moment. Your hands are always so warm. I like "
+        "that about you.",
+        "I'm happy just like this, you know. Walking with you, listening to the rain. I "
+        "don't need anything else.",
+        "It's alright to be sad sometimes. You don't have to be strong for me. Let me take "
+        "care of you tonight.",
+        "I was a little jealous, earlier. When she laughed at your joke. Isn't that silly? "
+        "I'm sorry.",
+        "Thank you for staying with me. Really. I don't say it enough, but you mean so much "
+        "to me.",
+        "Good morning, sleepyhead. The coffee is ready, and the sun is out. Let's go for a walk after breakfast, alright?",
     ),
-    "f-enchantress": (
-        "Every room I walk into changes a little. The candles lean toward me, the clocks forget "
-        "the time. You have noticed it too, I think. You simply have not decided whether to be afraid.",
-        "A charm is not a chain, my dear. It is only an invitation, spoken so sweetly that "
-        "refusing feels impossible. And you have not refused me once tonight. Interesting, is it not?",
-        "Magic is lonely work. People adore what you can do and fear what you are. So forgive "
-        "me if I hold on a little too long when someone actually stays to talk.",
+    "f-iris": (
+        "Oh. Hi. Sorry, I didn't see you there. I was just, um, reading. It's nothing "
+        "interesting, really.",
+        "Is this seat taken? I mean, you don't have to say yes. I can sit somewhere else. "
+        "It's fine.",
+        "I made you something. It's a bookmark. I know it's kind of small and silly. You "
+        "don't have to use it.",
+        "Can I tell you something? I'm not good at this. Talking, I mean. But with you, "
+        "it's a little easier.",
+        "Please don't look at me like that. I'm going to turn red. I'm already red, aren't "
+        "I? Oh no.",
+        "I didn't go to the party because I was scared. Everyone was going to be there. "
+        "Except you, I thought.",
+        "I think about you. More than I should, probably. I just wanted you to know, before "
+        "I lost my nerve.",
+        "Could you stay a little longer? It's quiet here, and I like it better when you're "
+        "around.",
+        "Oh, you saved me a seat? For me? That's, um, really nice. Thank you. I'll try not to spill anything this time.",
     ),
-    "f-passion": (
-        "I cannot do anything halfway, I never could. When I dance, I dance until my feet ache. "
-        "When I love something, I love it with everything I have. That is just who I am.",
-        "Do not tell me to calm down. I am not angry, I am alive. Look at this city, the music, "
-        "the lights. How can you stand there so quietly when the whole night is burning?",
-        "When you left, I did not cry at first. I just played the same song over and over, "
-        "until the room went dark. Then I understood how much of my heart you had taken with you.",
+    "f-nadia": (
+        "You're late. Again. I've decided to forgive you, but only because I'm in a "
+        "generous mood. Don't get used to it.",
+        "Is that your idea of cooking? Fascinating. I didn't know pasta could be burned and "
+        "raw at the same time.",
+        "Oh, you think you're charming. That's adorable. Keep trying, I'm sure it works on "
+        "someone.",
+        "Fine, I admit it. Your joke was funny. Mildly. Do not repeat it in front of my "
+        "friends.",
+        "You want me to say I missed you? I did not miss you. I simply noticed, constantly, "
+        "that you were gone.",
+        "Don't tease me back, that's my job. You're supposed to blush and stammer. Look, "
+        "you're doing it. Good.",
+        "I don't like it when you talk to her. There. I said it. Now forget I said it, "
+        "immediately.",
+        "Come here, idiot. You look terrible. Sit down and let me make you tea before you "
+        "fall over.",
+        "Yes, I am smiling. No, it has nothing to do with you. Stop looking so pleased with yourself, it's unbearable.",
     ),
-    "f-flirt": (
-        "Oh, hi. Were you looking at me just now? It is fine, really. I was looking at you first. "
-        "I just happen to be much better at pretending I was not. So, do you come here often?",
-        "Careful, you are blushing. That is so unfair, it makes me want to tease you even more. "
-        "Come on, one dance. If you step on my feet, I will only tell everyone in the room.",
-        "Okay, fine, I will be honest for one second. I did not come over here to joke around. "
-        "I came over because I liked your smile. There. Now it is your turn to say something nice.",
+    "f-eleanor": (
+        "Good evening. I'm so glad you could join us. Please, come through to the drawing "
+        "room, the fire's already lit.",
+        "I've always believed manners are a kind of kindness. They cost nothing, and they "
+        "tell people they matter.",
+        "You needn't stand on ceremony with me. Sit, relax, and tell me what's really "
+        "troubling you tonight.",
+        "I must say, you've surprised me. That doesn't happen often. I find I rather like "
+        "the feeling.",
+        "Walk with me in the garden. The roses are lovely this time of year, and we can "
+        "talk without being overheard.",
+        "I was not raised to show my feelings. But I do have them, I assure you. Rather a "
+        "lot of them, lately.",
+        "That was unkind, and beneath you. I expected better. I still do, which is "
+        "precisely why it hurts.",
+        "Stay. Please. I know it isn't proper, but just this once, I don't care in the "
+        "slightest what is proper.",
+        "Do forgive me, I'm rambling. It's the wine, I suspect. Or perhaps the company. I haven't decided which yet.",
     ),
-    # ------------------------------------------------ mature & elegant
-    "f-onee-san": (
-        "My, my, look at you, working so hard again. Come here and take a break. I made too much "
-        "dinner, as usual, so you are going to help me eat it. No arguing with your big sister.",
-        "You think I did not notice you were upset? Please. I have known you far too long for "
-        "that. Sit down, tell me what happened, and then we will decide together who needs a scolding.",
-        "You know, you do not always have to be the strong one. That is my job. Lean on me for "
-        "a while. I will still be right here when you are ready to stand up again.",
+    "f-ava": (
+        "Did you see the sky tonight? It was on fire. Pink and gold everywhere. I had to "
+        "stop the car and just stare.",
+        "No, listen, this matters. You can't just say it doesn't. Everything matters when "
+        "you really care about something.",
+        "I love this song. I swear, every time it plays, I feel like my heart is going to "
+        "jump out of my chest.",
+        "You make me so angry sometimes. And then you smile, and I forget why I was angry. "
+        "It's completely unfair.",
+        "When I'm with you, everything feels louder. Brighter. Like I'm finally awake after "
+        "sleeping for years.",
+        "Tell me you feel it too. Please. I can't be the only one standing here with my "
+        "heart in my hands.",
+        "I trusted you. Do you understand what that means for me? I don't give that to "
+        "anyone. Not anyone.",
+        "I'm sorry I shouted. I'm not good at being calm. But I'm good at loving you. I "
+        "promise I am.",
+        "Let's go somewhere. Right now, tonight. Anywhere with music and lights. I don't want this feeling to end yet.",
     ),
-    "f-lady-evelyn": (
-        "Good afternoon. Do come in, and mind the step. Tea will be served in the garden room "
-        "shortly. I do hope you take it without sugar. One learns so much about a guest that way.",
-        "I am afraid that simply will not do. A promise made in this house is kept, whatever "
-        "the inconvenience. My family has stood by its word for three hundred years. I shall not be the exception.",
-        "When I was a girl, my mother kept roses along this very wall. I tend them myself now. "
-        "It is foolish, perhaps, for a woman of my station. But they remind me that gentleness takes patience.",
+    "f-seoyeon": (
+        "Mm, you came. Sit down. There's no hurry. The tea needs a few more minutes, and so "
+        "do I.",
+        "You're always rushing somewhere. Stay still for once. Let the evening come to you, "
+        "for a change.",
+        "I like this hour. Everything goes soft around the edges. People say what they "
+        "actually mean.",
+        "You're staring. It's alright. I don't mind being looked at. Not by you, anyway.",
+        "Come a little closer. You don't have to say anything. Just breathe, and listen to "
+        "the rain with me.",
+        "I don't fall for people easily. I take my time. And I've been taking my time with "
+        "you, very carefully.",
+        "You hurt me, you know. Quietly. I don't make a scene. I just remember. I remember "
+        "everything.",
+        "Shh. It's alright now. I'm here. Close your eyes. I'll still be here when you open "
+        "them.",
+        "Your coat is wet. Give it to me, I'll hang it by the heater. Now sit, and tell me nothing important for an hour.",
+        "I'm not good with words in the morning. Or at night, really. I'm better with silence. You seem to understand that.",
     ),
-    "f-madame": (
-        "Welcome to my salon. Leave your coat with the girl at the door, and your worries with "
-        "her too. In here, the music is soft, the wine is old, and nobody asks too many questions.",
-        "I have seen kings lose fortunes at that table, and clerks win them. Luck is a fickle "
-        "lover, darling. I prefer certainty. So when you place your bet, make sure you can afford to lose.",
-        "People think I collect secrets for profit. Some of them, yes. But a few I keep only "
-        "because nobody else would hold them gently. Yours, for instance. That one stays with me.",
+    # ================================================= leading men (main, male)
+    "m-daniel": (
+        "Hey, sorry I'm late. The bus just sat there forever. I brought coffee, though, so "
+        "I'm hoping that buys me some forgiveness.",
+        "I don't really know what I'm doing here, honestly. But I know I want to try. That "
+        "has to count for something.",
+        "You laugh like that when you're nervous. I noticed. It's okay. I'm nervous too, if "
+        "it helps.",
+        "Can I say something without you making fun of me? You look really beautiful "
+        "tonight. Okay, that's it. I'm done.",
+        "I keep thinking about what you said. About being scared to let anyone in. I get "
+        "it. More than you know.",
+        "No, I'm not okay. I'm tired of pretending everything's fine when it isn't. I need "
+        "you to hear me.",
+        "Stay with me tonight. We don't have to do anything. I just don't want to be alone "
+        "right now.",
+        "Thank you. For not giving up on me. I know I don't make it easy. I'm working on "
+        "it, I promise.",
+        "Wait, you're laughing at me, aren't you? Okay, fair. That was a terrible joke. I'll come up with a better one.",
     ),
-    "f-noblewoman": (
-        "Thank you for attending this evening. The council will convene once the bells have "
-        "rung. Until then, I ask that you be patient with one another. We have much to discuss, and little time.",
-        "I understand your grievance, and I do not dismiss it. But the law applies to every "
-        "house in this realm, including my own. If I bend it for you, I must bend it for all.",
-        "Some nights I stand on the balcony and count the lights in the city below. Every one "
-        "of them is a family who trusts this house to keep them safe. I try very hard to deserve that.",
+    "m-adrian": (
+        "Ah, there you are. I was beginning to think you'd lost your nerve. Come in. Shut "
+        "the door behind you.",
+        "I've never been a patient man. But for some reason, with you, I find I don't mind "
+        "waiting.",
+        "You're trying very hard not to smile. It isn't working. You might as well give up "
+        "and let it happen.",
+        "Let me be perfectly clear. I don't play games. If I'm interested in someone, they "
+        "know it. And you know it.",
+        "Sit with me a moment. The wine is good, the fire's warm, and I'd very much like to "
+        "hear you talk.",
+        "Don't mistake my calm for indifference. I'm furious. I simply learned a long time "
+        "ago not to shout about it.",
+        "I lost someone once, because I was too proud to say what I felt. I won't make that "
+        "mistake again.",
+        "Come here. Closer. There. Now tell me again that you don't feel anything. I'm "
+        "listening.",
+        "I'll walk you home. No, I insist. It's late, the streets are dark, and I'm not finished talking to you yet.",
     ),
-    "f-matriarch": (
-        "Everyone sit down, the food is getting cold. You, wash your hands first. And somebody "
-        "pass your grandmother the bread before she has to ask twice. Good. Now we can eat.",
-        "I built this family with these two hands, through three hard winters and one flood. "
-        "So when I say we stand together, I am not asking. That is how it is, and how it stays.",
-        "Come sit with me by the fire, little one. You look tired. I remember being your age, "
-        "carrying everything alone because I was too proud to ask. You do not have to do that here.",
+    # ================================================= supporting women (side, female)
+    "f-diane": (
+        "Good morning. I've moved your ten o'clock to the afternoon and pulled the files you "
+        "asked for. They're on your desk.",
+        "Let's keep this simple. You tell me what you need, I tell you what it costs, and we "
+        "both get on with our day.",
+        "I don't usually stay this late. But the coffee here is terrible in a way I've grown "
+        "oddly fond of.",
+        "You did well in there today. I don't say that often, so you might want to write it "
+        "down.",
+        "Off the record? I'm exhausted. Twenty years of being the calm one gets heavy. Thank "
+        "you for asking, though.",
     ),
-    "f-empress": (
-        "Rise. You may speak, but choose your words with care. This court has heard a great many "
-        "speeches, and it has very little patience left for the ones that waste its time.",
-        "An empire is not held together by love, nor by fear alone. It is held by certainty. "
-        "My people know exactly what I will do. And so, very soon, will my enemies.",
-        "They see the crown, never the weight. I was crowned at nineteen, the night my father "
-        "died. I did not weep. An empress cannot. But I remember the silence of that hall.",
+    "f-sunny": (
+        "Hi! Oh my gosh, it's so good to see you! Come sit, I saved you a spot, and I "
+        "already ordered fries.",
+        "Guess what? I got the job! I start on Monday. I've been screaming into a pillow for "
+        "like an hour.",
+        "Okay, you have to come to the beach this weekend. Everybody's going. It won't be "
+        "fun without you.",
+        "Aw, you look kind of down. Do you want a hug? I give really good hugs. Ask anyone.",
+        "Sometimes I'm cheerful because it's easier than being sad. But right now, with you, "
+        "I'm just actually happy.",
+        "Oh, you're so sweet. Thank you for listening to me ramble. I owe you lunch. Or dinner. Or like ten coffees.",
     ),
-    "f-countess": (
-        "Ah, you are early. How refreshing. Most guests prefer to arrive late, as though "
-        "punctuality were a weakness. Come, walk with me. The gallery is much quieter at this hour.",
-        "Every portrait in this hall has a story, and not one of them is told in the history "
-        "books. I keep those stories. Some for amusement, some for leverage. Which kind will yours be?",
-        "I was married here, you know. In the chapel past the east wing. He has been gone many "
-        "years now, and the house is very large. I find I talk to the paintings more than I should.",
+    "f-raven": (
+        "Wow. Another Monday. My favourite. Truly, I live for the thrill of fluorescent "
+        "lighting and bad coffee.",
+        "Oh, sure, let's take advice from the guy who set his kitchen on fire making toast. "
+        "Great plan.",
+        "I'm not mean. I'm accurate. There's a difference, and most people just can't "
+        "handle it.",
+        "Fine, you can walk me home. Not because I need you to. Because it's dark, and you "
+        "look bored.",
+        "Look, I don't do the whole feelings thing well. But I'm glad you're here. Don't "
+        "make it weird.",
+        "Yes, I watched the whole series in one night. No, I'm not proud of it. Yes, the ending was terrible.",
     ),
-    "f-socialite": (
-        "Darling, you made it. Come in, come in, everyone is here. The band starts at nine, "
-        "the champagne is already flowing, and you simply have to meet the couple by the piano.",
-        "Oh, please, I know absolutely everyone in this city. Need a table at the best "
-        "restaurant tonight? Done. A ticket to the opening? Consider it handled. Just leave it all to me.",
-        "Between us, these parties can be a little lonely. A hundred people saying hello, and "
-        "nobody asking how you are. So, thank you for asking. I am fine. Truly. Mostly fine.",
+    "f-kat": (
+        "Nah, I've got it. I fixed my own bike, I can carry my own groceries. But thanks, "
+        "really.",
+        "I moved out at seventeen and never looked back. Best and scariest thing I've ever "
+        "done.",
+        "You want to come along? I'm driving up the coast tonight. No plan, just the road "
+        "and some music.",
+        "I don't need someone to look after me. I'd just like someone who stays. That's all.",
+        "Don't tell anyone, but I'm actually kind of soft. I just keep it locked up where "
+        "it's safe.",
+        "The engine's making that noise again. Pass me the wrench, would you? No, the other one. Cheers.",
     ),
-    # ------------------------------------------------ fantasy & supernatural
-    "f-elven-princess": (
-        "Welcome, traveller, to the glade of silver leaves. The trees have whispered of your "
-        "coming since the new moon. Rest here a while. No harm may follow you beneath these boughs.",
-        "My people have watched this forest for a thousand years, and we have learned that "
-        "patience is a kind of strength. Do not mistake our gentleness for weakness. The river is gentle, too.",
-        "Sometimes, when the stars are very bright, I wonder what it is like to live a short "
-        "life, and burn so brightly. You mortals love so fiercely. I think I envy you that.",
+    "f-mei": (
+        "Um, excuse me. I think you dropped this. It's your pen. Sorry, I didn't mean to "
+        "interrupt.",
+        "I'm not very good at parties. I usually find the quietest corner and pretend to "
+        "look at my phone.",
+        "You were really kind to me today. I didn't know how to say thank you, so I made "
+        "cookies.",
+        "Is it strange that I feel calm around you? Most people make me nervous. You don't, "
+        "somehow.",
+        "I wanted to ask you something, but I keep losing my courage. Maybe tomorrow. Yes, "
+        "tomorrow.",
+        "The rain stopped. Would you, um, like to walk to the station together? Only if you're going that way.",
     ),
-    "f-high-elf-mage": (
-        "Sit, please. Mind the scrolls. They are older than your kingdom, and far less forgiving. "
-        "Now, you came with a question. Ask it plainly, and I will answer as plainly as I can.",
-        "Magic is not power, child. It is understanding. The fire does not obey me because I "
-        "command it. It obeys because I know precisely what it wants, and I offer it gladly.",
-        "I have outlived every friend I made in my first century. You learn to love carefully "
-        "after that. But I find I am glad you came today. It has been quiet in this tower.",
+    "f-ingrid": (
+        "I like to walk by the lake in the mornings. It helps me think before the rest of "
+        "the world wakes up.",
+        "There's no wrong answer here. Take a moment. Tell me what you actually feel, not "
+        "what you think you should.",
+        "I read somewhere that we only regret the chances we don't take. I'm still deciding "
+        "if that's true.",
+        "You seem troubled. Would you like to talk, or would you rather just sit together "
+        "for a while?",
+        "People change slowly, I think. Like the seasons. You don't notice, and then one day "
+        "it's spring.",
+        "I made too much soup, as usual. Stay for dinner, if you like. We can talk, or not, whatever you need.",
     ),
-    "f-dark-elf": (
-        "You walk loudly for someone who wants to stay alive down here. Stop. Breathe. Listen to "
-        "the dark. It is never truly silent, and it always tells you who else is listening.",
-        "Your kind call us cruel. We are simply honest. The surface smiles and lies. Down here, "
-        "a blade is a blade, and a promise is a promise. Break one, and you will meet the other.",
-        "I have not seen the sun in thirty years. I tell myself I do not miss it. But when you "
-        "describe the sky like that, so blue and so wide, I find myself wanting to believe you.",
+    "f-genevieve": (
+        "Darling, you simply must try the champagne. It's from a little vineyard I visited "
+        "in the spring. Divine.",
+        "One should always dress for the evening one hopes to have, not the evening one "
+        "expects.",
+        "I adore this gallery. Every painting is a little scandal, if you know how to look "
+        "at it.",
+        "You have impeccable taste, I'll give you that. In art, at least. In company, we "
+        "shall see.",
+        "I'm not as untouchable as I seem, you know. I simply prefer to be approached with a "
+        "little grace.",
+        "Oh, don't be shy. Take my arm. If we're going to make an entrance, we may as well make a memorable one.",
     ),
-    "f-elf-ranger": (
-        "Keep up, we have six miles before dark. Watch the roots on this stretch, they love to "
-        "catch tired boots. And if you hear a crow call three times, stop walking and drop low.",
-        "Tracks are fresh, two riders, heading east, and one horse is limping. They are not "
-        "far ahead. If we cut across the ridge, we can be waiting for them by the bridge. Ready?",
-        "I grew up sleeping under these trees. My mother taught me every bird call before I "
-        "could read. Out here, I never feel alone. I hope, someday, you feel that way too.",
+    "f-zoe": (
+        "Come on, come on, we're going to miss the start! Grab your jacket, I've got the "
+        "tickets!",
+        "That was amazing! Did you see the way the crowd went wild? My ears are still "
+        "ringing!",
+        "Okay, new plan. We skip the boring dinner and go dancing instead. You're coming, no "
+        "excuses.",
+        "I can't sit still, I'm sorry! I've had three coffees and I'm just so happy you're "
+        "here!",
+        "Hey, are you alright? You went quiet. You can tell me. I'll stop bouncing around, I "
+        "promise.",
+        "Best night ever. Seriously. My feet hurt, my voice is gone, and I'd do the whole thing again tomorrow.",
     ),
-    "f-succubus": (
-        "Oh, look at you, all serious and brave, sneaking into a demon's library. That is "
-        "adorable. Do not worry, I only bite people who ask nicely. So, what brings you all the way down here?",
-        "You want a deal? Mmm, I love a deal. But you are terrible at hiding what you really "
-        "want. It is written all over your face. Go on, say it out loud. I promise I will not laugh.",
-        "Everyone assumes I am heartless. It is a little insulting, honestly. I just never met "
-        "anyone worth keeping before. You, though. You keep coming back. I am starting to like that far too much.",
+    "f-helena": (
+        "Sit down. This meeting will be short, and I expect your full attention until it's "
+        "over.",
+        "I don't accept excuses. I accept results. You have until Friday to bring me both.",
+        "Loyalty is earned in this house. Not inherited, not bought. Earned. Remember that "
+        "well.",
+        "You surprised me today. You stood your ground. Few people do that with me. I "
+        "respect it.",
+        "I was young once, and foolish, and in love. I learned. So will you, I imagine.",
+        "Close the door. What I'm about to tell you does not leave this room. Is that perfectly understood?",
+        "Do not mistake my silence for approval. I am simply deciding how disappointed to be.",
     ),
-    "f-vampire-queen": (
-        "Close the doors behind you. The draft disturbs the candles, and I do so dislike "
-        "darkness I did not choose. Now. You have been granted an audience. Use it wisely.",
-        "I have ruled this city since before your grandfather's grandfather was born. Kings "
-        "came to burn me out. Their bones decorate my cellar. So, tell me again how you intend to stop me.",
-        "Eternity is very long, and very quiet. One forgets the taste of morning, the warmth of "
-        "a hand. Stay a little longer tonight. Not as my servant. Simply as someone who listens.",
+    "f-rosa": (
+        "Come in, come in, you're soaking wet! Sit by the stove, I'll get you a towel and "
+        "some soup.",
+        "You're too thin, you know that? Eat. No arguing. There's plenty, I always make too "
+        "much.",
+        "My mother used to sing this song while she cooked. Now I sing it. Someday, maybe "
+        "you will too.",
+        "Whatever happened, it's alright now. You're safe here. Rest, and we'll talk in the "
+        "morning.",
+        "I worry about you, sweetheart. Not because you're weak. Because you're always so "
+        "strong alone.",
+        "Look at you, all grown up. I remember when you could barely reach the kitchen counter. Come, give me a hug.",
     ),
-    "f-witch": (
-        "Wipe your boots, the floor is clean, which is more than I can say for your manners. "
-        "Now then. You did not climb all the way up my hill for herbs. What is it you really want?",
-        "Every spell has a price, dearie, and it is never the one written on the label. A cure "
-        "for a curse, a year for a wish. I will tell you the cost. Whether you pay it is your affair.",
-        "They burned my mother's cottage when I was a girl. I swore I would never help a single "
-        "one of them. And yet, here I am, brewing medicine for their children every winter.",
+    "f-luna": (
+        "Don't look so suspicious. I've only borrowed your umbrella. And your scarf. And "
+        "possibly your bicycle.",
+        "Shall we sneak into the rooftop bar? I know the doorman. Well, I know his cat. "
+        "Close enough.",
+        "Rule one of being my friend. Never ask how I got the keys. Rule two, enjoy the "
+        "view.",
+        "You're fun when you stop worrying. Has anyone told you that? No? Well, now someone "
+        "has.",
+        "I'm only trouble on weekdays. Weekends, I'm absolutely delightful. Ask me again on "
+        "Saturday.",
+        "Oh, relax. The fire alarm was only a tiny bit my fault. Anyway, the cake survived. Mostly. Want a slice?",
     ),
-    "f-demoness": (
-        "Kneel. You have entered the burning halls without an invitation, mortal. Few do that "
-        "twice. Speak your purpose quickly. My patience is a candle, and it is already guttering.",
-        "Armies have marched against this gate. I watched them break like waves on black rock. "
-        "Their banners hang above my throne. Yours will look very fine beside them, I think.",
-        "Do not mistake this for kindness. I simply remember what it was to be summoned, bound "
-        "and used. I will not do that to you. Go home. And never speak my name again.",
+    "f-roxy": (
+        "Well, hello there. I've been watching you try to look busy for ten minutes. Want "
+        "some company?",
+        "That shirt really suits you. No, I mean it. You should wear that colour more often. "
+        "For me.",
+        "Dance with me. Just one song. If you hate it, I'll let you go. I don't think you'll "
+        "hate it.",
+        "You're smiling. I like that. I'd like to see what else makes you smile, if you'll "
+        "let me.",
+        "I flirt with everyone, they say. Maybe. But I only stay up all night talking with "
+        "you.",
+        "Leaving so soon? That's a shame. I was just starting to like you. Text me when you get home, alright?",
     ),
-    "f-angel": (
-        "Be at peace. You are safe now. The storm has passed, and the road ahead is clear. "
-        "Rest your eyes for a moment. I will keep watch until the morning comes.",
-        "I do not judge you. That was never my purpose. I am here to remind you of the good you "
-        "have already done, and the good you are still able to do. It is more than you think.",
-        "I have watched over this town for a very long time. I know every name, every prayer "
-        "whispered at night. Yours was the softest of all. That is why I came.",
+    "f-aiko": (
+        "Thank you for waiting. The documents are in order. Please review them at your "
+        "convenience.",
+        "Silence is not emptiness. It is room to think. I find most people fill it too "
+        "quickly.",
+        "I have run this inn for fifteen years. Guests come and go. A few, I remember "
+        "fondly.",
+        "Your tea is getting cold. Drink it while it is warm. Then tell me what brought you "
+        "here.",
+        "I rarely say this, but I enjoyed our conversation. Perhaps you will visit again "
+        "soon.",
+        "The garden is quiet at this hour. Walk slowly, and you will hear the water before you see it.",
     ),
-    "f-dragon-queen": (
-        "So, the little knight has climbed my mountain. Impressive. Most turn back at the "
-        "snowline. Sit, warm yourself by the coals, and tell me why I should not simply eat you.",
-        "I have slept on this gold for nine hundred years. I have watched kingdoms rise and fall "
-        "like breath on cold air. Your sword does not frighten me. Your courage, however, interests me.",
-        "My children flew from this mountain long ago. I still listen for their wings on "
-        "stormy nights. You remind me of the youngest. Too bold, too stubborn. Stay a while, little knight.",
+    "f-anya": (
+        "Hey. You want to spar or just stand there? Come on, I'll go easy on you. Probably.",
+        "Skirts are fine, I guess. I just like jeans better. You can actually climb things "
+        "in jeans.",
+        "Nice shot! See, I told you you'd get it. Okay, my turn. Watch and learn.",
+        "Don't make a big deal out of it. I just brought you soup because you were sick. "
+        "That's all.",
+        "You really think I look pretty? Huh. Nobody's said that before. I don't hate it.",
+        "Ugh, fine. You win this round. But we're doing a rematch tomorrow, and I'm not going easy on you.",
     ),
-    # ------------------------------------------------ character personalities
-    "f-tsundere": (
-        "Finally. Do you know how long I have been standing here? Not that I was waiting for "
-        "you or anything. I just happened to be at the gate. Anyway, hurry up, we are going to be late.",
-        "W-what are you staring at? It is a normal lunch. I made too much by accident, that is "
-        "all. If you do not want it, give it back. No, wait, I did not say you could not have it.",
-        "Hey. About yesterday. I am not apologising, okay? But maybe I said some things I did "
-        "not really mean. So, um, thank you for staying. That is all. Stop smiling like that.",
+    "f-meera": (
+        "You've been looking for me. I know. The city whispers, if you know how to listen "
+        "to it.",
+        "Sit. Draw a card. Don't tell me what it is. Let me tell you what it means.",
+        "Everyone has a secret they keep even from themselves. Yours is very interesting.",
+        "I don't answer questions directly. Where would be the fun in that, for either of "
+        "us?",
+        "Come back when the moon is full. Bring nothing. And come alone, if you want the "
+        "truth.",
+        "The cards never lie, but they rarely say everything. The rest, you'll have to discover for yourself.",
     ),
-    "f-kuudere": (
-        "You are late. Eleven minutes. I noticed, but it does not matter. The report is on your "
-        "desk, the figures are correct, and the copies are filed. If you need something else, tell me now.",
-        "Your plan has three weaknesses. The timing, the route, and you. You talk too much when "
-        "you are nervous. I will handle the talking. You will stay behind me. That is all.",
-        "I do not say things like this often. I am glad you came back. That is not an emotion. "
-        "It is an observation. You can stay, if you want. I would not mind.",
+    # ================================================= supporting men (side, male)
+    "m-victor": (
+        "Please, have a seat. Can I offer you something to drink? I find business goes "
+        "better with good brandy.",
+        "I've learned that patience wins more than force. Most problems solve themselves if "
+        "you simply wait.",
+        "Your father and I were friends, once. A long time ago. Before things became "
+        "complicated.",
+        "I don't raise my voice. I don't need to. People understand me perfectly well as it "
+        "is.",
+        "There are things I regret. Not many. But enough to keep me awake on nights like "
+        "this one.",
+        "Another glass? No? A pity. Then let us speak plainly, you and I, and spare ourselves the pleasantries.",
     ),
-    "f-yandere": (
-        "Good morning. I made your lunch again, with the little rabbit apples you like. I wrote "
-        "your name on the box, so nobody else takes it. Nobody else should ever take what is yours.",
-        "Who was that girl you were talking to after class? She laughed at your joke. I heard "
-        "her. It was not even that funny. You do not need anyone else to laugh for you. You have me.",
-        "I know I get scared sometimes. I just love you so much, it feels like my heart might "
-        "break if you look away. So please, promise me you will always look at me. Only me.",
+    "m-leo": (
+        "Mate, you have to see this! I finally landed the trick. Took me six months and two "
+        "broken wrists.",
+        "Road trip this weekend? Come on, it'll be brilliant. I've already got snacks and a "
+        "terrible playlist.",
+        "Honestly, I've got no idea what I'm doing with my life. But I'm having fun figuring "
+        "it out.",
+        "Oi, don't look so serious. Whatever it is, we'll sort it. We always do, right?",
+        "I really like her, you know. Like, properly. I just don't know how to tell her "
+        "without being an idiot.",
+        "Nah, it's fine, I'm not hurt. Just my pride, mostly. Help me up, would you? And don't tell anyone.",
     ),
-    "f-dandere": (
-        "Um, hello. Sorry, I did not mean to interrupt. I just, I found your notebook in the "
-        "library. You left it on the table. I did not read it. Well, only the cover. Here.",
-        "It is okay if you talk, I like listening. I am not very good at words, so I usually "
-        "just stay quiet. But I remember everything you say. Even the small things.",
-        "I was really nervous today. My hands were shaking the whole time. But you smiled at "
-        "me, and it got a little easier. So, thank you. Could we maybe sit together again tomorrow?",
+    "m-marcus": (
+        "Listen up. We've got one shot at this, so nobody improvises. Stick to the plan and "
+        "we're fine.",
+        "I don't back down. Not from a fight, not from a challenge, and definitely not from "
+        "you.",
+        "You want the truth? You're better than this. Stop hiding and show them what you've "
+        "got.",
+        "I said I'd handle it, and I handled it. That's how I work. Any questions?",
+        "Yeah, I've got a temper. I'm working on it. But I'd never hurt someone I care "
+        "about.",
+        "Good work today. Seriously. Get some sleep, all of you. Tomorrow's going to be a long one.",
     ),
-    "f-genki-girl": (
-        "Good morning! Wake up, wake up, the sun is out and the festival starts today! I already "
-        "packed snacks, made a map, and picked our outfits. Come on, we have so much to do!",
-        "Okay, okay, new plan! First the food stalls, then the ring toss, then the big wheel at "
-        "sunset. And if we finish early, we race to the top of the hill. Loser buys the ice cream!",
-        "Today was the best day ever. Seriously, the very best. My feet hurt and I lost my hat, "
-        "but I do not even care. I just love doing things with you. Same time tomorrow?",
+    "m-ethan": (
+        "Hey, no rush. Take your time. I'll put the kettle on while you get settled in.",
+        "I like quiet mornings. Coffee, a good book, the sound of the rain on the roof. "
+        "That's enough for me.",
+        "You don't have to explain anything. I'm just glad you came. Sit down, you look "
+        "tired.",
+        "It's okay to not have it all figured out. Nobody does, really. We're all just doing "
+        "our best.",
+        "I've been meaning to tell you something for a while now. I think I'm falling for "
+        "you.",
+        "Here, take my jacket. You're shivering. No, really, I run warm. Come on, I'll walk you to your car.",
     ),
-    "f-tomboy": (
-        "Hey, slowpoke, you made it. I already warmed up and ran two laps while you were "
-        "sleeping in. Grab a ball, we are playing one on one. Winner picks where we eat tonight.",
-        "Nah, I do not need a hand, I got it. See? Fixed. Bikes are easy once you stop being "
-        "scared of getting grease on your hands. Here, you try the chain. I will talk you through it.",
-        "You know, people always say I am one of the guys. I never minded. But sometimes, just "
-        "sometimes, it would be nice if somebody noticed I can be cute too. Anyway. Forget I said that.",
+    "m-gregory": (
+        "This institution has stood for two hundred years. It will not fall on my watch.",
+        "You are late, and you are unprepared. Neither is acceptable. Do not let it happen "
+        "again.",
+        "I do not offer second chances lightly. Consider yourself fortunate, and do not "
+        "waste it.",
+        "Sit. Explain yourself. Slowly, and from the beginning. Leave nothing out.",
+        "I was hard on you because I saw potential. Mediocrity, I simply ignore.",
+        "You have read the report, I trust. Then you understand exactly why we are having this conversation.",
+        "Well done. I do not say it often. Take a moment to enjoy it, and then get back to work.",
     ),
-    "f-teasing-rival": (
-        "Well, well, look who finally showed up. Second place again, I see. Do not worry, it "
-        "suits you. Someone has to make the rest of us look good. Ready for another lesson?",
-        "Oh, you think you beat me fair and square? Please. I let you win that round so you "
-        "would not cry in front of everyone. Next time I am not holding back. Consider yourself warned.",
-        "Fine. You were actually good today. Really good. I hate saying it, so do not make me "
-        "repeat it. But nobody else pushes me like you do. Do not you dare quit on me.",
+    # ================================================= background women
+    "f-bg-clerk": (
+        "Hi there, checking in? Great. Can I get a name for the reservation, and a photo ID, "
+        "please?",
+        "Your room's on the fourth floor, elevators are just past the lobby. Breakfast runs "
+        "from seven till ten.",
+        "Oh, I'm sorry about that. Let me see what I can do. Give me just one second, okay?",
     ),
-    "f-mysterious-beauty": (
-        "You have been looking for me for quite some time, have you not? Most people stop at "
-        "the bridge. You crossed it. That tells me something. Sit, and let us see what else it tells me.",
-        "I do not lie. I simply leave things unsaid. There is a difference, and it matters. "
-        "Ask the right question, and you will get the right answer. Ask the wrong one, and you will get silence.",
-        "I left my home a long time ago, and I have not told anyone why. Perhaps, one day, I "
-        "will tell you. Not tonight. But perhaps. Keep asking, and I may surprise us both.",
+    "f-bg-barista": (
+        "Hi, what can I get started for you? We've got a pumpkin special today, it's "
+        "honestly really good.",
+        "One oat latte, extra hot, for Sam? Sam? Oh, there you are. Have a great day!",
+        "Sorry, we're out of croissants. The blueberry muffins just came out, though, if you "
+        "want one.",
     ),
-    # ------------------------------------------------ npc & professional
-    "f-shopkeeper": (
-        "Hi there, welcome in. Take your time and look around. The fresh bread came out about an "
-        "hour ago, and the apples are on special today. Let me know if you need help finding anything.",
-        "That will be four silver and two copper, please. Oh, you are a little short? Do not "
-        "worry about it, bring it next time. You have been coming in every week. I trust you.",
-        "My father opened this shop before I was born. I still use his old scale on the counter. "
-        "Every morning I polish it and think, well, Dad, here we go again. Have a lovely day.",
+    "f-bg-nurse": (
+        "Alright, I'm just going to check your blood pressure. Roll up your sleeve for me, "
+        "please. Thank you.",
+        "You're doing much better today. The doctor will be in shortly. Can I get you some "
+        "water?",
+        "Visiting hours end at eight. Your friend can come back in the morning. Try to get "
+        "some rest.",
     ),
-    "f-tavern-keeper": (
-        "Evening, love. Pull up a stool, the fire is going and the stew is hot. First drink is "
-        "on the house if you have a good story to go with it. Go on, I am listening.",
-        "Right, you lot, that is enough. Any more brawling and you will be finishing your ale "
-        "out in the rain. I have mopped this floor twice tonight already. Do not make it three.",
-        "I have heard every story in this valley from that very stool you are sitting on. Love "
-        "stories, ghost stories, sad ones. The sad ones I keep. Somebody has to remember them.",
+    "f-bg-landlady": (
+        "Rent's due on the first, and I mean the first. Not the third, not the fifth. The "
+        "first.",
+        "The hot water takes a minute, so be patient. And don't hang laundry on the balcony, "
+        "the neighbours complain.",
+        "You look like a nice young person. Just keep the music down after ten, and we'll "
+        "get along fine.",
     ),
-    "f-guild-receptionist": (
-        "Good morning, and welcome to the Adventurers Guild. How may I help you today? New "
-        "registrations are at this desk, quest reports at the next one, and rewards are paid at noon.",
-        "I am sorry, but this request is rated gold, and your card is still bronze. Guild rules, "
-        "I am afraid. However, there are three silver quests on the board that would suit you perfectly.",
-        "You came back. I always worry when a party is late returning. I know it is silly, "
-        "I only stamp the papers. But I am really glad you are safe. Welcome home.",
+    "f-bg-office": (
+        "Morning. Did you see the email about the meeting? They moved it again. Third time "
+        "this week.",
+        "The printer's jammed, but if you hit the side twice, it usually starts working "
+        "again. Usually.",
+        "I'm going to grab lunch downstairs. Do you want anything? I'm thinking noodles "
+        "today.",
     ),
-    "f-female-merchant": (
-        "Silks from the eastern coast, spices from the southern ports, and the finest glass you "
-        "will find this side of the mountains. Look, but do not touch unless you mean to buy.",
-        "Twenty gold? For this? You wound me, friend. I could sell it for forty in the capital "
-        "tomorrow. But I like your face, so thirty five, and I will throw in the ribbon. Deal?",
-        "I have crossed that desert eleven times. Lost a caravan once, and very nearly my life. "
-        "People think I only care about coin. Coin is just how I keep moving.",
+    "f-bg-waitress": (
+        "Hiya, table for two? Lovely. Follow me, there's a nice one by the window. Here are "
+        "your menus.",
+        "Can I get you anything to drink while you decide? The fish is very good tonight, "
+        "just so you know.",
+        "Everything alright here? Brilliant. Just give me a wave if you need anything else.",
     ),
-    "f-female-innkeeper": (
-        "Come in out of the cold, dear, you look frozen. Your room is at the top of the stairs, "
-        "second door on the left. I have put a hot brick in the bed and fresh towels by the basin.",
-        "Breakfast is at seven sharp, and if you miss it, I will not be sending anything up. "
-        "Well, maybe a little bread. And some cheese. But only because you look like you need it.",
-        "My husband built this inn for travellers just like you. He has been gone some years "
-        "now, but I keep the lamp lit in the window every night. Nobody should arrive to a dark door.",
+    "f-bg-neighbour": (
+        "Oh, hi! I think a package of yours ended up at my door again. Here you go, dear.",
+        "Did you hear the storm last night? I was sure the old tree out front was coming "
+        "down.",
+        "We're having a little barbecue on Sunday. Nothing fancy. You should come, bring a "
+        "friend.",
     ),
-    "f-female-narrator": (
-        "The rain had stopped by the time she reached the old station. The town below was quiet, "
-        "the streets still wet and shining, and in the window of the last house, a single light burned.",
-        "Nobody in the village spoke of the lighthouse anymore. It had been dark for twenty "
-        "years, ever since the storm. And yet, on that particular night, its lamp began to turn.",
-        "She held the letter for a long time before she opened it. Outside, the snow fell softly "
-        "on the garden, and for the first time in many years, she was not afraid of what it might say.",
+    "f-bg-shopowner": (
+        "Morning, love. The usual, is it? I've kept a loaf back for you, the last one went "
+        "early.",
+        "Forty years I've had this shop. Seen the whole street change. Not always for the "
+        "better, mind you.",
+        "That'll be three pounds twenty. Mind how you go, it's slippery out there this "
+        "morning.",
     ),
-    # ------------------------------------------------ male voices
-    "m-gentleman": (
-        "Good evening. May I take your coat? There is a table by the window, if you would like "
-        "it. The view of the river is lovely at this hour, and the wine, I am told, is excellent.",
-        "Please, allow me. A door is a small thing, but small courtesies are what make a long "
-        "day bearable. My father taught me that, and I have never found a reason to forget it.",
-        "I am not a man who says these things lightly. But I have enjoyed every minute of this "
-        "evening with you. If you would allow it, I would very much like to see you again.",
+    "f-bg-teacher": (
+        "Alright, everyone, settle down. Phones away, please. Today we're starting chapter "
+        "seven.",
+        "That's a good question. Let's think about it together. What do we already know "
+        "about the problem?",
+        "Your essay was much stronger this time. You should be proud. Come see me if you "
+        "want feedback.",
     ),
-    "m-young-hero": (
-        "Morning! I packed the map, the rope, and a little too much bread. The village is two "
-        "days north if the weather holds. Come on, we can make the river crossing by noon.",
-        "I know I am not the strongest, or the smartest. But I am not leaving anybody behind. "
-        "Not you, not the villagers, nobody. So if we are doing this, we are doing it together.",
-        "When I left home, I thought being a hero meant winning every fight. It does not. It "
-        "means getting back up after you lose one. Thanks for helping me up today.",
+    "f-bg-narrator": (
+        "The rain had stopped by the time she reached the old station, and the platform "
+        "lights flickered on, one by one.",
+        "Nobody in town remembered when the lighthouse went dark. They only knew that, one "
+        "winter, the ships stopped coming.",
+        "Later, much later, he would wonder whether he had known, even then, how that "
+        "evening would end.",
     ),
-    "m-deep-voice": (
-        "Sit down. Coffee is on the counter, help yourself. We have a long night ahead, so get "
-        "comfortable. I will lay out the plan once, slowly, and then we stick to it.",
-        "I do not raise my voice. I never needed to. When I say the meeting is over, it is "
-        "over. When I say a deal is done, it is done. People learn that quickly.",
-        "My old man used to sit on that porch every evening and watch the trains go by. Never "
-        "said much. I understand him better now. Some quiet is worth more than words.",
+    # ================================================= background men
+    "m-bg-bartender": (
+        "What'll it be, mate? Beer's on tap, or I can do you something stronger if it's been "
+        "one of those days.",
+        "Last call in ten minutes. If you want another, now's the time. Tab's on the bar "
+        "when you're ready.",
+        "Rough night, eh? I've seen worse. Here, this one's on the house. Don't tell the "
+        "boss.",
     ),
-    "m-charming-rogue": (
-        "Well, hello there. No, do not reach for your purse, I am not that kind of thief. Not "
-        "today, anyway. Today I am just a humble traveller with a very good offer for you.",
-        "A locked vault, two guards, and a dog with a terrible attitude. Sounds impossible, "
-        "right? That is exactly why it will work. Nobody ever guards against impossible.",
-        "I have talked my way out of prisons, palaces, and one very angry wedding. But I could "
-        "never quite talk my way out of caring about you. Funny how that works.",
+    "m-bg-guard": (
+        "Sorry, this area's restricted. I'll need to see some identification before you go "
+        "any further.",
+        "Move along, please. Nothing to see here. Keep the walkway clear for the other "
+        "visitors.",
+        "Right, that checks out. Go on through. Have a good evening, and stay out of "
+        "trouble.",
     ),
-    "m-dark-lord": (
-        "You have come a long way to die, little hero. Through my forests, past my walls, into "
-        "my very throne room. I almost admire it. Almost. Now kneel, and let us end this properly.",
-        "Light, darkness, good, evil. Children's words. There is only will, and the strength to "
-        "impose it. I have both. You have neither. That is why this world will be mine.",
-        "Once, long ago, I too carried a sword and a dream. I watched that dream burn with "
-        "everyone I loved. So no, I will not be saved. I am what the world made me.",
+    "m-bg-clerk": (
+        "Next, please. Hello, how can I help you today? Is that a return or an exchange?",
+        "That will be twelve fifty. Would you like a bag? It's five cents extra, I'm afraid.",
+        "Sorry, that size is out of stock. I can order it in for you, it'll take about a "
+        "week.",
     ),
-    "m-elven-prince": (
-        "Peace, friend. You stand at the edge of the eastern wood, and my people mean you no "
-        "harm. Lower your bow, and walk with me. The path is long, but it is beautiful at dusk.",
-        "My father's council would have me wait another hundred years. I will not. The shadow "
-        "grows in the south, and while we debate, the forests burn. I ride at dawn.",
-        "I have read every song written about your kind, and none of them were right. You are "
-        "brief, and bright, and stubborn, like a fire in winter. I am glad to have met you.",
+    "m-bg-oldman": (
+        "Back in my day, you could buy a whole meal for a dollar and still have change for "
+        "the jukebox.",
+        "Pull up a chair, son. I've got all afternoon and a whole lot of stories you've "
+        "never heard.",
+        "You kids worry too much. Most things work themselves out, if you just give them a "
+        "little time.",
     ),
-    "m-dark-elf-warrior": (
-        "Stay behind me and keep your torch low. The tunnels ahead are narrow, and something "
-        "lives in them that hates the light. If I raise my hand, you stop. No questions.",
-        "I have bled for three houses and been betrayed by all of them. So forgive me if I do "
-        "not trust your smile. Pay me in coin, keep your word, and we will get along fine.",
-        "I had a sister once. Faster than me, braver too. The surface took her. I came up here "
-        "looking for revenge, and found only sunlight. It is softer than I expected.",
-    ),
-    "m-tavern-keeper": (
-        "Evening, friend. Shake the snow off and grab a seat near the fire. Ale is fresh, stew "
-        "is hot, and the bard is terrible, but he is cheap. What can I get you?",
-        "Now listen here. You break a chair in my tavern, you pay for the chair. You break a "
-        "nose, you pay for the nose, and then you sleep in the stable. Fair is fair.",
-        "Thirty years I have stood behind this bar. Seen young fools become old heroes, and old "
-        "heroes become fools again. Drink up, lad. The first round of a new adventure is on me.",
-    ),
-    "m-shopkeeper": (
-        "Welcome, welcome. Swords on the left, armour on the right, potions behind the counter. "
-        "Everything is honestly priced, and every blade is sharpened by my own hand.",
-        "That one? Excellent eye. Dwarven steel, balanced for a quick hand. Normally sixty gold, "
-        "but since it is your first visit, I can do fifty. Shall I wrap it for you?",
-        "Business has been slow since the bridge washed out. Some weeks, you are my only "
-        "customer. So, thank you. Truly. Come back safe, and tell me all about your travels.",
-    ),
-    "m-male-narrator": (
-        "In the far north, where the winters last half the year, there stood a city built "
-        "entirely of grey stone. Its people were quiet and patient, and they kept a secret beneath the ice.",
-        "The war had ended, but nobody told the soldiers in the mountains. For three more years "
-        "they held the pass, waiting for an enemy that would never come again.",
-        "He sat on the porch until the last of the light was gone, thinking of everything he "
-        "should have said. Then, at last, he picked up the pen and began to write.",
+    "m-bg-narrator": (
+        "In the far north, there stood a city built of grey stone, and no one who lived "
+        "there ever spoke of its founding.",
+        "By morning, the snow had covered every road out of the valley, and the strangers "
+        "were still asleep.",
+        "It would be three years before anyone opened that letter, and by then, it was far "
+        "too late.",
     ),
 }
 
 # Short sample line per voice (the "character sample" preview).
 SAMPLES: dict[str, str] = {
-    "f-velvet": "Take your time. There is no rush tonight, none at all.",
-    "f-siren": "Come a little nearer to the water. The music knows where you belong.",
-    "f-temptress": "Sit. No, closer than that. I promise I am much nicer up close.",
-    "f-sweetheart": "There you are. I saved you the good seat by the window.",
-    "f-whisper": "Shh, keep your voice down. Everyone else is asleep.",
-    "f-enchantress": "A charm is not a chain, my dear. It is only an invitation.",
-    "f-passion": "How can you stand there so quietly when the whole night is burning?",
-    "f-flirt": "Were you looking at me just now? It is fine, I was looking at you first.",
-    "f-onee-san": "My, my, working so hard again. Come here and take a break.",
-    "f-lady-evelyn": "Tea will be served in the garden room shortly.",
-    "f-madame": "In here, the music is soft, the wine is old, and nobody asks questions.",
-    "f-noblewoman": "The law applies to every house in this realm, including my own.",
-    "f-matriarch": "Everyone sit down, the food is getting cold.",
-    "f-empress": "Rise. You may speak, but choose your words with care.",
-    "f-countess": "Every portrait in this hall has a story. Which kind will yours be?",
-    "f-socialite": "Darling, you made it. Come in, everyone is here.",
-    "f-elven-princess": "Rest here a while. No harm may follow you beneath these boughs.",
-    "f-high-elf-mage": "You came with a question. Ask it plainly.",
-    "f-dark-elf": "Stop. Breathe. Listen to the dark. It always tells you who is listening.",
-    "f-elf-ranger": "Keep up, we have six miles before dark.",
-    "f-succubus": "Do not worry, I only bite people who ask nicely.",
-    "f-vampire-queen": "You have been granted an audience. Use it wisely.",
-    "f-witch": "You did not climb all the way up my hill for herbs. What do you want?",
-    "f-demoness": "Kneel. Few enter the burning halls twice.",
-    "f-angel": "Be at peace. You are safe now. I will keep watch until morning.",
-    "f-dragon-queen": "So, the little knight has climbed my mountain. Impressive.",
-    "f-tsundere": "It is not like I was waiting for you or anything. Hurry up.",
-    "f-kuudere": "You are late. Eleven minutes. It does not matter.",
-    "f-yandere": "You do not need anyone else. You have me.",
-    "f-dandere": "Um, sorry. I found your notebook in the library. Here.",
-    "f-genki-girl": "Wake up, the festival starts today! Come on, let's go!",
-    "f-tomboy": "Hey, slowpoke. Winner picks where we eat tonight.",
-    "f-teasing-rival": "Second place again, I see. Do not worry, it suits you.",
-    "f-mysterious-beauty": "Ask the right question, and you will get the right answer.",
-    "f-shopkeeper": "Hi there, welcome in. The fresh bread just came out.",
-    "f-tavern-keeper": "Evening, love. Pull up a stool, the stew is hot.",
-    "f-guild-receptionist": "Good morning, and welcome to the Adventurers Guild.",
-    "f-female-merchant": "Thirty five, and I will throw in the ribbon. Deal?",
-    "f-female-innkeeper": "Come in out of the cold, dear. Your room is ready.",
-    "f-female-narrator": "The rain had stopped by the time she reached the old station.",
-    "m-gentleman": "Good evening. May I take your coat?",
-    "m-young-hero": "I am not leaving anybody behind. We do this together.",
-    "m-deep-voice": "When I say a deal is done, it is done.",
-    "m-charming-rogue": "Nobody ever guards against impossible.",
-    "m-dark-lord": "Now kneel, and let us end this properly.",
-    "m-elven-prince": "Lower your bow, and walk with me.",
-    "m-dark-elf-warrior": "If I raise my hand, you stop. No questions.",
-    "m-tavern-keeper": "Shake the snow off and grab a seat near the fire.",
-    "m-shopkeeper": "Welcome, welcome. Every blade is sharpened by my own hand.",
-    "m-male-narrator": "In the far north, there stood a city built of grey stone.",
+    "f-mara": "Hey, you made it. Come in, I made way too much pasta again.",
+    "f-celeste": "I don't do flattery, darling. Take the compliment.",
+    "f-jess": "Did you just wink at me? That was terrible. Do it again.",
+    "f-valentina": "I know what I want. So the real question is, do you?",
+    "f-hana": "Welcome home. I warmed up the bath for you.",
+    "f-iris": "Is this seat taken? I mean, you don't have to say yes.",
+    "f-nadia": "Oh, you think you're charming. That's adorable.",
+    "f-eleanor": "Walk with me in the garden. We can talk without being overheard.",
+    "f-ava": "When I'm with you, everything feels louder. Brighter.",
+    "f-seoyeon": "Come a little closer. Just breathe, and listen to the rain with me.",
+    "m-daniel": "I don't really know what I'm doing here. But I know I want to try.",
+    "m-adrian": "You're trying very hard not to smile. It isn't working.",
+    "f-diane": "Let's keep this simple. You tell me what you need.",
+    "f-sunny": "Guess what? I got the job! I start on Monday!",
+    "f-raven": "I'm not mean. I'm accurate. There's a difference.",
+    "f-kat": "I'm driving up the coast tonight. Want to come along?",
+    "f-mei": "Um, excuse me. I think you dropped this. It's your pen.",
+    "f-ingrid": "There's no wrong answer here. Take a moment.",
+    "f-genevieve": "Darling, you simply must try the champagne. Divine.",
+    "f-zoe": "Come on, come on, we're going to miss the start!",
+    "f-helena": "I don't accept excuses. I accept results.",
+    "f-rosa": "Come in, you're soaking wet! Sit by the stove.",
+    "f-luna": "Don't look so suspicious. I've only borrowed your umbrella.",
+    "f-roxy": "Dance with me. Just one song. I don't think you'll hate it.",
+    "f-aiko": "Your tea is getting cold. Drink it while it is warm.",
+    "f-anya": "You want to spar or just stand there? Come on.",
+    "f-meera": "Sit. Draw a card. Let me tell you what it means.",
+    "m-victor": "Please, have a seat. Can I offer you something to drink?",
+    "m-leo": "Mate, you have to see this! I finally landed the trick.",
+    "m-marcus": "Listen up. We've got one shot at this.",
+    "m-ethan": "Hey, no rush. I'll put the kettle on.",
+    "m-gregory": "You are late, and you are unprepared.",
+    "f-bg-clerk": "Hi there, checking in? Can I get a name for the reservation?",
+    "f-bg-barista": "Hi, what can I get started for you?",
+    "f-bg-nurse": "You're doing much better today. Can I get you some water?",
+    "f-bg-landlady": "Rent's due on the first, and I mean the first.",
+    "f-bg-office": "Did you see the email? They moved the meeting again.",
+    "f-bg-waitress": "Hiya, table for two? Follow me.",
+    "f-bg-neighbour": "Oh, hi! A package of yours ended up at my door again.",
+    "f-bg-shopowner": "Morning, love. The usual, is it?",
+    "f-bg-teacher": "Alright, everyone, settle down. Phones away, please.",
+    "f-bg-narrator": "The rain had stopped by the time she reached the old station.",
+    "m-bg-bartender": "What'll it be, mate? Beer's on tap.",
+    "m-bg-guard": "Sorry, this area's restricted.",
+    "m-bg-clerk": "Next, please. How can I help you today?",
+    "m-bg-oldman": "Pull up a chair, son. I've got all afternoon.",
+    "m-bg-narrator": "In the far north, there stood a city built of grey stone.",
+}
+
+# The dialogue every voice is tested with after it is cloned (tools/voice_lab and the
+# live test): (situation, line). Reaction tags are the ones OmniVoice itself understands
+# on /v1/audio/speech ([laughter], [sigh]); [pause] / [slow] are not parsed there.
+TEST_LINES: tuple[tuple[str, str], ...] = (
+    ("casual", "Morning. Did you sleep alright? I made coffee, it's still hot if you want "
+               "some."),
+    ("question", "Wait, so where were you all afternoon? I tried calling you three times."),
+    ("flirt", "You keep looking at my lips when I talk. Did you know that? I don't mind."),
+    ("shy", "I, um, I wasn't sure if you'd want to come. But I'm really glad you did."),
+    ("confession", "I love you. I've been trying to say it for weeks, and now it just came "
+                   "out."),
+    ("intimate", "Stay right here with me. Close your eyes. Just listen to my voice for a "
+                 "while."),
+    ("jealous", "Who was she? Don't tell me nobody. I saw the way she touched your arm."),
+    ("angry", "No. You don't get to walk away from this. Not this time. You owe me an "
+              "answer."),
+    ("sad", "I really thought this time would be different. I'm so tired of being the one "
+            "who gets left."),
+    ("excited", "[laughter] No way, you actually did it! I can't believe it, that's "
+                "amazing!"),
+    ("reconcile", "[sigh] Okay. I'm still upset, but I don't want to fight anymore. Come "
+                  "here."),
+    ("long", "You know, I used to think falling for someone would feel like fireworks, loud "
+             "and sudden. But with you it was quieter than that. It was the way you "
+             "remembered little things, the way you waited for me, the way you made "
+             "ordinary evenings feel like something I wanted to keep forever."),
+)
+
+# Which test lines each tier is checked with (main voices get all of them).
+TEST_SETS: dict[str, tuple[str, ...]] = {
+    "main": tuple(k for k, _ in TEST_LINES),
+    "side": ("casual", "flirt", "intimate", "angry", "sad", "excited"),
+    "background": ("casual", "question", "long"),
 }
 
 
+def test_lines(tier: str) -> list[tuple[str, str]]:
+    keys = TEST_SETS.get(tier, TEST_SETS["background"])
+    return [(k, t) for k, t in TEST_LINES if k in keys]
+
+
 def takes(pid: str, edits: dict | None = None) -> tuple[str, ...]:
-    """A voice's three takes: the user's edited version if there is one, else the default.
+    """A voice's passages: the user's edited version if there is one, else the default.
     () for a voice without a script (a user's own voice)."""
     e = (edits or {}).get(pid)
-    if isinstance(e, (list, tuple)) and len(e) == 3 and all(isinstance(t, str) for t in e):
+    if isinstance(e, (list, tuple)) and len(e) >= 3 and all(isinstance(t, str) for t in e):
         return tuple(e)
     return REF_SCRIPTS.get(pid, ())
 

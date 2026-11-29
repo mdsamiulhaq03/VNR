@@ -280,7 +280,7 @@ class VoiceStudioEngine(TTSEngine):
     # ---- speech ----
     def synth(self, text: str, voice: str, speed: float = 1.0, *, instruct: str = "",
               seed: int | None = None, language: str = "", steps: int | None = None,
-              **_opts) -> bytes:
+              guidance: float | None = None, **_opts) -> bytes:
         body: dict = {"model": self.model or "tts-1", "input": text, "voice": voice or "default",
                       "response_format": "wav"}
         if abs(speed - 1.0) > 1e-3:
@@ -293,6 +293,8 @@ class VoiceStudioEngine(TTSEngine):
             body["language"] = language
         if steps or self.num_step:
             body["num_step"] = int(steps or self.num_step)
+        if guidance is not None and abs(float(guidance) - 2.0) > 1e-6:
+            body["guidance_scale"] = round(float(guidance), 3)   # server default is 2.0
         r = self._post("/v1/audio/speech", self.timeout, json=body)
         if r.status_code == 429:
             raise self._error("VoiceStudio HTTP 429: still busy (is something else using it?)")

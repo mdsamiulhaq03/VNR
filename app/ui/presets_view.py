@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QHBoxLayout, QLabel,
                                QVBoxLayout, QWidget)
 
 from .. import voices
-from ..presets import (CATEGORIES, DEFAULT_PRESETS, VIBE_SAMPLES, active_ref,
-                       best_for, category_of, close_to)
+from ..presets import (CATEGORIES, CATEGORY, DEFAULT_PRESETS, TIERS, VIBE_SAMPLES,
+                       active_ref, best_for, category_of, close_to, identity_summary)
 from .reference_panel import ReferencePanel
 from . import theme
 from PySide6.QtGui import QColor, QFont, QIcon
@@ -813,7 +813,9 @@ class PresetCard(QWidget):
         self.b_fav.setChecked(bool(getattr(self, "fav", False)))
         self.b_fav.setIcon(theme.icon("star", "WARN" if self.b_fav.isChecked() else "TEXT_2",
                                       16, active="WARN"))
-        self.lbl_personality.setText(note or "Your own voice.")
+        summary = identity_summary(p)
+        self.lbl_personality.setText((note or "Your own voice.")
+                                     + (f"\n{summary}" if summary else ""))
         speed = float(p.get("speed") or 1.0)
         pace = ("normal pace" if abs(speed - 1) < 0.01 else
                 f"{'slower' if speed < 1 else 'faster'} pace ({speed:g}×)")
@@ -835,6 +837,12 @@ class PresetCard(QWidget):
             # words, cut off with "…", isn't needed)
             self.lbl_note.setVisible(False)
             self.tag_flow.clear()
+            tier = TIERS.get(p.get("tier", ""))
+            if tier:
+                tb = label(CATEGORY[category_of(p)]["title"] if category_of(p) in CATEGORY
+                           else tier, "badge")
+                tb.setToolTip(f"{tier}: {CATEGORY.get(category_of(p), {}).get('kind', '')}")
+                self.tag_flow.addWidget(tb)
             for t in (p.get("gender", ""), nice(p.get("age", "")).lower(),
                       nice(p.get("pitch", "")).lower(),
                       nice(p.get("accent", "").replace(" accent", "")).lower()):
@@ -855,7 +863,9 @@ def identity(p: dict, status: str = "", backend: str = "") -> str:
     engine = backend or "VoiceStudio"
     ref = active_ref(p)
     if ref:
-        how = f"{engine} clone of a real recording: {ref['source']}"
+        how = (f"{engine} clone of its bundled reference take: {ref['source']}"
+               if str(ref.get("file", "")).startswith("asset:")
+               else f"{engine} clone of a real recording: {ref['source']}")
     else:
         how = (f"{engine} clone of a designed voice: {voices.instruct(p) or 'any voice'}, "
                f"seed {p.get('seed')}")

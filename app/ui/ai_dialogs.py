@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxL
                                QLineEdit, QPlainTextEdit, QVBoxLayout, QWidget)
 
 from .. import profiles, voices
-from ..presets import CATEGORIES
+from ..presets import CATEGORIES, default_category, fit_category
 from .components import Dialog, button, label, set_tone
 from .presets_view import combo, gender_toggle, nice
 
@@ -48,7 +48,7 @@ class NewVoiceDialog(Dialog):
         for c in CATEGORIES:
             self.cb_cat.addItem(c["title"], c["key"])
         self.cb_cat.setCurrentIndex(max(0, self.cb_cat.findData(
-            "male" if gender == "male" else "personality")))
+            default_category(gender))))
         f.addRow("Group", self.cb_cat)
         self.ed_note = QLineEdit()
         self.ed_note.setPlaceholderText("Personality in a few words (optional)")
@@ -68,11 +68,7 @@ class NewVoiceDialog(Dialog):
 
     def spec(self) -> dict:
         g = self.gender()
-        cat = self.cb_cat.currentData() or ("male" if g == "male" else "personality")
-        if g == "male":
-            cat = "male"
-        elif cat == "male":
-            cat = "personality"
+        cat = fit_category(self.cb_cat.currentData(), g)
         take = " ".join(self.ed_script.toPlainText().split())
         return {"name": self.ed_name.text().strip() or "New voice", "gender": g,
                 "age": self.cb_age.currentData() or "young adult",

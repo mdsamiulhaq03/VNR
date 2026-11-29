@@ -4,7 +4,7 @@ A character record (stored in settings.voices[game][name]):
     {
       "gender": "female" | "male" | "unknown",
       "gender_auto": True,            # False once the user picked it
-      "preset": "f-sunny",            # preset id, or "" for a custom design
+      "preset": "f-mara",             # preset id, or "" for a custom design
       "accent": "",                   # character accent override ("" = preset's / global)
       "age_override": "",             # character age override ("" = the voice's own age)
       "age", "pitch", "style", "vibe", "seed" # the custom design (used when preset == "")
@@ -36,7 +36,7 @@ _PITCH_CYCLE = {
              "moderate pitch"],
     "unknown": ["moderate pitch", "high pitch", "low pitch"],
 }
-_FEMALE_VIBES = ["f-sweetheart", "f-flirt", "f-socialite"]
+_FEMALE_VIBES = ["f-mara", "f-jess", "f-sunny"]
 _ACCENT_CYCLE = ["american accent", "british accent", "american accent", "australian accent",
                  "canadian accent", "british accent"]
 
@@ -325,10 +325,11 @@ def custom_design(name: str, gender: str, others: dict[str, dict]) -> dict:
     }
 
 
-# Order in which new characters get voices: one from each category in turn, so a new
-# cast is varied (narrator voices only for the narrator).
-AUTO_ORDER = {"female": ["seductive", "personality", "mature", "fantasy", "npc"],
-              "male": ["male"]}
+# Order in which new characters get voices: the leading voices first (the characters met
+# first are usually the main cast), then the supporting ones, then the background ones.
+# A role's own group always comes first. Narrator voices are only for the narrator.
+AUTO_ORDER = {"female": ["lead-f", "support-f", "extra-f"],
+              "male": ["lead-m", "support-m", "extra-m"]}
 
 
 def is_narrator_voice(p: dict) -> bool:
@@ -338,9 +339,9 @@ def is_narrator_voice(p: dict) -> bool:
 def pick_preset(gender: str, others: dict[str, dict], presets: list[dict], role: str = "",
                 narrator: bool = False) -> str:
     """An unused preset for a new character ('' if they're all taken): from the role's
-    category first, else one category after another (round robin). Narrator voices are
-    kept for the narrator."""
-    from .presets import ROLE_CATEGORY, category_of
+    group first, else leading, then supporting, then background voices (AUTO_ORDER).
+    Narrator voices are kept for the narrator."""
+    from .presets import category_for_role, category_of
     used = {o.get("preset") for o in others.values() if o.get("preset")}
     free = [p for p in presets if p["id"] not in used]
     if narrator:
@@ -350,8 +351,9 @@ def pick_preset(gender: str, others: dict[str, dict], presets: list[dict], role:
             (gender == "unknown" or p.get("gender") == gender)]
     if not free:
         return ""
-    order = AUTO_ORDER.get(gender) or AUTO_ORDER["female"] + AUTO_ORDER["male"]
-    want = ROLE_CATEGORY.get(role)
+    order = AUTO_ORDER.get(gender) or [c for pair in zip(AUTO_ORDER["female"],
+                                                          AUTO_ORDER["male"]) for c in pair]
+    want = category_for_role(role, gender) if role else None
     if want:
         order = [want] + [c for c in order if c != want]
     rank = {c: i for i, c in enumerate(order)}
@@ -368,8 +370,8 @@ def pick_preset(gender: str, others: dict[str, dict], presets: list[dict], role:
         c = category_of(p)
         first = 0 if want and c == want else 1           # the role's category: all first
         # Whisper voices whisper every line: only when nothing else is free.
-        keyed.append((p.get("style") == "whisper", first, pos.get(p["id"], 99),
-                      rank.get(c, len(rank)), p["id"]))
+        keyed.append((p.get("style") == "whisper", first, rank.get(c, len(rank)),
+                      pos.get(p["id"], 99), p["id"]))
     keyed.sort()
     return keyed[0][-1]
 

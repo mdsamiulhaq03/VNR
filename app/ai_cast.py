@@ -235,10 +235,7 @@ def validate_new_voice(v, gender: str) -> dict | None:
     while takes and len(takes) < 3:
         takes.append(takes[-1])
     cat = _one_of(v.get("category"), [c["key"] for c in presets_mod.CATEGORIES])
-    if g == "male":
-        cat = "male"
-    elif cat in ("", "male"):
-        cat = "personality"
+    cat = presets_mod.fit_category(cat, g)
     return {"gender": g,
             "age": _one_of(v.get("age"), voices.ADULT_AGES, "young adult"),   # adults only
             "pitch": _pitch(v.get("pitch")) or "moderate pitch",
@@ -414,8 +411,7 @@ def resolve(results: dict[str, dict], lines: dict[str, int], presets: list[dict]
             spec = dict(res["new_voice"])
             if gender in ("female", "male"):
                 spec["gender"] = gender
-                if gender == "male":
-                    spec["category"] = "male"
+                spec["category"] = presets_mod.fit_category(spec.get("category"), gender)
         if not pick and not spec:
             others = {k: v for k, v in chars.items() if k != name}
             others.update({k: {"preset": v["preset"]} for k, v in out.items() if v["preset"]})
@@ -574,14 +570,14 @@ _P_MIDDLE = re.compile(r"\b(older|mature|middle[- ]aged|mother|mom|father|dad|qu
 _P_OLD = re.compile(r"\b(elderly|old (?:woman|man|lady)|grand(?:mother|father|ma|pa)|aged|"
                     r"ancient|crone)\b", re.I)
 _P_WHISPER = re.compile(r"\bwhisper", re.I)
-_P_CATEGORY = [
-    ("fantasy", r"\b(elf|elven|demon|succubus|vampire|witch|angel|goddess|mage|dragon|"
+_P_CATEGORY = [            # female groups; a male voice gets the same tier's group
+    ("support-f", r"\b(elf|elven|demon|succubus|vampire|witch|angel|goddess|mage|dragon|"
                 r"monster|fairy|spirit|magic)\w*"),
-    ("seductive", r"\b(seductive|sultry|flirt\w*|temptress|lover|love interest|girlfriend|"
+    ("lead-f", r"\b(seductive|sultry|flirt\w*|temptress|lover|love interest|girlfriend|"
                   r"sensual|romantic|alluring|femme fatale)"),
-    ("mature", r"\b(mature|elegant|refined|queen|noble\w*|boss|mistress|teacher|mother|"
+    ("support-f", r"\b(mature|elegant|refined|queen|noble\w*|boss|mistress|teacher|mother|"
                r"older|onee)"),
-    ("npc", r"\b(shopkeeper|receptionist|merchant|innkeeper|barmaid|maid|nurse|villager|"
+    ("extra-f", r"\b(shopkeeper|receptionist|merchant|innkeeper|barmaid|maid|nurse|villager|"
             r"clerk|waitress)"),
 ]
 
@@ -637,8 +633,8 @@ def design_from_profile(rec: dict, name: str, info: CharInfo | None = None) -> d
             pitch = ("high pitch" if hi > lo else "low pitch" if lo > hi else "moderate pitch")
     age = ("elderly" if _P_OLD.search(text) else
            "middle-aged" if _P_MIDDLE.search(text) else "young adult")
-    cat = "male" if gender == "male" else next(
-        (k for k, rx in _P_CATEGORY if re.search(rx, text, re.I)), "personality")
+    cat = presets_mod.fit_category(next(
+        (k for k, rx in _P_CATEGORY if re.search(rx, text, re.I)), "support-f"), gender)
     note = ", ".join(v for v in (vals.get("personality"), vals.get("speaking_style")) if v)
     return {"gender": gender, "age": age, "pitch": pitch, "accent": _accent(vals.get("accent")),
             "style": "whisper" if _P_WHISPER.search(vals.get("voice_direction", "") + " " +
@@ -691,11 +687,7 @@ def voice_from_profile(cfg, game: str, info: CharInfo, use_ai: bool) -> dict:
         spec["pitch"] = _pitch(prefs["pitch"])
     if rec.get("gender_auto") is False and rec.get("gender") in ("female", "male"):
         spec["gender"] = rec["gender"]
-        if spec["gender"] == "male":
-            spec["category"] = "male"
-        elif spec.get("category") == "male":
-            spec["category"] = base["category"] if base["category"] != "male" \
-                else "personality"
+        spec["category"] = presets_mod.fit_category(spec.get("category"), spec["gender"])
     if base.get("script"):
         spec["script"] = base["script"]          # their own words beat invented ones
     if spec["age"] not in voices.ADULT_AGES:

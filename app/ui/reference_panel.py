@@ -1,10 +1,11 @@
 """The Voices page's "Reference" section: a voice's reference script and its recordings.
 
-A clone copies the voice *and* delivery of one short recording (5-15 s). So each voice has
-a script of three takes written as that character speaking; the user can read one take
-into the microphone (or upload a clip) and the voice is then cloned from it. Text alone
-never makes a new voice: without a recording, the designed voice reads take 1 and that
-reading becomes the reference.
+A clone copies the voice *and* delivery of one short recording (4-10 s). So each voice has
+a script of short takes (3 to 8 passages) written as that character speaking; the user can
+read one take into the microphone (or upload a clip) and the voice is then cloned from it.
+A built-in voice comes with its own reference take (made from one of its passages by
+tools/voice_lab). Text alone never makes a new voice: a voice with no recording at all has
+its designed voice read take 1, and that reading becomes the reference.
 """
 from __future__ import annotations
 
@@ -18,6 +19,11 @@ from ..ref_scripts import word_count
 from .components import button, label, set_tone
 
 TAKE_KIND = ("everyday delivery", "signature trait", "softer moment")
+MAX_TAKES = 10                      # the longest built-in script (main voices)
+
+
+def take_kind(n: int, total: int) -> str:
+    return TAKE_KIND[n - 1] if total <= 3 else f"passage {n} of {total}"
 
 
 class _Take(QWidget):
@@ -31,7 +37,8 @@ class _Take(QWidget):
         head = QHBoxLayout()
         head.setSpacing(8)
         head.addWidget(label(f"Take {n}", "strong"))
-        head.addWidget(label(TAKE_KIND[n - 1], "footnote"))
+        self.kind = label(TAKE_KIND[n - 1] if n <= 3 else "", "footnote")
+        head.addWidget(self.kind)
         head.addStretch(1)
         self.words = label("", "number")
         head.addWidget(self.words)
@@ -78,7 +85,7 @@ class _Take(QWidget):
 
 
 class ReferencePanel(QWidget):
-    save_script = Signal(object)       # list of 3 takes, or None = back to the default
+    save_script = Signal(object)       # list of 3+ takes, or None = back to the default
     record = Signal(int)
     upload = Signal(int)
     play = Signal(int)
@@ -113,7 +120,7 @@ class ReferencePanel(QWidget):
                           "start of take 1.", "footnote", wrap=True))
         bar = QHBoxLayout()
         bar.setSpacing(6)
-        bar.addWidget(button("Copy script", "copy", "ghost", tip="Copy all three takes",
+        bar.addWidget(button("Copy script", "copy", "ghost", tip="Copy every take",
                              slot=self._copy))
         self.b_edit = button("Edit", "pencil", "ghost", tip="Change the takes",
                              slot=self._edit)
@@ -132,7 +139,8 @@ class ReferencePanel(QWidget):
         v.addLayout(bar)
         self.group = QButtonGroup(self)
         self.takes = []
-        for n in (1, 2, 3):
+        self._n = 3                        # takes shown (the voice's script length)
+        for n in range(1, MAX_TAKES + 1):
             t = _Take(n, self)
             self.group.addButton(t.use)
             t.text.textChanged.connect(self._total)
@@ -143,7 +151,7 @@ class ReferencePanel(QWidget):
 
     # ---- script
     def _texts(self) -> list[str]:
-        return [t.text.toPlainText().strip() for t in self.takes]
+        return [t.text.toPlainText().strip() for t in self.takes[:self._n]]
 
     def _total(self):
         self.total.setText(f"{sum(word_count(x) for x in self._texts())} words")
@@ -186,12 +194,18 @@ class ReferencePanel(QWidget):
         self._loading = True
         texts = script_takes(p) or ("", "", "")
         if not self._editing:
+            self._n = max(3, min(MAX_TAKES, len(texts)))
+            for t in self.takes:
+                t.setVisible(t.n <= self._n)
+                t.kind.setText(take_kind(t.n, self._n))
             for t, x in zip(self.takes, texts):
                 if t.text.toPlainText() != x:
                     t.text.setPlainText(x)
                 t.text.setReadOnly(True)
         ref = active_ref(p)
-        if ref:
+        if ref and str(ref.get("file", "")).startswith("asset:"):
+            self.lbl_source.setText(f"Cloned from its bundled reference take: {ref['source']}")
+        elif ref:
             self.lbl_source.setText(f"Cloned from a real voice: {ref['source']}")
         elif texts[0]:
             self.lbl_source.setText("Designed voice reading take 1 (no recording yet)")

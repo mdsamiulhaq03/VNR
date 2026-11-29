@@ -14,7 +14,7 @@ from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QScrollArea,
                                QVBoxLayout, QWidget)
 
-from ..presets import CATEGORIES, CATEGORY, ROLE_CATEGORY, best_for, category_of
+from ..presets import CATEGORIES, CATEGORY, best_for, category_for_role, category_of
 from . import theme
 from .components import (ElidedLabel, Dialog, FlowLayout, GridFlow, IconLabel, SearchField,
                          SegmentedControl, button, icon_button, label, section)
@@ -44,7 +44,7 @@ def suggestions(presets: list[dict], gender: str, role: str, used: dict[str, lis
     """Voices to suggest for a character: the role's category first, then the gender's
     other voices; unused before used, never the one it already has."""
     from ..voices import is_narrator_voice
-    want = ROLE_CATEGORY.get(role)
+    want = category_for_role(role, gender) if role else None
     pool = [p for p in presets if p["id"] != current and not is_narrator_voice(p)
             and (gender not in ("female", "male") or p.get("gender") == gender)]
     if role == "narration" or role == "inner thoughts":
