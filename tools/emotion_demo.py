@@ -32,7 +32,7 @@ LINES = {
 
 
 def main() -> None:
-    pid = sys.argv[1] if len(sys.argv) > 1 else "f-natasha"
+    pid = sys.argv[1] if len(sys.argv) > 1 else "f-mara"
     out = Path(sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="vnr-moods-"))
     out.mkdir(parents=True, exist_ok=True)
     cfg = Config(Path(tempfile.mkdtemp()) / "settings.json")

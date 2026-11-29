@@ -5,7 +5,7 @@ pitch (median f0), a timbre fingerprint (average log spectrum in 32 bands) and t
 speaking rate. Every two voices of the same gender that are close on all three are reported.
 
     python tools/check_voices.py            # all categories
-    python tools/check_voices.py shy flirty # only these
+    python tools/check_voices.py lead-f f-mara # only these groups / voices
 """
 from __future__ import annotations
 
