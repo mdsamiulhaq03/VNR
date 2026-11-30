@@ -1461,7 +1461,8 @@ class CharactersView(QWidget):
         self.presets = {p["id"]: p for p in presets}
         src: list[tuple[str, str | None]] = [("Custom voice (set age / pitch on the card)",
                                               CUSTOM)]
-        mine = [p for p in vs_profiles if not str(p.get("name", "")).startswith("VNR - ")]
+        from ..voice_bank import is_own_vs
+        mine = [p for p in vs_profiles if is_own_vs(p)]
         if mine:
             src += [("My VoiceStudio voices", None)]
             src += [(p["name"], "vs:" + p["id"]) for p in mine]

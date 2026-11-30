@@ -415,6 +415,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.presets_view.reset.connect(self._preset_reset)
         self.presets_view.favorite.connect(self._preset_favorite)
         self.presets_view.use_for.connect(self._preset_use_for)
+        self.presets_view.vs_preview.connect(self._vs_preview)
+        self.presets_view.vs_use_for.connect(self._vs_use_for)
+        self.presets_view.vs_refresh.connect(self._refresh_voices)
         self.presets_view.prepare.connect(self._preset_prepare)
         self.presets_view.preview_kind.connect(self._preset_preview_kind)
         self.presets_view.ref_script.connect(self._preset_ref_script)
@@ -2975,6 +2978,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
     def _on_voices(self, profiles: list, sapi: list):
         self._vs_profiles, self._sapi_voices = profiles, sapi
         self.chars.set_sources(self.cfg.settings.presets, profiles, sapi)
+        self.presets_view.set_vs_voices(profiles, self._vs_users())
         self._reload_cast()
 
     def _check_health(self):
@@ -3361,6 +3365,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
     def _show_voice(self, pid: str):
         self.tabs.setCurrentWidget(self.presets_view)
         try:
+            if self.presets_view.filter == "mine":    # a preset isn't on that tab
+                self.presets_view.set_filter("all")
             self.presets_view.md.select(pid)
         except Exception:
             pass

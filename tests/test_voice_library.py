@@ -321,10 +321,11 @@ def test_filters_gender_sort_search_and_favourites(win):
     v.md.search.setText("")
     v.set_sort("name", emit=True)
     assert win.cfg.settings.preset_sort == "name"
-    from app.ui.presets_view import MAKE_KEY
+    from app.ui.presets_view import MAKE_KEY, VS_EMPTY_KEY, VS_KEY
     names = [v.md.list.item(i).data(0x0100) for i in range(v.md.list.count())]
     assert None not in names                                  # no group headings
-    names = [x for x in names if x != MAKE_KEY]               # (the "make a voice" tile)
+    names = [x for x in names if x not in (MAKE_KEY, VS_EMPTY_KEY)   # (the extra tiles,
+             and not x.startswith(VS_KEY)]                    # your VoiceStudio voices)
     order = [win._find_preset(x)["name"].lower() for x in names]
     assert order == sorted(order)
     v.set_sort("category", emit=True)
@@ -539,3 +540,40 @@ def test_engine_of_a_request_is_recorded():
     except Exception:
         pass
     assert seen == ["OmniVoice"] and vs.working_engine == "" and vs.last_engine == "OmniVoice"
+
+
+def test_grid_does_not_shake_when_it_just_fits(win):
+    """A filter whose tiles are about as tall as the page (Supporting / Background Men:
+    5 tiles, 3 rows) made the scroll bar come and go for ever: tiles widened without it,
+    narrowed with it, and each change re-laid out the grid (the page shook)."""
+    import time
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QApplication
+    v = win.presets_view
+    win.tabs.setCurrentWidget(v)
+    lst = v.md.list
+    n = {"resize": 0}
+
+    class Spy(QObject):
+        def eventFilter(self, _o, e):
+            if e.type() == QEvent.Resize:
+                n["resize"] += 1
+            return False
+    spy = Spy()
+    lst.viewport().installEventFilter(spy)
+    worst = (0, None)
+    for w in (1190, 1000):
+        for h in range(700, 850, 20):
+            win.resize(w, h)
+            for key in ("support-m", "extra-m"):
+                v.set_filter(key)
+                QApplication.processEvents()
+                n["resize"] = 0
+                t = time.perf_counter()
+                while time.perf_counter() - t < 0.3:
+                    QApplication.processEvents()
+                    time.sleep(0.005)
+                worst = max(worst, (n["resize"], (w, h, key)), key=lambda x: x[0])
+    v.set_filter("all")
+    lst.viewport().removeEventFilter(spy)
+    assert worst[0] <= 3, f"the grid kept re-laying out at {worst[1]}: {worst[0]} resizes"

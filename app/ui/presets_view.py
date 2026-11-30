@@ -237,7 +237,12 @@ class MasterDetail(QSplitter):
         (up to 1.35×) so the row is filled instead of leaving a gap at the right."""
         base = self._tile.width()
         s = self.list.spacing()
-        vw = self.list.viewport().width() - 2
+        # The width as if the scroll bar were shown, whether it is or not: otherwise
+        # tiles that just fit widen when it hides, need it again, narrow... (the grid
+        # shook, e.g. 5 tiles in 3 rows about as tall as the page).
+        sb = self.list.verticalScrollBar()
+        vw = (self.list.viewport().width() + (sb.width() if sb.isVisible() else 0)
+              - sb.sizeHint().width() - 2)
         cols = max(1, (vw - s) // (base + s))
         return max(base, min(int(base * 1.35), (vw - s) // cols - s))
 
@@ -1029,6 +1034,122 @@ class VoiceTile(QFrame):
         self.trail = foot          # (ListRow's API)
 
 
+# ---------------------------------------------------- your own VoiceStudio voices
+VS_KEY = "vs:"                          # gallery keys of your VoiceStudio voices: "vs:<id>"
+VS_EMPTY_KEY = "__no_vs_voices__"
+
+
+def _users_text(users: list[str]) -> str:
+    if not users:
+        return ""
+    return users[0] if len(users) == 1 else f"{users[0]} +{len(users) - 1}"
+
+
+class VsEmptyTile(QFrame):
+    """The "My VoiceStudio" tab with nothing in it: how to get a voice here."""
+
+    def __init__(self, refresh):
+        super().__init__()
+        self.setObjectName("makeTile")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFixedSize(*VOICE_TILE)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(14, 14, 14, 14)
+        v.setSpacing(6)
+        v.addWidget(IconLabel("audio-lines", "ACCENT", 20))
+        v.addWidget(label("No VoiceStudio voices yet", "strong"))
+        v.addWidget(label("Make one in VoiceStudio (it must be running), then Refresh",
+                          "footnote", wrap=True))
+        v.addStretch(1)
+        b = button("Refresh", "refresh-cw", tip="Load your VoiceStudio voices again",
+                   slot=lambda _=False: refresh())
+        v.addWidget(b, 0, Qt.AlignLeft)
+
+
+class UserVoiceTile(QFrame):
+    """One of your own VoiceStudio voices in the gallery: ▶, its name, who uses it in
+    this game, and Use for…"""
+
+    def __init__(self, view: "PresetsView", p: dict):
+        super().__init__()
+        self.setObjectName("voiceTile")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFixedSize(*VOICE_TILE)
+        pid, name = p["id"], p.get("name") or p["id"]
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 10)
+        lay.setSpacing(8)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        play = icon_button("play", f"Hear {name}",
+                           lambda _=False: view.vs_preview.emit(pid), size=14)
+        play.setObjectName("roundSoft")
+        play.setIcon(theme.icon("play", "ACCENT", 14))
+        play.setFixedSize(36, 36)
+        top.addWidget(play, 0, Qt.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(1)
+        self.t = ElidedLabel(name, "strong")
+        self.s = ElidedLabel("Your VoiceStudio voice", "footnote")
+        col.addWidget(self.t)
+        col.addWidget(self.s)
+        top.addLayout(col, 1)
+        lay.addLayout(top)
+        lay.addWidget(_MiniWave(pid, "TEXT_3"))
+        foot = QHBoxLayout()
+        foot.setSpacing(6)
+        users = view.vs_used.get(pid, [])
+        if users:
+            u = ElidedLabel(f"● {_users_text(users)} uses this", "usedBy")
+            u.setToolTip("Used by " + ", ".join(users))
+        else:
+            u = ElidedLabel("Not used yet", "footnote")
+            u.setToolTip("No character of this game uses it")
+        foot.addWidget(u, 1)
+        self.b_use = button("Use for…", "users", "ghost",
+                            tip=f"Give {name} to one of this game's characters")
+        self.b_use.clicked.connect(lambda: view.vs_use_for.emit(
+            pid, self.b_use.mapToGlobal(self.b_use.rect().bottomLeft())))
+        self.b_use.setEnabled(view.game_open)
+        foot.addWidget(self.b_use)
+        lay.addLayout(foot)
+        self.trail = foot
+
+
+class UserVoiceCard(QWidget):
+    """The drawer for one of your VoiceStudio voices. VN Reader never edits or deletes
+    them: that's done in VoiceStudio."""
+
+    def __init__(self, view: "PresetsView", p: dict):
+        super().__init__()
+        pid, name = p["id"], p.get("name") or p["id"]
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(12)
+        lay.addWidget(label(name, "title"))
+        lay.addWidget(label("Your own voice, made in VoiceStudio", "muted", wrap=True))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        b_hear = button("Hear it", "play", "primary",
+                        slot=lambda _=False: view.vs_preview.emit(pid))
+        self.b_use = button("Use for a character…", "users")
+        self.b_use.clicked.connect(lambda: view.vs_use_for.emit(
+            pid, self.b_use.mapToGlobal(self.b_use.rect().bottomLeft())))
+        self.b_use.setEnabled(view.game_open)
+        row.addWidget(b_hear)
+        row.addWidget(self.b_use)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addWidget(section("Used in this game"))
+        users = view.vs_used.get(pid, [])
+        self.lbl_users = label(", ".join(users) if users else
+                               "No character of this game uses it yet", "", wrap=True)
+        lay.addWidget(self.lbl_users)
+        lay.addStretch(1)
+        lay.addWidget(label("Rename or delete it in VoiceStudio: VN Reader only uses it.",
+                            "footnote", wrap=True))
+
+
 class PresetsView(QWidget):
     changed = Signal(str, dict)
     reroll = Signal(str)
@@ -1052,10 +1173,14 @@ class PresetsView(QWidget):
     restore = Signal(str)                  # put a removed voice back in this game
     remove_many = Signal(list)             # remove these voices from this game
     make_from_character = Signal(str)      # a new voice from this character's profile
+    vs_preview = Signal(str)               # hear your VoiceStudio voice (its profile id)
+    vs_use_for = Signal(str, object)       # give it to a character (id, menu position)
+    vs_refresh = Signal()                  # load your VoiceStudio voices again
 
-    # The library's filter chips: All, the six groups, ★ (gender is a separate toggle)
+    # The library's filter chips: All, the six groups, ★, your VoiceStudio voices
+    # (gender is a separate toggle)
     FILTERS = [("all", "All")] + [(c["key"], c["title"]) for c in CATEGORIES] + \
-        [("fav", "★ Favourites")]
+        [("fav", "★ Favourites"), ("mine", "My VoiceStudio")]
     GENDERS = [("any", "Any gender"), ("female", "Female"), ("male", "Male")]
     USED = [("all", "All voices"), ("used", "Used here"), ("unused", "Not used")]
 
@@ -1078,9 +1203,11 @@ class PresetsView(QWidget):
         flow = FlowLayout(chips, spacing=4)
         self.filter_chips = {}
         for key, title in self.FILTERS:
+            tip = {"all": "Show every voice",
+                   "mine": "Only the voices you made yourself in VoiceStudio"}.get(
+                key, f"Show {title.lower()} voices")
             c = chip(title.replace("&", "&&"), checkable=True,       # (& is a mnemonic)
-                     tip=f"Show {title.lower()} voices" if key != "all"
-                     else "Show every voice", slot=lambda _=False, k=key: self.set_filter(k))
+                     tip=tip, slot=lambda _=False, k=key: self.set_filter(k))
             c.setAccessibleName(title)
             self.filter_chips[key] = c
             flow.addWidget(c)
@@ -1102,9 +1229,11 @@ class PresetsView(QWidget):
         sep.setObjectName("vline")
         sep.setFixedHeight(18)
         flow.removeWidget(self.filter_chips["fav"])
+        flow.removeWidget(self.filter_chips["mine"])
         flow.addWidget(sep)
         flow.addWidget(self.filter_chips["fav"])
         flow.addWidget(self.chip_used)
+        flow.addWidget(self.filter_chips["mine"])
         self.md.left_layout.insertWidget(1, chips)
         # Gender (combines with a group) and sort order.
         self.gender = "any"
@@ -1196,6 +1325,8 @@ class PresetsView(QWidget):
         self._status: dict[str, str] = {}
         self.used: dict[str, list[str]] = {}          # preset id -> characters (this game)
         self.current_for: tuple[str, str] = ("", "")  # (preset id, character being cast)
+        self.vs_voices: list[dict] = []               # your own VoiceStudio voices
+        self.vs_used: dict[str, list[str]] = {}       # their profile id -> characters
 
     def install_toolbar(self, header):
         self.b_new = SplitButton("New voice", "plus", slot=self._new_like_current)
@@ -1241,10 +1372,26 @@ class PresetsView(QWidget):
         m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     def set_filter(self, key: str):
+        switched = (key == "mine") != (self.filter == "mine")
         self.filter = key
         for k, c in self.filter_chips.items():
             c.setChecked(k == key)
         self.md.refilter()
+        if switched:
+            self._select_shown()
+
+    def _select_shown(self):
+        """Into or out of your VoiceStudio voices: if the open voice isn't on this tab,
+        open the first one shown, so the drawer never shows a voice from the other tab."""
+        cur = self.md.current()
+        if cur is not None and self._visible(cur):
+            return
+        first = next((it.data(Qt.UserRole) for it in
+                      (self.md.list.item(i) for i in range(self.md.list.count()))
+                      if it.data(Qt.UserRole) not in (None, MAKE_KEY)
+                      and not it.isHidden()), None)
+        if first is not None:
+            self.md.select(first)
 
     def set_used_mode(self, key: str, emit: bool = False):
         key = key if key in ("all", "used", "unused") else "all"
@@ -1303,14 +1450,20 @@ class PresetsView(QWidget):
         return it is not None and not it.isHidden()
 
     def _show_count(self, shown: int, total: int):
+        # Count only this tab's voices: the presets, or your VoiceStudio voices.
+        mine = self.filter == "mine"
+        keys = [VS_KEY + p["id"] for p in self.vs_voices] if mine else list(self._presets)
+        total = len(keys)
+        shown = sum(1 for k in keys if self._visible(k))
         self.lbl_count.setText(f"{shown} of {total} voices" if shown != total else
                                f"{total} voices")
         h = getattr(self, "_header", None)          # "54 voices · 9 used in this game"
         if h is not None and hasattr(h, "set_subtitle"):
-            n_used = sum(1 for v in self.used.values() if v)
+            n_used = (sum(1 for p in self.vs_voices if self.vs_used.get(p["id"])) if mine
+                      else sum(1 for v in self.used.values() if v))
             h.set_subtitle(f"{total} voices" + (f" · {n_used} used in this game"
                                                 if self.game_open and n_used else ""))
-        on = self.used_mode == "unused" and shown > 0 and self.game_open
+        on = self.used_mode == "unused" and shown > 0 and self.game_open and not mine
         self.b_remove_unused.setVisible(on)
         if on:
             self.b_remove_unused.setText(f"Remove these {shown} voices from this game"
@@ -1354,6 +1507,13 @@ class PresetsView(QWidget):
     def _keep(self, pid) -> bool:
         if pid == MAKE_KEY:
             return not self.md.search.text().strip() and self.filter == "all"
+        mine = self.filter == "mine"
+        if pid == VS_EMPTY_KEY:
+            return mine and not self.vs_voices
+        if isinstance(pid, str) and pid.startswith(VS_KEY):
+            return mine                  # (no gender or Used filter: they're your own)
+        if mine:
+            return False
         p = self._presets.get(pid)
         if p is None:
             return True
@@ -1490,8 +1650,83 @@ class PresetsView(QWidget):
                                    "Pick a character: their AI profile designs a new voice. "
                                    "You hear it before it's used."),
                         "make a voice from a character new profile")
+        self._add_vs_voices()
         self.md.refilter()
-        self.md.select(keep if keep in self._presets else (presets[0]["id"] if presets else None))
+        self.md.select(keep if keep in self._presets or (keep and keep in self.md._items)
+                       else (presets[0]["id"] if presets else None))
+        if self.filter == "mine":
+            self._select_shown()
+
+    def _add_vs_voices(self):
+        """Your VoiceStudio voices, shown on the "My VoiceStudio" tab only."""
+        for p in sorted(self.vs_voices, key=lambda q: (q.get("name") or "").lower()):
+            self.md.add(VS_KEY + p["id"], self._vs_row(p),
+                        lambda p=p: UserVoiceCard(self, p),
+                        f"{p.get('name', '')} voicestudio my own".lower())
+        if not self.vs_voices:
+            self.md.add(VS_EMPTY_KEY, VsEmptyTile(lambda: self.vs_refresh.emit()),
+                        EmptyState("audio-lines", "No VoiceStudio voices yet",
+                                   "Make a voice in VoiceStudio, then Refresh: it shows "
+                                   "up here. VoiceStudio must be running.", "Refresh",
+                                   lambda _=False: self.vs_refresh.emit()),
+                        "voicestudio my own")
+
+    def _vs_row(self, p: dict) -> QWidget:
+        if self.md.grid:
+            return UserVoiceTile(self, p)
+        users = self.vs_used.get(p["id"], [])
+        return ListRow(p.get("name") or p["id"], "Your VoiceStudio voice",
+                       "●" if users else "", IconLabel("audio-lines", "ACCENT", 14))
+
+    def set_vs_voices(self, profiles: list[dict], used: dict[str, list[str]] | None = None):
+        """Your own VoiceStudio voices (the app's own "VNR - " clones are left out) and
+        which of this game's characters use them."""
+        from ..voice_bank import is_own_vs
+        mine = [{"id": p["id"], "name": p.get("name") or p["id"]}
+                for p in profiles or [] if is_own_vs(p)]
+        self.vs_used = dict(used or {})
+        if mine == self.vs_voices:
+            self.set_vs_used(self.vs_used)
+            return
+        self.vs_voices = mine
+        if getattr(self, "_all", None) is None:
+            return                            # (load() adds them)
+        # Swap only these tiles: rebuilding the whole gallery would stall the UI for a
+        # moment, and this arrives while lines are being read.
+        md = self.md
+        cur = md.current()
+        md.list.blockSignals(True)
+        for key in [k for k in md._items if k == VS_EMPTY_KEY or
+                    (isinstance(k, str) and k.startswith(VS_KEY))]:
+            it = md._items.pop(key)
+            md.list.takeItem(md.list.row(it))
+            md._factories.pop(key, None)
+            w = md._details.pop(key, None)
+            if w is not None:
+                md.stack.removeWidget(w)
+                w.deleteLater()
+        md.list.blockSignals(False)
+        self._add_vs_voices()
+        md.refilter()
+        if cur in md._items:
+            md.select(cur)
+        elif self.filter == "mine":
+            md.list.setCurrentItem(None)
+            self._select_shown()
+        else:
+            md.select(next(iter(self._presets), None))
+
+    def set_vs_used(self, used: dict[str, list[str]]):
+        """Who uses your VoiceStudio voices now (a character was given one)."""
+        self.vs_used = dict(used or {})
+        for p in self.vs_voices:
+            key = VS_KEY + p["id"]
+            self.md.set_row(key, self._vs_row(p))
+            card = self.md._details.get(key)
+            if card is not None:
+                users = self.vs_used.get(p["id"], [])
+                card.lbl_users.setText(", ".join(users) if users else
+                                       "No character of this game uses it yet")
 
     def _card(self, pid: str) -> "PresetCard":
         p = self.shown(self._presets[pid])

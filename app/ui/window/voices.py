@@ -214,6 +214,8 @@ class VoicesMixin:
         self._reload_cast()
         if self.chars.md.current() == name:          # the Voices page's "Current" pill
             self._cast_selection_changed(name)
+        if self.presets_view.vs_voices:              # "My VoiceStudio": who uses them
+            self.presets_view.set_vs_used(self._vs_users())
         if prewarm and not rec.get("voice_override"):
             self.bank.prewarm(design)
 
@@ -660,11 +662,53 @@ class VoicesMixin:
                        if n and n != p.get("name") else p)
         return out
 
+    def _vs_users(self) -> dict[str, list[str]]:
+        """Your VoiceStudio voices' profile ids -> this game's characters using them."""
+        used: dict[str, list[str]] = {}
+        for n, r in self.cfg.characters(self.game).items():
+            ov = r.get("voice_override") or ""
+            if ov.startswith("vs:"):
+                used.setdefault(ov[3:], []).append("Narrator" if n == NARRATOR else n)
+        return used
+
+    def _vs_name(self, pid: str) -> str:
+        return next((p["name"] for p in self.presets_view.vs_voices if p["id"] == pid), pid)
+
+    def _vs_preview(self, pid: str):
+        """Hear one of your VoiceStudio voices (straight from its profile)."""
+        name = self._vs_name(pid)
+        line = f"Hi, I'm {name}. This is what my voice sounds like."
+        self._mood_demo.clear()
+        self.lbl_speaker.setText(name)
+        self.lbl_voice.setText("Your VoiceStudio voice")
+        self.lbl_text.setText(line)
+        self.queue.say(Line(self.game, name, line, {"voice_override": "vs:" + pid},
+                            iso_lang(self.cfg.settings.ocr_language), {}))
+
+    def _vs_use_for(self, pid: str, pos):
+        """Give one of your VoiceStudio voices to one of this game's characters."""
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        users = set(self._vs_users().get(pid, []))
+        met = self.cfg.met_characters(self.game)
+        chars = sorted(met, key=lambda n: -int(met[n].get("lines", 0)))
+        for n in chars:
+            shown = "Narrator" if n == NARRATOR else n
+            a = m.addAction(shown, lambda n=n: self._char_voice(n, "vs:" + pid))
+            a.setCheckable(True)
+            a.setChecked(shown in users)
+        if not chars:
+            m.addAction("No characters in this game yet").setEnabled(False)
+        m.exec(pos)
+        self.presets_view.set_vs_used(self._vs_users())
+        self.presets_view.set_used(self._preset_users())
+
     def _reload_presets(self):
         gone = self.cfg.removed_voices(self.game)
         self.presets_view.set_game(self.game, self.cfg.voice_names(self.game),
                                    [p for p in self.cfg.settings.presets if p["id"] in gone])
         self.presets_view.used = self._preset_users()
+        self.presets_view.vs_used = self._vs_users()
         self.presets_view.load(self.cfg.game_presets(self.game), self._preset_status())
         self.chars.set_sources(self._shown_presets(), self._vs_profiles, self._sapi_voices)
 

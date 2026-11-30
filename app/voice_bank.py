@@ -27,6 +27,11 @@ from .tts.base import TTSError
 from .tts.voicestudio import VoiceStudioEngine, is_temporary
 
 PREFIX = "VNR - "
+
+
+def is_own_vs(profile: dict) -> bool:
+    """A VoiceStudio voice the user made themselves (not one this app made for a voice)."""
+    return bool(profile.get("id")) and not str(profile.get("name", "")).startswith(PREFIX)
 REF_TEXT = ("Hello there. This is my natural speaking voice, calm and clear. "
             "I like quiet mornings, warm tea, and long walks by the river.")
 # vibe -> (reference script, reference speed). Each built-in voice's vibe is its own id and
