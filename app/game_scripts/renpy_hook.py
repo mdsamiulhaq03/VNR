@@ -12,7 +12,7 @@ from pathlib import Path
 from .detect import game_root
 
 PORT = 47811
-VERSION = 5
+VERSION = 6
 FILE = "zz_vnreader_hook.rpy"
 MARKER = "# VN Reader hook"
 
@@ -66,7 +66,7 @@ init 999 python:
     except NameError:
         _vnr_strs = (str,)
 
-    _vnr_line = {{"id": None, "what": "", "sent": True}}
+    _vnr_line = {{"id": None, "what": "", "sent": True, "next": []}}
 
     # Which game sent a line: every hooked game uses the same port, so VN Reader files
     # each line under the game it came from, not under whichever game it has open.
@@ -121,6 +121,62 @@ init 999 python:
         except Exception:
             return None
 
+    def _vnr_char_name(who):
+        """A say statement's speaker expression ("mc", None) as the name the game would
+        show now ("" = narration or unknown)."""
+        if not who:
+            return ""
+        try:
+            c = renpy.python.py_eval(who)
+            if c is None or getattr(c, "name", "") is None:
+                return ""
+            name = str(c)
+            pre = getattr(c, "who_prefix", None) or ""
+            suf = getattr(c, "who_suffix", None) or ""
+            if isinstance(pre, _vnr_strs) and isinstance(suf, _vnr_strs):
+                name = pre + name + suf
+            if "[" in name:
+                name = renpy.substitute(name)
+            return _vnr_clean(_vnr_fill(name)).strip()
+        except Exception:
+            return ""
+
+    _vnr_stop = ("Menu", "If", "While", "Call", "Return")
+
+    def _vnr_ahead(n=3):
+        """The next few lines of dialogue the script will reach from the current one
+        (up to a menu, a condition or a call, where the way on isn't known yet). Read
+        from the running game, so it works when only compiled scripts ship."""
+        out = []
+        try:
+            script = renpy.game.script
+            node = script.lookup(renpy.game.context().current)
+            node = getattr(node, "next", None)
+            steps = 0
+            while node is not None and len(out) < n and steps < 200:
+                steps += 1
+                kind = type(node).__name__
+                if kind in _vnr_stop:
+                    break
+                if kind == "Translate":
+                    block = getattr(node, "block", None)
+                    node = block[0] if block else node.next
+                    continue
+                if kind == "Jump":
+                    if getattr(node, "expression", False):
+                        break
+                    node = script.lookup(node.target)
+                    continue
+                if kind == "Say" and node.who != "extend":
+                    what = _vnr_clean(_vnr_fill(renpy.substitute(node.what or "")))
+                    if what.strip():
+                        out.append({{"who": _vnr_char_name(node.who), "what": what,
+                                    "id": "%s:%s" % (node.filename, node.linenumber)}})
+                node = getattr(node, "next", None)
+        except Exception:
+            pass
+        return out
+
     def _vnr_flush():
         line = _vnr_line
         if line["sent"] or line["id"] is None:
@@ -142,7 +198,7 @@ init 999 python:
             dyn = False
         _vnr_send({{"t": "say", "who": who or "", "what": line["what"], "id": line["id"],
                    "how": how, "odd": odd, "dyn": dyn, "game": _vnr_game,
-                   "dir": _vnr_dir}})
+                   "dir": _vnr_dir, "next": line["next"]}})
 
     def _vnr_say(event, interact=True, **kw):
         if not interact:
@@ -158,6 +214,7 @@ init 999 python:
                 except Exception:
                     loc = ""
                 _vnr_line["id"], _vnr_line["what"] = loc, _vnr_clean(_vnr_fill(what))
+                _vnr_line["next"] = _vnr_ahead()
                 _vnr_line["sent"] = False
             elif event in ("show_done", "end"):
                 _vnr_flush()               # the name box is up now

@@ -133,3 +133,77 @@ def test_hero_with_a_variable_name_is_prepared_ahead(win, monkeypatch):
         win.ocr._running = False
         win._matcher = None
         win.cfg.settings.games.get(win.game, {}).pop("script_learned", None)
+
+
+# ---- games shipped compiled: ids end in .rpyc, and the hook sends the next lines ----
+def test_script_id_matches_the_hooks_ids():
+    from app.game_scripts.renpy_script import script_id
+    assert script_id("game/script.rpy:5") == "script.rpy:5"
+    assert script_id("script.rpyc:5") == "script.rpy:5"            # .rpy text in an .rpa
+    assert script_id("game/a/b.rpyc:7") == "a/b.rpy:7"
+    assert script_id("") == ""
+    sc = parse({"script.rpy": SCRIPT})
+    assert sc.next_line(script_id("script.rpyc:%d" % sc.lines[3].line)).text == "Yes."
+
+
+def _hooked(win, monkeypatch):
+    calls = []
+    monkeypatch.setattr(win.queue, "prefetch",
+                        lambda line, background=False, **kw: calls.append(
+                            (line.speaker, line.text)))
+    monkeypatch.setattr(win, "_speak", lambda n, t, h="": None)
+    win.cfg.settings.read_names = False
+    win.ocr._running = True
+    return calls
+
+
+def test_rpyc_hook_id_still_finds_the_next_line(win, monkeypatch):
+    sc = parse({"script.rpy": SCRIPT})
+    win._matcher, win._matcher_game = Matcher(sc), win.game
+    calls = _hooked(win, monkeypatch)
+    win.cfg.character(win.game, "Mila")
+    try:
+        win._on_hook_line("Aida", "Yes.", "script.rpyc:%d" % sc.lines[3].line,
+                          {"how": "screen"})
+        assert ("Mila", "Yes.") in calls
+    finally:
+        win.ocr._running = False
+        win._matcher = None
+
+
+def test_the_games_own_next_lines_are_made_ahead(win, monkeypatch):
+    """No readable script (compiled only): the hook's list of next lines is used."""
+    win._matcher = None
+    win.cfg.settings.prepare_ahead = False
+    calls = _hooked(win, monkeypatch)
+    win.cfg.character(win.game, "Mila")
+    nxt = [{"who": "Mila", "what": "Over here.", "id": "s.rpyc:2"},
+           {"who": "Mila", "what": "Later.", "id": "s.rpyc:3"}]
+    try:
+        win._on_hook_line("Aida", "Hello.", "s.rpyc:1", {"how": "screen", "next": nxt})
+        assert calls == [("Mila", "Over here.")]                    # one line without quiet time
+        assert [u["text"] for u in win.up_next] == ["Over here."]
+    finally:
+        win.ocr._running = False
+
+
+def test_the_games_list_wins_and_odd_names_are_skipped(win, monkeypatch):
+    sc = parse({"script.rpy": SCRIPT})
+    win._matcher, win._matcher_game = Matcher(sc), win.game
+    win.cfg.settings.prepare_ahead = True
+    calls = _hooked(win, monkeypatch)
+    win.cfg.character(win.game, "Mila")
+    win.cfg.character(win.game, NARRATOR)
+    nxt = [{"who": "Mila", "what": "From the game.", "id": "x:2"},
+           {"who": "def foo(x):", "what": "Odd name.", "id": "x:3"},
+           {"who": "", "what": "Narration.", "id": "x:4"}]
+    try:
+        win._on_hook_line("Aida", "Yes.", "game/" + sc.lines[3].id,
+                          {"how": "screen", "next": nxt})
+        assert ("Mila", "From the game.") in calls
+        assert ("Mila", "Yes.") not in calls                        # not the script's guess
+        assert all(t != "Odd name." for _, t in calls)
+        assert (NARRATOR, "Narration.") in calls
+    finally:
+        win.ocr._running = False
+        win._matcher = None

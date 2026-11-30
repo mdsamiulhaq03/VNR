@@ -14,6 +14,22 @@ from ..game_scripts.renpy_hook import PORT
 LIVE_FOR = 3.0          # s: the hook counts as live this long after its last heartbeat
 
 
+def _next_lines(raw) -> list[dict]:
+    """The lines the game's script reaches next (hook v6+), as {who, what, id}; anything
+    malformed is dropped."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for d in raw[:5]:
+        if not isinstance(d, dict):
+            continue
+        what = " ".join(str(d.get("what") or "").split())
+        who = d.get("who") or ""
+        if what and isinstance(who, str):
+            out.append({"who": who.strip(), "what": what, "id": str(d.get("id") or "")})
+    return out
+
+
 class HookSource:
     def __init__(self, on_line: Callable[..., None],
                  on_live: Callable[[bool], None] = lambda live: None, port: int = PORT):
@@ -91,6 +107,7 @@ class HookSource:
                 self.on_line(str(msg.get("who") or ""), text, lid,
                              {"odd": bool(msg.get("odd")), "how": str(msg.get("how") or ""),
                               "dyn": bool(msg.get("dyn")),
+                              "next": _next_lines(msg.get("next")),   # hook v6+
                               # the game that sent it (an older hook: its last heartbeat's)
                               "game": str(msg.get("game") or self.game or ""),
                               "dir": str(msg.get("dir") or ("" if "game" in msg

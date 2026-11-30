@@ -238,7 +238,7 @@ def test_hook_python_compiles():
 
 
 def _run_hook(who_obj, screen_who=None, events=("begin", "show_done"),
-              what="Hi {i}there{/i}.", old_renpy=None):
+              what="Hi {i}there{/i}.", old_renpy=None, game=None, chars=None):
     """old_renpy: the store's _last_say_who expression on a Ren'Py without
     renpy.last_say() (7.4 and older); it evaluates to who_obj."""
     """Run the hook's code with a fake Ren'Py; returns the packets VN Reader gets."""
@@ -277,6 +277,11 @@ def _run_hook(who_obj, screen_who=None, events=("begin", "show_done"),
         FakeRenpy.store = type("S", (), {"_last_say_who": old_renpy or None})
         FakeRenpy.python = type("P", (), {"py_eval": staticmethod(
             lambda e: who_obj if e == old_renpy else None)})
+    if game is not None:                       # the running script (hook v6 look-ahead)
+        FakeRenpy.game = game
+        if not hasattr(FakeRenpy, "python"):
+            FakeRenpy.python = type("P", (), {"py_eval": staticmethod(
+                lambda e: (chars or {})[e])})
     cfg = type("C", (), {"all_character_callbacks": [], "periodic_callbacks": [],
                          "name": "Studio Hearts"})()
     exec(body, {"renpy": FakeRenpy, "config": cfg})
@@ -413,3 +418,67 @@ def test_old_style_player_name_is_filled():
     assert renpy_hook.VERSION >= 3                                 # old hooks get rewritten
     assert fill_vars("The %(player_name)s I used to know.",
                      "The Sam I used to know.") == "The Sam I used to know."
+
+
+# ---- hook v6: the next lines, read from the running game's script ----
+class _Node:
+    def __init__(self, **kw):
+        self.next = None
+        self.__dict__.update(kw)
+
+
+def _node(kind, **kw):
+    return type(kind, (_Node,), {})(**kw)
+
+
+def _chain(*nodes):
+    for a, b in zip(nodes, nodes[1:]):
+        a.next = b
+    return nodes
+
+
+def _game(nodes, labels=None):
+    names = {"cur": nodes[0], **(labels or {})}
+
+    class Script:
+        @staticmethod
+        def lookup(name):
+            return names[name]
+    return type("G", (), {"script": Script,
+                          "context": staticmethod(lambda: type("X", (), {"current": "cur"})())})
+
+
+def test_hook_sends_the_next_lines_up_to_a_menu():
+    say = lambda who, what, no: _node("Say", who=who, what=what, filename="s.rpyc",
+                                      linenumber=no)
+    target = _chain(_node("Label"), say("m", "After the jump.", 20), say("m", "Never.", 21))
+    tl = _node("Translate", block=[say(None, "The door {i}opens{/i}.", 3)])
+    nodes = _chain(say("m", "Now.", 1), _node("Show"), say("m", "Hi, [n].", 2), tl,
+                   say("extend", " more", 4), _node("Jump", target="far", expression=False),
+                   *target)
+    tl.block[0].next = tl.next
+    (p,) = _says(_run_hook(_Char("Mila"), game=_game(nodes, {"far": target[0]}),
+                           chars={"m": _Char("Mila", prefix="Ms. ")}))
+    assert p["next"] == [{"who": "Ms. Mila", "what": "Hi, Mila.", "id": "s.rpyc:2"},
+                         {"who": "", "what": "The door opens.", "id": "s.rpyc:3"},
+                         {"who": "Ms. Mila", "what": "After the jump.", "id": "s.rpyc:20"}]
+    menu = _chain(say("m", "Now.", 1), _node("Menu"), say("m", "Hidden.", 2))
+    (p,) = _says(_run_hook(_Char("Mila"), game=_game(menu), chars={"m": _Char("Mila")}))
+    assert p["next"] == []                              # a choice: the way on isn't known
+
+
+def test_hook_without_a_script_still_sends_the_line():
+    (p,) = _says(_run_hook(_Char("Mila")))              # no renpy.game: nothing ahead
+    assert p["next"] == [] and p["what"] == "Hi there."
+
+
+def test_hook_source_keeps_the_next_lines():
+    got = []
+    src = HookSource(lambda *a: got.append(a), port=0)
+    src.feed(json.dumps({"t": "say", "who": "A", "what": "Hi.", "id": "a:1", "next": [
+        {"who": "B", "what": "  Yo  there ", "id": "a:2"}, {"who": 5, "what": "x"},
+        "junk", {"who": "C", "what": ""}]}).encode())
+    src.feed(json.dumps({"t": "say", "who": "A", "what": "Hi.", "id": "a:3",
+                         "next": "junk"}).encode())
+    assert got[0][3]["next"] == [{"who": "B", "what": "Yo there", "id": "a:2"}]
+    assert got[1][3]["next"] == []

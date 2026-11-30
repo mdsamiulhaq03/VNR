@@ -28,6 +28,16 @@ class ScriptLine:
         return f"{self.file}:{self.line}"
 
 
+def script_id(hook_id: str) -> str:
+    """The game hook's line id ("game/script.rpy:12", or "script.rpyc:12" from a game
+    shipped compiled, whose .rpy text is in its .rpa) as a ScriptLine.id."""
+    lid = hook_id[5:] if hook_id.startswith("game/") else hook_id
+    f, sep, no = lid.rpartition(":")
+    if sep and f.endswith(".rpyc"):
+        lid = f"{f[:-1]}:{no}"
+    return lid
+
+
 @dataclass
 class CharDef:
     tag: str

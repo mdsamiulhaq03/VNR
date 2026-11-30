@@ -7,7 +7,7 @@ from __future__ import annotations
 import threading
 import time
 from ... import applog, emotion, latency, name_colour, perf, text_fixes, winapi
-from ...game_scripts.renpy_script import Learned
+from ...game_scripts.renpy_script import Learned, script_id
 from ...config import NARRATOR
 from ...name_split import split_name
 from ...sources import ocr_filter
@@ -248,7 +248,7 @@ class ReadingMixin:
         hero whose name the player typed can be prepared ahead too."""
         if self._matcher is None or self._matcher_game != self.game:
             return
-        lid = line_id[5:] if line_id.startswith("game/") else line_id
+        lid = script_id(line_id)
         learned = getattr(self, "_learned", None)
         if learned is None:
             learned = self._learned = Learned()
@@ -270,7 +270,7 @@ class ReadingMixin:
             self._reload_characters()                 # a broken old record became `name`
         self._advance_token += 1
         self._line_source, self._line_fixed = "hook", False
-        lid = line_id[5:] if line_id.startswith("game/") else line_id
+        lid = script_id(line_id)
         self.playlog.mark_seen(self.game, lid)
         gi = self.cfg.settings.games.get(self.game)
         if gi is not None and not gi.get("hook"):
@@ -278,35 +278,27 @@ class ReadingMixin:
             self.cfg.save_soon()
         self._show_and_speak(name or NARRATOR, text, True, hint)
         if not (self.skip.skipping and self.cfg.settings.quiet_skip):
-            self._prefetch_next(lid)         # skipping: no guesses about the next line
+            self._prefetch_next(lid, extra)  # skipping: no guesses about the next line
 
     AHEAD = 3              # script lines made ahead with "prepare ahead" on
 
-    def _prefetch_next(self, lid: str):
+    def _prefetch_next(self, lid: str, extra: dict | None = None):
         """Make the script's next lines while this one plays, so they're ready when the
         player clicks. Only a guess (menus and jumps go elsewhere): the next line is made
         in the background (after the line being read), the ones after it in quiet time,
         and a new line drops whatever of the old guess wasn't sent yet."""
-        if self._matcher is None or self._matcher_game != self.game:
+        whole = self.cfg.settings.prepare_ahead
+        lines = self._ahead_lines(lid, extra or {}, self.AHEAD if whole else 1)
+        if lines is None:
             return
         self._ahead_token += 1
         tok = self._ahead_token
-        whole = self.cfg.settings.prepare_ahead
         self.up_next = []                    # the Voice console's "Up next" (UI reads it)
-        cur = lid
-        for i in range(self.AHEAD if whole else 1):
-            try:
-                nxt = self._matcher.script.next_line(cur)
-            except Exception:
-                return
-            if nxt is None:
-                return
-            cur = nxt.id
-            line = self._ahead_line(nxt)
+        for i, line in enumerate(lines):
             if line is None:
                 continue
             item = {"name": line.speaker, "text": line.text, "state": "queued",
-                    "t0": __import__("time").monotonic()}          # (Up next: "making… 1.2 s")
+                    "t0": time.monotonic()}                        # (Up next: "making… 1.2 s")
             self.up_next.append(item)
             on_state = (lambda st, it=item, t=tok:
                         t == self._ahead_token and it.__setitem__("state", st))
@@ -319,6 +311,45 @@ class ReadingMixin:
                                 stale=lambda t=tok: t != self._ahead_token)
             applog.log("speech", f"ahead +{i + 1} ({'next line' if i == 0 else 'quiet time'})"
                                  f": {line.speaker} | {applog.short(line.text, 60)!r}")
+
+    def _ahead_lines(self, lid: str, extra: dict, n: int) -> list | None:
+        """The next n lines as Lines (None for one that can't be made yet), or None when
+        there's no way to know them. The game's own list (hook v6+, read from the running
+        script, so it works for games shipped compiled) comes first; else the script
+        read from the game's files."""
+        nxt = extra.get("next")
+        if nxt and not self.cfg.game_info(self.game).get("hook_name_ocr"):
+            return [self._ahead_from_hook(d.get("who", ""), d.get("what", ""))
+                    for d in nxt[:n]]
+        if self._matcher is None or self._matcher_game != self.game:
+            return None
+        out, cur = [], lid
+        for _ in range(n):
+            try:
+                ln = self._matcher.script.next_line(cur)
+            except Exception:
+                break
+            if ln is None:
+                break
+            cur = ln.id
+            out.append(self._ahead_line(ln))
+        return out
+
+    def _ahead_from_hook(self, who: str, text: str):
+        """The Line the game's next line (name and text as the game would show them)
+        would be spoken as, or None (same rules as _ahead_line)."""
+        who = (who or "").strip()
+        if not text or (who and looks_wrong(who)):
+            return None                      # spoken lines with such names go to OCR
+        name = who or NARRATOR
+        if name == NARRATOR and not self.cfg.settings.read_narrator:
+            return None
+        name, hint = self._speaker_tag(name)
+        if name not in self.cfg.characters(self.game) and not self._meet_ahead(name, None):
+            return None
+        if self._not_read(name, text):
+            return None
+        return self._make_line(name, text, hint)
 
     def _ahead_line(self, nxt):
         """The Line a script line would be spoken as, or None (a speaker or [variable]
@@ -341,7 +372,7 @@ class ReadingMixin:
             return None
         return self._make_line(name, text, hint)
 
-    def _meet_ahead(self, name: str, tag: str) -> bool:
+    def _meet_ahead(self, name: str, tag: str | None) -> bool:
         """A script speaker not in the Cast yet (often a side character's first line):
         with "prepare ahead" on, add them now, hidden until they speak ("unmet", like
         voice prep's main cast), so their first line is made ahead instead of after the
@@ -358,7 +389,8 @@ class ReadingMixin:
             seen = set(self.playlog.game(game).get("seen") or [])
         except Exception:
             seen = set()
-        if seen and any(ln.tag == tag and ln.id in seen for ln in self._matcher.script.lines):
+        if tag is not None and seen and self._matcher is not None and any(
+                ln.tag == tag and ln.id in seen for ln in self._matcher.script.lines):
             skip[1].add(name)                  # the game shows them differently
             return False
         rec = self.cfg.character(game, name)
