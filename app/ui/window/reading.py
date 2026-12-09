@@ -927,6 +927,8 @@ class ReadingMixin:
                                        ("heard before" if heard_how == "skip"
                                         else "not read (rule)"))
         skipping = self.skip.skipping
+        if not rolled and auto_advance:      # where the player has got to (game menu: "Where I stopped")
+            self._note_resume(shown, text, ctx.get("lid", ""))
         if not rolled:                       # counters, play time and streaks: new lines only
             self.cfg.count_line(self.game, name)
             if self.clock is not None and auto_advance:
@@ -975,6 +977,14 @@ class ReadingMixin:
         if ocr_ms is not None and self._line_source_was == "ocr":
             fields["ocr"] = ocr_ms
         perf.line(uid or self._perf_uid, **fields)
+
+    def _note_resume(self, who: str, text: str, lid: str):
+        """The last line read in this game: written with the other per-line counters
+        (saved within a second or two, never a disk write per line)."""
+        info = self.cfg.game_info(self.game)
+        info["resume"] = {"who": who if who != NARRATOR else "", "text": text[:400],
+                          "id": lid, "at": time.time()}
+        self.cfg.save_soon()
 
     HEARD_FAST = 1.4       # speed multiplier for a line the player has heard before
 

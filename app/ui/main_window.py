@@ -881,6 +881,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             a.setCheckable(True)
             a.setChecked(cur_h == key)
         m.addSeparator()
+        m.addAction(theme.icon("history", "TEXT_2", active="ON_ACCENT"),
+                    "Where I stopped…", lambda: self._where_stopped(self.game))
+        m.addAction(theme.icon("audio-lines", "TEXT_2", active="ON_ACCENT"),
+                    "Prepare every voice now", lambda: self._rehearse_cast(self.game))
+        m.addSeparator()
         m.addAction(theme.icon("file-down", "TEXT_2", active="ON_ACCENT"),
                     "Share this game's cast…", lambda: self._export_cast(self.game))
         m.addAction(theme.icon("download", "TEXT_2", active="ON_ACCENT"),

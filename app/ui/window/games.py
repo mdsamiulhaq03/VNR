@@ -435,6 +435,42 @@ class GamesMixin:
             self._load_script(game)
             self._sync_ocr_pause()
 
+    def _where_stopped(self, game: str):
+        """Show the last line read in this game, so you can find your place again."""
+        import time
+        r = self.cfg.game_info(game).get("resume") or {}
+        if not r.get("text"):
+            info_dialog(self, "Where I stopped", f"No line has been read in {game} yet.")
+            return
+        when = time.strftime("%d %b %Y, %H:%M", time.localtime(r.get("at") or 0))
+        who = r.get("who") or "Narrator"
+        where = f"\n\nIn the script: {r['id']}" if r.get("id") else ""
+        info_dialog(self, "Where I stopped",
+                    f"The last line read in {game} ({when}):\n\n{who}: {r['text']}{where}")
+
+    def _rehearse_cast(self, game: str):
+        """Make every character's voice (and the moods the script uses) now, before a long
+        session, instead of in quiet time while reading. Returns how many were queued."""
+        from ... import voice_prep
+        if not self.bank.enabled() or not getattr(self, "_vs_ok", False):
+            self._toast("VoiceStudio isn't ready: start it first, then try again.",
+                        theme.WARN)
+            return 0
+        chars = self.cfg.characters(game)
+        found = getattr(self, "_prep_found", ("", []))
+        plans = {p.name: p for p in (found[1] if found[0] == game else [])}
+        for name, rec in chars.items():
+            if name not in plans:
+                plans[name] = voice_prep.Plan(name, int(rec.get("lines", 0) or 0))
+        jobs = self._prep_jobs(game, list(plans.values()), {})
+        todo = [j for j in jobs if not self.prep._done(j)]
+        if not todo:
+            self._toast("Every voice is already made.")
+            return 0
+        self.prep.start(jobs, game)
+        self._toast(f"Making {len(todo)} voices now: you can start reading once they're done.")
+        return len(todo)
+
     def _export_cast(self, game: str):
         """Save this game's cast (voices, aliases, portraits, rules) as a share file."""
         from ... import cast_share
