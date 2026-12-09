@@ -9,6 +9,7 @@ import time
 from typing import Callable
 
 from .. import latency
+from ..dialogue import DialogueEvent
 from ..game_scripts.renpy_hook import PORT
 
 LIVE_FOR = 3.0          # s: the hook counts as live this long after its last heartbeat
@@ -44,6 +45,8 @@ class HookSource:
         # name, "how": where the name came from}; on_live(True/False) when the hook
         # comes/goes.
         self.on_line = on_line
+        self.on_event: Callable[[DialogueEvent], None] | None = None   # optional: the same line as a DialogueEvent
+        self.name = "hook"
         self.on_live = on_live
         self.port = port
         self.game = ""                       # config.name reported by the game
@@ -118,25 +121,31 @@ class HookSource:
             latency.changed()
             latency.mark("hook")
             try:
-                self.on_line(str(msg.get("who") or ""), text, lid,
-                             {"odd": bool(msg.get("odd")), "how": str(msg.get("how") or ""),
-                              "dyn": bool(msg.get("dyn")),
-                              # hook v7+: the packet's place in the game's stream, whether
-                              # the player has seen this line before, and rollback
-                              "seq": _int(msg.get("seq")), "sid": _int(msg.get("sid")),
-                              "ident": str(msg.get("ident") or ("" if "game" in msg
-                                                                else self.ident)),
-                              "cmd": _int(msg.get("cmd")),   # the game's command port
-                              "ital": bool(msg.get("ital")),     # hook v8+: all in {i}
-                              "seen": bool(msg.get("seen")),
-                              "rollback": bool(msg.get("rollback")),
-                              "next": _next_lines(msg.get("next")),   # hook v6+
-                              # the game that sent it (an older hook: its last heartbeat's)
-                              "game": str(msg.get("game") or self.game or ""),
-                              "dir": str(msg.get("dir") or ("" if "game" in msg
-                                                            else self.dir))})
+                extra = self._extra(msg)
+                who = str(msg.get("who") or "")
+                if self.on_event is not None:
+                    self.on_event(DialogueEvent.from_hook(who, text, lid, extra))
+                self.on_line(who, text, lid, extra)
             except Exception:
                 pass
+
+    def _extra(self, msg: dict) -> dict:
+        """What a line carries besides who, text and id (the shape the window has always
+        been given). An older hook sends less: its game and folder come from its last
+        heartbeat."""
+        return {"odd": bool(msg.get("odd")), "how": str(msg.get("how") or ""),
+                "dyn": bool(msg.get("dyn")),
+                # hook v7+: the packet's place in the game's stream, whether the player
+                # has seen this line before, and rollback
+                "seq": _int(msg.get("seq")), "sid": _int(msg.get("sid")),
+                "ident": str(msg.get("ident") or ("" if "game" in msg else self.ident)),
+                "cmd": _int(msg.get("cmd")),            # the game's command port
+                "ital": bool(msg.get("ital")),          # hook v8+: all in italics
+                "seen": bool(msg.get("seen")),
+                "rollback": bool(msg.get("rollback")),
+                "next": _next_lines(msg.get("next")),   # hook v6+
+                "game": str(msg.get("game") or self.game or ""),
+                "dir": str(msg.get("dir") or ("" if "game" in msg else self.dir))}
 
     def send_dismiss(self, cmd_port: int, line_id: str) -> bool:
         """Ask the game (at its command port, from the line's packet) to move on from
