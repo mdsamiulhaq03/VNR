@@ -285,6 +285,7 @@ class ReadingMixin:
         self._show_and_speak(name or NARRATOR, text, True, hint)
         if not (self.skip.skipping and self.cfg.settings.quiet_skip):
             self._prefetch_next(lid, extra)  # skipping: no guesses about the next line
+            self._prep_upcoming(lid)         # ...nor about who speaks soon
 
     AHEAD = 3              # script lines made ahead with "prepare ahead" on (the base:
     #                        see app/prefetch_depth.py for how far it goes either way)
@@ -486,24 +487,69 @@ class ReadingMixin:
             applog.log("app", "voice prep: skipping names the game shows differently "
                               f"(already heard under another name): {', '.join(skipped)}")
         added = [p.name for p in found if p.name not in known]
-        jobs: list = []
-        moods: list = []
         for p in found:
             rec = self.cfg.character(game, p.name)        # creates the main cast's records
             if p.name in added:
                 rec["unmet"] = True       # hidden on the Cast until their first line
-            if rec.get("voice_override"):
-                continue                                   # their own / a Windows voice
-            design = self.cfg.design(game, p.name)
-            jobs.append((p.name, design, ""))
-            if self.cfg.emotion_on(game, p.name):           # Emotion off: no mood voices
-                moods += [(p.name, design, m) for m in p.moods]
         if added:
             self.cfg.save()
             self._reload_cast()
             applog.log("app", f"voice prep: added the main cast to {game}'s Cast: "
                               f"{', '.join(added)}")
-        self.prep.start(jobs + moods, game)
+        self._prep_found = (game, found)
+        self._prep_started = None
+        self.prep.start(self._prep_jobs(game, found, {}), game)
+
+    PREP_EVERY = 8         # lines between looks at who speaks soon (voice prep order)
+
+    def _prep_jobs(self, game: str, found: list, ahead: dict) -> list:
+        """The voices to make as (name, design, mood) jobs, in the order voice_prep.order
+        gives: who speaks soonest first, then the main cast, then the moods."""
+        jobs = []
+        for name, mood, _score in voice_prep.order(found, ahead):
+            rec = self.cfg.characters(game).get(name)
+            if rec is None or rec.get("voice_override"):
+                continue                                   # their own / a Windows voice
+            if mood and not self.cfg.emotion_on(game, name):
+                continue                                   # Emotion off: no mood voices
+            jobs.append((name, self.cfg.design(game, name), mood))
+        return jobs
+
+    def _prep_upcoming(self, lid: str):
+        """While reading: every few lines, look at who speaks in the next 40 script lines
+        and make their voices first (a side character about to speak for the first time,
+        the moods the next lines use). Only restarts the run when something new is
+        missing, so it never churns."""
+        s = self.cfg.settings
+        if not (s.prepare_ahead and self._matcher is not None
+                and self._matcher_game == self.game and getattr(self, "_vs_ok", False)
+                and self.bank.enabled()):
+            return
+        self._prep_n = getattr(self, "_prep_n", 0) + 1
+        if self._prep_n % self.PREP_EVERY:
+            return
+        game, found = getattr(self, "_prep_found", ("", []))
+        if game != self.game or getattr(self, "_ai_busy", False):
+            return
+        try:
+            ahead = voice_prep.upcoming(
+                self._matcher.script, lid, self._speaker_tag, s.read_narrator,
+                is_group=lambda n: self.cfg.is_group(game, n))
+        except Exception as e:                          # a guess never breaks reading
+            applog.warn("app", f"voice prep: couldn't look ahead: {e}")
+            return
+        chars = self.cfg.characters(game)
+        for name, u in ahead.items():
+            if name not in chars:                       # someone new about to speak
+                self._meet_ahead(name, u.tag)
+        jobs = self._prep_jobs(game, found, ahead)
+        todo = tuple((j[0], j[2]) for j in jobs if not self.prep._done(j))
+        if not todo or (self.prep.running and todo == self._prep_started):
+            return
+        self._prep_started = todo
+        applog.log("app", f"voice prep: speaking soon -> "
+                          f"{', '.join(n for n, _ in todo[:4])}{'…' if len(todo) > 4 else ''}")
+        self.prep.start(jobs, game)
 
     def _in_main_cast(self, name: str) -> bool:
         """In the main cast: added by the user, or (unless taken out) 20+ script lines."""

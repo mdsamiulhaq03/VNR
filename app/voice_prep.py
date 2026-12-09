@@ -36,27 +36,38 @@ def shown_as_someone_else(p: Plan, known: set[str], seen: set[str]) -> bool:
     return p.name not in known and any(i in seen for i in p.ids)
 
 
+def _namer(script, speaker_tag, read_narrator, is_group):
+    """tag -> (character name, mood hint); name "" = nobody (unreadable name, or the
+    narrator with narration off). Cached per tag."""
+    is_group = is_group or is_group_speaker
+    names: dict[str, tuple[str, str]] = {}
+
+    def of(tag: str) -> tuple[str, str]:
+        if tag not in names:
+            if not tag:
+                names[tag] = (NARRATOR, "") if read_narrator else ("", "")
+            else:
+                raw = (script.speaker(tag) or "").strip()
+                if raw and is_group(raw):
+                    names[tag] = (NARRATOR, "")
+                else:
+                    names[tag] = (speaker_tag(raw) if raw and not looks_wrong(raw)
+                                  else ("", ""))
+        return names[tag]
+    return of
+
+
 def lines_by_speaker(script, speaker_tag: Callable[[str], tuple[str, str]],
                      read_narrator: bool, is_group: Callable[[str], bool] | None = None):
     """({character: [(text, mood hint)]}, {character: [line ids]}) in script order.
     speaker_tag: "X (thinking)" -> ("X", hint). Lines said by several people at once
     ("Everybody", "Mia & Leo") are the narrator's: they never make a character.
     is_group: the game's own rule (Config.is_group); by default the name alone decides."""
-    is_group = is_group or is_group_speaker
+    of = _namer(script, speaker_tag, read_narrator, is_group)
     texts: dict[str, list[tuple[str, str]]] = {}
     ids: dict[str, list[str]] = {}
-    names: dict[str, tuple[str, str]] = {}
     for ln in script.lines:
-        if ln.tag not in names:
-            if not ln.tag:
-                names[ln.tag] = (NARRATOR, "") if read_narrator else ("", "")
-            else:
-                raw = (script.speaker(ln.tag) or "").strip()
-                if raw and is_group(raw):
-                    names[ln.tag] = (NARRATOR, "")
-                else:
-                    names[ln.tag] = speaker_tag(raw) if raw and not looks_wrong(raw)                         else ("", "")
-        name, hint = names[ln.tag]
+        name, hint = of(ln.tag)
         if name:
             texts.setdefault(name, []).append((ln.text, hint))
             ids.setdefault(name, []).append(ln.id)
@@ -86,6 +97,91 @@ def plan(script, speaker_tag: Callable[[str], tuple[str, str]], read_narrator: b
         out.append(Plan(name, len(items), moods, ids[name]))
     out.sort(key=lambda p: (-p.lines, p.name))
     return out
+
+
+UPCOMING = 40          # script lines looked at, ahead of the one being read
+COMMON_MOODS = ("whisper", "happy", "sad", "angry")   # made for upcoming speakers, last
+MAX_MOOD_JOBS = 12     # most mood clones queued in one run (each is a profile in VoiceStudio)
+
+
+@dataclass
+class Upcoming:
+    name: str
+    first_at: int                       # lines until they first speak (0 = the next line)
+    tag: str = ""                       # the script's name for them (a Character variable)
+    count: int = 0                      # their lines in the window
+    moods: Counter = field(default_factory=Counter)    # moods those lines use
+
+
+def upcoming(script, from_id: str, speaker_tag: Callable[[str], tuple[str, str]],
+             read_narrator: bool, is_group: Callable[[str], bool] | None = None,
+             n: int = UPCOMING) -> dict[str, Upcoming]:
+    """Who speaks in the next n script lines after from_id, how soon, and in which moods.
+    Only a guess (menus and jumps go elsewhere), but the script's order is the best
+    one there is. Narrator lines are left out: that voice is always ready."""
+    idx = script._index().get(from_id)
+    if idx is None:
+        return {}
+    of = _namer(script, speaker_tag, read_narrator, is_group)
+    out: dict[str, Upcoming] = {}
+    for i, ln in enumerate(script.lines[idx + 1: idx + 1 + n]):
+        name, hint = of(ln.tag)
+        if not name or name == NARRATOR:
+            continue
+        u = out.get(name)
+        if u is None:
+            u = out[name] = Upcoming(name, i, tag=ln.tag)
+        u.count += 1
+        try:
+            v = emotion.parse(ln.text, hint=hint).variant
+        except Exception:
+            v = ""
+        if v:
+            u.moods[v] += 1
+    return out
+
+
+def order(found: list[Plan], ahead: dict[str, Upcoming],
+          max_moods: int = MAX_MOOD_JOBS) -> list[tuple[str, str, float]]:
+    """Voices to make, best first, as (character, mood or "", score).
+
+    Score = how likely it is needed soon (1 for the very next line, fading with
+    distance) x what it is worth, so a side character about to speak for the first time
+    comes before the main cast, and mood clones the next lines use come before the usual
+    four (whisper, happy, sad, angry) made last for whoever speaks soon. Those guessed
+    moods are capped at max_moods per run: each is another profile in VoiceStudio. The
+    main cast's own moods (the ones their script lines use) are never capped."""
+    most = max((p.lines for p in found), default=0) or 1
+    by_name = {p.name: p for p in found}
+    base: dict[str, float] = {}
+    sure: dict[tuple[str, str], float] = {}        # moods the main cast's script uses
+    guessed: dict[tuple[str, str], float] = {}     # moods the next lines / common ones
+
+    def best(d: dict, key, score: float):
+        if score > d.get(key, -1):
+            d[key] = score
+
+    for p in found:
+        best(base, p.name, 10 * p.lines / most)
+        for rank, m in enumerate(p.moods):
+            best(sure, (p.name, m), 1.0 - 0.01 * rank + p.lines / most * 0.5)
+    for name, u in ahead.items():
+        soon = 1.0 / (1.0 + u.first_at / 8.0)      # 1 now ... 0.17 at 40 lines
+        imp = by_name[name].lines / most if name in by_name else 0.0
+        best(base, name, 100 * soon + 10 * imp)
+        for m, k in u.moods.items():
+            best(guessed, (name, m), 50 * soon + 5 * k)
+        for m in COMMON_MOODS:
+            best(guessed, (name, m), 5 * soon)
+    for key in sure:                               # already counted as sure
+        guessed.pop(key, None)
+    out = [(n, "", sc) for n, sc in sorted(base.items(), key=lambda kv: (-kv[1], kv[0]))]
+    # moods: the next lines' first (score), the main cast's script moods interleaved by
+    # their own score; guessed ones are cut at max_moods
+    cut = sorted(guessed.items(), key=lambda kv: (-kv[1], kv[0]))[:max_moods]
+    both = list(sure.items()) + cut
+    both.sort(key=lambda kv: (-kv[1], kv[0]))
+    return out + [(n, m, sc) for (n, m), sc in both]
 
 
 class VoicePrep:
