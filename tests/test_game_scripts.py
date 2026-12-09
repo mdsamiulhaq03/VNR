@@ -461,7 +461,8 @@ def test_hook_sends_the_next_lines_up_to_a_menu():
                            chars={"m": _Char("Mila", prefix="Ms. ")}))
     assert p["next"] == [{"who": "Ms. Mila", "what": "Hi, Mila.", "id": "s.rpyc:2"},
                          {"who": "", "what": "The door opens.", "id": "s.rpyc:3"},
-                         {"who": "Ms. Mila", "what": "After the jump.", "id": "s.rpyc:20"}]
+                         {"who": "Ms. Mila", "what": "After the jump.", "id": "s.rpyc:20"},
+                         {"who": "Ms. Mila", "what": "Never.", "id": "s.rpyc:21"}]   # (up to 5)
     menu = _chain(say("m", "Now.", 1), _node("Menu"), say("m", "Hidden.", 2))
     (p,) = _says(_run_hook(_Char("Mila"), game=_game(menu), chars={"m": _Char("Mila")}))
     assert p["next"] == []                              # a choice: the way on isn't known
