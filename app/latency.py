@@ -5,8 +5,11 @@ before a line is read is when its text appeared), stages along the way call
 mark(), speak() arms the trace, and the player calls audio_started() when sound
 starts. One line per spoken line goes to latency.log next to settings.json, e.g.
 
-    1.02s  stable 0.09 | ocr1 0.27 | prefetch 0.27 | confirmed 0.41 | speak 0.42 |
-           synth 0.86 (hit) | audio 1.02  "Hello there."
+    1.02s  #41  stable 0.09 | ocr1 0.27 | prefetch 0.27 | confirmed 0.41 | speaker 0.41 |
+           speak 0.42 | queue 0.43 | mood 0.44 (sad) | voice 0.86 (ready) | audio 1.02
+           "Hello there."
+
+(#41 is the line's correlation number; the stages say when each step was reached.)
 
 Everything is cheap and thread-safe; audio_started() runs in the audio callback, so
 the file is written by a separate thread.
@@ -21,7 +24,8 @@ from pathlib import Path
 from typing import Callable
 
 _lock = threading.Lock()
-_cur: dict | None = None          # {"t0", "marks": [(stage, secs, note)], "armed", "text"}
+_cur: dict | None = None          # {"id", "t0", "marks": [(stage, secs, note)], "armed", "text"}
+_ids = 0                          # correlation ids: each trace gets the next number
 _out: "queue.SimpleQueue[str]" = queue.SimpleQueue()
 _writer: threading.Thread | None = None
 on_result: Callable[[float, str], None] = lambda total, text: None   # UI hook
@@ -37,9 +41,16 @@ def log_path() -> Path:
 
 def changed() -> None:
     """The reading area changed: a new line may be appearing. Starts a new trace."""
-    global _cur
+    global _cur, _ids
     with _lock:
-        _cur = {"t0": time.monotonic(), "marks": [], "armed": False, "text": ""}
+        _ids += 1
+        _cur = {"id": _ids, "t0": time.monotonic(), "marks": [], "armed": False, "text": ""}
+
+
+def current_id() -> int:
+    """The correlation id of the trace in progress (0 = none)."""
+    with _lock:
+        return _cur["id"] if _cur is not None else 0
 
 
 def mark(stage: str, note: str = "") -> None:
@@ -66,11 +77,11 @@ def audio_started() -> None:
         total = time.monotonic() - _cur["t0"]
         _cur["done"] = True
         _cur["marks"].append(("audio", total, ""))
-        marks, text = list(_cur["marks"]), _cur["text"]
+        marks, text, tid = list(_cur["marks"]), _cur["text"], _cur["id"]
         last_marks[:] = marks
         history.append(total)
         del history[:-HISTORY]
-    line = format_line(total, marks, text)
+    line = format_line(total, marks, text, tid)
     _out.put(line)
     try:
         from . import applog
@@ -84,10 +95,11 @@ def audio_started() -> None:
         pass
 
 
-def format_line(total: float, marks: list, text: str) -> str:
+def format_line(total: float, marks: list, text: str, tid: int = 0) -> str:
     parts = " | ".join(f"{s} {t:.2f}" + (f" ({n})" if n else "") for s, t, n in marks)
     short = text if len(text) <= 60 else text[:57] + "..."
-    return f"{time.strftime('%H:%M:%S')}  {total:.2f}s  {parts}  {short!r}"
+    ident = f"  #{tid}" if tid else ""        # the same number ties this line to applog lines
+    return f"{time.strftime('%H:%M:%S')}  {total:.2f}s{ident}  {parts}  {short!r}"
 
 
 def _ensure_writer() -> None:

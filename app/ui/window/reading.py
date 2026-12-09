@@ -888,6 +888,7 @@ class ReadingMixin:
     def _show_and_speak(self, name: str, text: str, auto_advance: bool = True,
                         mood_hint: str = ""):
         t0 = time.perf_counter()
+        latency.mark("speaker")                       # who is speaking is settled now
         # Several people at once ("Everybody", "Mia & Leo"): shown and logged under that
         # name, but voiced and counted as the narrator; never a character of their own.
         shown = name

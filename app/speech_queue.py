@@ -275,7 +275,9 @@ class SpeechQueue:
                 line, gen, self._pending = self._pending, self._gen, None
             self.last = line
             t_line = time.monotonic()
+            latency.mark("queue")                  # the worker has taken the line up
             d = self.direct(line)
+            latency.mark("mood", d.mood or "")
             if not d.spoken:                 # only stage directions: nothing to say
                 self._wait_played(line, gen)
                 continue
@@ -380,7 +382,7 @@ class SpeechQueue:
             d = emotion.parse(line.text, act=act, vocalize=self.vocalize(),
                               tags=self.expression_tags if act else None,
                               strength=self.strength(), hint=line.mood_hint)
-        if d.spoken and self.shape_text():
+        if d.spoken and getattr(self, "shape_text", lambda: True)():
             d.spoken = prosody.shape(d.spoken)     # how it is said; History keeps the text
         return d
 

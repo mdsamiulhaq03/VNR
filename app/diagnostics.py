@@ -103,19 +103,52 @@ def pct(values: list[float], p: float) -> float:
     return v[min(len(v) - 1, max(0, round(p / 100 * (len(v) - 1))))]
 
 
+STAGE_RE = re.compile(r"([A-Za-z][\w-]*) (\d+\.\d\d)(?: \(([^)]*)\))?")
+ID_RE = re.compile(r"^#(\d+)\s+")
+
+
+def stages_of(rest: str) -> list[tuple[str, float, str]]:
+    """[(stage, seconds since the text appeared, note)] from a latency.log line's body.
+    The dialogue text at its end is cut off first (it is never read)."""
+    body = ID_RE.sub("", rest)
+    for q in ("  '", '  "'):
+        body = body.split(q, 1)[0]
+    return [(m.group(1), float(m.group(2)), m.group(3) or "") for m in STAGE_RE.finditer(body)]
+
+
+def stage_steps(stages: list[tuple[str, float, str]]) -> list[tuple[str, float]]:
+    """How long each step took: the time from the previous stage to this one."""
+    out, prev = [], 0.0
+    for name, t, _note in stages:
+        out.append((name, max(0.0, t - prev)))
+        prev = t
+    return out
+
+
 def latency_stats(lines: list[str], since: str = "") -> dict:
     """How each spoken line got its voice (ready / waited for prefetch / made now) and
     the delay percentiles, per text path (hook / ocr / other)."""
     rows = []
+    steps: dict[str, list[float]] = {}
+    slow: list[tuple[float, str]] = []
     for ln in lines:
         m = LAT_RE.match(ln)
         if not m or (since and m.group(1) < since):
             continue
         rest = m.group(3)
+        st = stages_of(rest)
+        for name, secs in stage_steps(st):
+            steps.setdefault(name, []).append(secs)
+        idm = ID_RE.match(rest)
+        slow.append((float(m.group(2)), (f"#{idm.group(1)} " if idm else "") + " | ".join(
+            f"{n} {secs:.2f}" for n, secs in stage_steps(st))))
         path = "hook" if " hook " in f" {rest}" else ("ocr" if "ocr " in rest else "other")
         vm = VOICE_RE.search(rest)
         rows.append((path, vm.group(1) if vm else "?", float(m.group(2))))
-    out: dict = {"lines": len(rows), "by_path": {}}
+    out: dict = {"lines": len(rows), "by_path": {},
+                 "stages": {n: {"n": len(v), "p50": pct(v, 50), "p90": pct(v, 90)}
+                            for n, v in steps.items()},
+                 "slowest": [(t, d) for t, d in sorted(slow, reverse=True)[:5]]}
     for path in ("hook", "ocr", "other"):
         sub = [r for r in rows if r[0] == path]
         if not sub:
@@ -161,6 +194,14 @@ def stats_text(lat: dict, app: dict) -> str:
                    f"  p99 {d['p99']:.2f}s   >=1s: {d['over_1s']:.0%}")
         for k, (n, share) in d["kinds"].items():
             out.append(f"    {k:<22} {n:>6}  {share:6.1%}")
+    if lat.get("stages"):
+        out.append("Where the time goes (each step, p50 / p90):")
+        for name, d in lat["stages"].items():
+            out.append(f"    {name:<10} {d['p50']:.2f}s / {d['p90']:.2f}s   ({d['n']} lines)")
+    if lat.get("slowest"):
+        out.append("Slowest lines (step by step; the text is never included):")
+        for total, steps_ in lat["slowest"]:
+            out.append(f"    {total:.2f}s  {steps_}")
     out.append(f"UI stalls: {app['stalls']}  p50 {app['stall_p50']}ms  p90 {app['stall_p90']}ms"
                f"  max {app['stall_max']}ms  >=1s: {app['stalls_over_1s']}")
     out.append(f"Voice QA retries: {app['qa_retries'] or 'none'}")
