@@ -1,0 +1,116 @@
+{
+ "chars": {
+  "e": {
+   "name": "Everybody",
+   "colour": ""
+  },
+  "ghost": {
+   "name": "The Ghost",
+   "colour": "#aaaaaa"
+  },
+  "m": {
+   "name": "Mila",
+   "colour": "#26d55c"
+  },
+  "mc": {
+   "name": "",
+   "colour": ""
+  },
+  "narr": {
+   "name": "",
+   "colour": ""
+  },
+  "y": {
+   "name": "Yuki",
+   "colour": ""
+  }
+ },
+ "lines": [
+  {
+   "id": "script.rpy:11",
+   "tag": "",
+   "speaker": "",
+   "text": "You wake up. [player] is already late."
+  },
+  {
+   "id": "script.rpy:12",
+   "tag": "m",
+   "speaker": "Mila",
+   "text": "Good morning! You're up early, for once."
+  },
+  {
+   "id": "script.rpy:13",
+   "tag": "mc",
+   "speaker": "",
+   "text": "Five more minutes."
+  },
+  {
+   "id": "script.rpy:14",
+   "tag": "y",
+   "speaker": "Yuki",
+   "text": "Don't even think about it..."
+  },
+  {
+   "id": "script.rpy:15",
+   "tag": "e",
+   "speaker": "Everybody",
+   "text": "Happy birthday!"
+  },
+  {
+   "id": "script.rpy:18",
+   "tag": "m",
+   "speaker": "Mila",
+   "text": "That's the spirit."
+  },
+  {
+   "id": "script.rpy:20",
+   "tag": "y",
+   "speaker": "Yuki",
+   "text": "I'll get the cold water."
+  },
+  {
+   "id": "script.rpy:24",
+   "tag": "ghost",
+   "speaker": "The Ghost",
+   "text": "Boo.\" She said \"boo\"."
+  },
+  {
+   "id": "script.rpy:25",
+   "tag": "m",
+   "speaker": "Mila",
+   "text": "A line with tags and pauses."
+  },
+  {
+   "id": "script.rpy:26",
+   "tag": "",
+   "speaker": "",
+   "text": "[player] \"quotes\" and escaped \\ backslash."
+  },
+  {
+   "id": "script.rpy:30",
+   "tag": "narr",
+   "speaker": "",
+   "text": "The end."
+  },
+  {
+   "id": "script.rpy:31",
+   "tag": "m",
+   "speaker": "Mila",
+   "text": "Bye!"
+  }
+ ],
+ "next": {
+  "script.rpy:11": "script.rpy:12",
+  "script.rpy:12": "script.rpy:13",
+  "script.rpy:13": "script.rpy:14",
+  "script.rpy:14": "script.rpy:15",
+  "script.rpy:15": "script.rpy:18",
+  "script.rpy:18": "script.rpy:20",
+  "script.rpy:20": "script.rpy:24",
+  "script.rpy:24": "script.rpy:25",
+  "script.rpy:25": "script.rpy:26",
+  "script.rpy:26": "script.rpy:30",
+  "script.rpy:30": "script.rpy:31",
+  "script.rpy:31": null
+ }
+}
