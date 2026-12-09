@@ -457,13 +457,63 @@ class Config:
 
     def met_characters(self, game: str) -> dict[str, dict]:
         """The characters to show: everyone except those voice prep made ahead from the
-        script ("unmet") who haven't spoken yet."""
-        return {n: r for n, r in self.characters(game).items() if not r.get("unmet")}
+        script ("unmet") who haven't spoken yet, and groups ("Everybody", "Mia & Leo")."""
+        return {n: r for n, r in self.characters(game).items()
+                if not r.get("unmet") and not self.is_group(game, n)}
+
+    # ---- groups: several people at once, read by the narrator ----
+    @staticmethod
+    def _kept_by_user(rec: dict | None) -> bool:
+        """A record the user set up by hand (own voice or portrait): never a group."""
+        return bool(rec) and bool(rec.get("voice_override") or rec.get("portrait"))
+
+    def is_group(self, game: str, name: str) -> bool:
+        """Is this speaker several people at once ("Everybody", "Mia & Leo")? Those lines
+        are read by the narrator and never counted as a character. Names the user marked
+        as a real character, or set up with their own voice or portrait, are not."""
+        from .text_clean import is_group_speaker
+        if not name or name == NARRATOR or not is_group_speaker(name):
+            return False
+        if name in self.not_groups(game):
+            return False
+        return not self._kept_by_user(self.characters(game).get(name))
+
+    def not_groups(self, game: str) -> set[str]:
+        """Names that look like a group but are one real character in this game."""
+        return {str(x) for x in (self.game_info(game).get("not_group") or [])}
+
+    def set_not_group(self, game: str, name: str, real: bool = True) -> None:
+        """Mark a group-looking name as one real character (or undo that)."""
+        with self._lock:
+            info = self.game_info(game)
+            names = [x for x in (info.get("not_group") or []) if x != name]
+            if real:
+                names.append(name)
+            info["not_group"] = names
+            self.save()
+
+    def absorb_groups(self, game: str) -> int:
+        """Group records left from before ("Everybody", "Mia & Leo"): their line counts
+        go to the narrator and the records are removed. Returns how many."""
+        with self._lock:
+            chars = self.characters(game)
+            groups = [n for n in chars if self.is_group(game, n)]
+            if not groups:
+                return 0
+            nar = chars.get(NARRATOR)
+            for g in groups:
+                rec = chars.pop(g)
+                if nar is not None and not rec.get("unmet"):
+                    nar["lines"] = int(nar.get("lines", 0)) + int(rec.get("lines", 0))
+            self.save()
+            return len(groups)
 
     def character(self, game: str, speaker: str) -> dict:
         """The record for a speaker; created (with a fresh voice design) if new."""
         from .voices import complete_character   # local import: avoids a cycle
         key = speaker or NARRATOR
+        if self.is_group(game, key):          # "Everybody", "Mia & Leo": the narrator
+            key = NARRATOR
         with self._lock:
             chars = self.characters(game)
             rec = chars.get(key)
@@ -572,6 +622,8 @@ class Config:
         from .presets import by_id
         from .voices import complete_character, effective
         key = speaker or NARRATOR
+        if self.is_group(game, key):          # "Everybody", "Mia & Leo": the narrator
+            key = NARRATOR
         with self._lock:
             chars = self.characters(game)
             rec = chars.get(key)

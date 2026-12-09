@@ -724,7 +724,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         """The mood chip on the Read stage: the line's "Wrong mood…" menu."""
         last = getattr(self, "_last_shown", None)
         if last:
-            self._line_action("mood", last[0], last[1])
+            self._line_action("mood", last[5] or last[0], last[1])   # (a group's name)
 
     def _update_console(self):
         """The Voice console (every 200 ms; it only reads, and repaints on change)."""
@@ -2235,6 +2235,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         switched = game != getattr(self, "game", None)
         self.game = game
         self.cfg.character(game, NARRATOR)
+        n = self.cfg.absorb_groups(game)         # "Everybody" etc. from before: the narrator's
+        if n:
+            applog.log("app", f"{game}: {n} group speaker(s) folded into the narrator")
         if switched and getattr(self, "clock", None) is not None:
             self._start_session()                # play time belongs to the new game
         if hasattr(self, "playlog"):
@@ -2614,17 +2617,21 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         chars = self.cfg.met_characters(self.game)
         self.cast.set_characters(chars, {n: self._voice_label(n) for n in chars})
 
-    def _show_line(self, name: str, text: str, rec: dict, design: dict, mood_hint: str = ""):
+    def _show_line(self, name: str, text: str, rec: dict, design: dict, mood_hint: str = "",
+                   label: str = ""):
+        """label: the name to show when it isn't the voice's (a group, "Everybody",
+        read in the narrator's voice)."""
         first = getattr(self, "_last_shown", None) is None
-        self._last_shown = (name, text, rec, design, mood_hint)
+        self._last_shown = (name, text, rec, design, mood_hint, label)
         if first:
             self._update_start_steps()             # the steps make way for the line
         g = rec.get("gender", "unknown")
+        who = label or ("Narrator" if name == NARRATOR else name)
         ring = "" if name == NARRATOR else theme.char_colour(rec)
         if hasattr(self, "chat_head"):
             from .characters_view import portrait_file as _pf
             face_ = _pf(rec)
-            self._update_chat_head(speaker="Narrator" if name == NARRATOR else name, ring=ring,
+            self._update_chat_head(speaker=who, ring=ring,
                                    image=str(face_) if face_ else None)
         if name != NARRATOR and hasattr(self, "settings_view"):
             self._test_speaker = name                 # Settings > Voice: the test line
@@ -2637,13 +2644,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.speaker_edge.colour = ring            # (shown on the tag and the box now)
         self.bar_av.set_name(name, 22, ring)
         self.bar_av.set_image(face)
-        self.bar_name.setText("Narrator" if name == NARRATOR else name)
+        self.bar_name.setText(who)
         for w in (self.bar_av, self.bar_name, self.bar_progress, self.bar_meter):
             w.show()
         new_line = getattr(self, "_shown_text", None) != text
         if new_line:
             fade_in(self.lbl_text)
-        self.lbl_speaker.setText("Narrator" if name == NARRATOR else name)
+        self.lbl_speaker.setText(who)
         ov = rec.get("voice_override")
         if ov:
             self.lbl_voice.setText(ov.split(":", 1)[-1])
@@ -2656,6 +2663,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.lbl_speaker.set_colour(ring)
         self.now_card.set_colour(ring)
         caption = voice_name or ""
+        if label:                                  # a group: said in the narrator's voice
+            caption = "Group · narrator's voice" + (f" ({caption})" if caption else "")
         if not ov and design:
             try:
                 from .characters_view import CARD_MOODS
@@ -2666,7 +2675,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
                     caption += f" · {made} mood{'s' if made != 1 else ''} ready"
             except Exception:
                 pass
-        self.stage_portrait.set_speaker("Narrator" if name == NARRATOR else name, ring, face,
+        self.stage_portrait.set_speaker(who, ring, face,
                                         caption)
         mood = ""
         # The mood is shown only when it is acted out: Emotion off (Settings, this game or
@@ -3191,9 +3200,24 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             self._wrong_speaker(speaker, text)
         elif action == "mood":
             self._wrong_mood(speaker, text)
+        elif action == "group":
+            self._toggle_group(speaker)
         elif action.startswith("gender:"):
             self._move_character(speaker, action.split(":", 1)[1])
             self.transcript.viewport().update()
+
+    def _toggle_group(self, speaker: str):
+        """A group-looking name ("Tom and Jerry"): one real character (own voice, in the
+        Cast), or a group again (read by the narrator, not counted)."""
+        real = speaker not in self.cfg.not_groups(self.game)
+        self.cfg.set_not_group(self.game, speaker, real)
+        if not real:
+            self.cfg.absorb_groups(self.game)
+        self._reload_characters()
+        self._update_stats()
+        self._toast(f"“{speaker}” is one character now: their own voice from the next line"
+                    if real else f"“{speaker}” is a group again: the narrator reads it",
+                    action=("Undo", lambda: self._toggle_group(speaker)))
 
     def _wrong_mood(self, speaker: str, text: str, at=None):
         """Pick this line's mood by hand: kept for the line (this game), replayed now."""
@@ -3213,7 +3237,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
 
     def _set_mood_fix(self, speaker: str, text: str, mood: str | None, replay: bool = True):
         fixes = self.cfg.game_info(self.game).setdefault("mood_fixes", {})
-        key = self._mood_key(speaker, text)
+        voice = NARRATOR if self.cfg.is_group(self.game, speaker) else speaker
+        key = self._mood_key(voice, text)            # a group's line: the narrator's
         old = fixes.get(key)
         if mood is None:
             fixes.pop(key, None)

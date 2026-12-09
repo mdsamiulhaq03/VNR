@@ -211,7 +211,8 @@ class AiMixin:
             try:
                 got = ai_cast.collect(self._matcher.script, self._speaker_tag,
                                       self.cfg.settings.read_narrator, min_lines=1,
-                                      only={name})
+                                      only={name},
+                                      is_group=lambda n: self.cfg.is_group(self.game, n))
                 if got:
                     return got[0]
             except Exception as e:

@@ -15,7 +15,7 @@ from typing import Callable
 
 from . import applog, emotion
 from .config import NARRATOR
-from .text_clean import looks_wrong
+from .text_clean import is_group_speaker, looks_wrong
 
 MIN_LINES = 20        # the "main cast": characters with at least this many script lines
 MIN_MOOD = 3          # a mood voice is made ahead if the character's lines use it this often
@@ -37,9 +37,12 @@ def shown_as_someone_else(p: Plan, known: set[str], seen: set[str]) -> bool:
 
 
 def lines_by_speaker(script, speaker_tag: Callable[[str], tuple[str, str]],
-                     read_narrator: bool):
+                     read_narrator: bool, is_group: Callable[[str], bool] | None = None):
     """({character: [(text, mood hint)]}, {character: [line ids]}) in script order.
-    speaker_tag: "X (thinking)" -> ("X", hint)."""
+    speaker_tag: "X (thinking)" -> ("X", hint). Lines said by several people at once
+    ("Everybody", "Mia & Leo") are the narrator's: they never make a character.
+    is_group: the game's own rule (Config.is_group); by default the name alone decides."""
+    is_group = is_group or is_group_speaker
     texts: dict[str, list[tuple[str, str]]] = {}
     ids: dict[str, list[str]] = {}
     names: dict[str, tuple[str, str]] = {}
@@ -49,7 +52,10 @@ def lines_by_speaker(script, speaker_tag: Callable[[str], tuple[str, str]],
                 names[ln.tag] = (NARRATOR, "") if read_narrator else ("", "")
             else:
                 raw = (script.speaker(ln.tag) or "").strip()
-                names[ln.tag] = speaker_tag(raw) if raw and not looks_wrong(raw) else ("", "")
+                if raw and is_group(raw):
+                    names[ln.tag] = (NARRATOR, "")
+                else:
+                    names[ln.tag] = speaker_tag(raw) if raw and not looks_wrong(raw)                         else ("", "")
         name, hint = names[ln.tag]
         if name:
             texts.setdefault(name, []).append((ln.text, hint))
@@ -58,10 +64,11 @@ def lines_by_speaker(script, speaker_tag: Callable[[str], tuple[str, str]],
 
 
 def plan(script, speaker_tag: Callable[[str], tuple[str, str]], read_narrator: bool,
-         min_lines: int = MIN_LINES, min_mood: int = MIN_MOOD) -> list[Plan]:
+         min_lines: int = MIN_LINES, min_mood: int = MIN_MOOD,
+         is_group: Callable[[str], bool] | None = None) -> list[Plan]:
     """The characters worth a voice ahead, most lines first, each with the moods its
     lines use (most-used first). speaker_tag: "X (thinking)" -> ("X", hint)."""
-    texts, ids = lines_by_speaker(script, speaker_tag, read_narrator)
+    texts, ids = lines_by_speaker(script, speaker_tag, read_narrator, is_group)
     out = []
     for name, items in texts.items():
         if len(items) < min_lines:

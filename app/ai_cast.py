@@ -76,10 +76,10 @@ def _spread(items: list[str], n: int) -> list[str]:
 
 
 def collect(script, speaker_tag, read_narrator: bool, min_lines: int = MIN_LINES,
-            only: set[str] | None = None) -> list[CharInfo]:
+            only: set[str] | None = None, is_group=None) -> list[CharInfo]:
     """The characters worth casting, most lines first."""
     from .voice_prep import lines_by_speaker
-    texts, _ids = lines_by_speaker(script, speaker_tag, read_narrator)
+    texts, _ids = lines_by_speaker(script, speaker_tag, read_narrator, is_group)
     out = []
     for name, items in texts.items():
         if only is not None and name not in only:
@@ -760,7 +760,8 @@ def run(cfg, game: str, script, speaker_tag, force: bool = False,
         on_progress=None) -> tuple[dict, dict, str]:
     """Whole-game casting (background thread). Returns (results, line counts, provider
     label or "cache"). Raises LlmError when the model couldn't be reached at all."""
-    chars = collect(script, speaker_tag, cfg.settings.read_narrator)
+    chars = collect(script, speaker_tag, cfg.settings.read_narrator,
+                    is_group=lambda n: cfg.is_group(game, n))
     lines = {c.name: c.lines for c in chars}
     if not chars:
         return {}, lines, ""

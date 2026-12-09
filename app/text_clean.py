@@ -87,3 +87,37 @@ def looks_wrong(name: str) -> bool:
         return True
     letters = sum(c.isalpha() for c in n)
     return n not in ("???", "??", "?", "...", "…") and letters < len(n.replace(" ", "")) / 2
+
+
+# Several people at once: lines said by a crowd or a pair have no character of their own.
+# They are read in the narrator's voice and never counted as a character.
+_GROUP_WORDS = {
+    "everybody", "everyone", "everyone else", "all", "both", "together", "crowd", "group",
+    "others", "chorus", "audience", "unison", "voices", "students", "girls", "boys", "kids",
+    "everybody else", "us", "them", "you all", "y'all", "all of us", "all of them",
+    "all of you", "both of us", "both of them", "both of you", "all together",
+    "everyone together", "the two", "the two of them", "the girls", "the boys",
+}
+_GROUP_ALL = re.compile(r"^(all|both|the)\s+(two|three|four|five|six|together)$")
+_MOOD_TAG = re.compile(r"\s*[\(\[][^()\[\]]*[\)\]]\s*$")
+_JOIN = re.compile(r"\s*(?:&|\+|/|,|\s(?:and|x)\s)\s*", re.IGNORECASE)
+
+
+def is_group_speaker(name: str) -> bool:
+    """A speaker name that is several people at once: "Everybody", "All", "Both",
+    "The others", "Mia & Leo", "Mia, Leo and Ken", "Mia/Leo". "???", single names
+    ("Alexandra", "Dr. Askarova") and names with a mood tag on one person
+    ("Zalton (thinking)") are not groups."""
+    n = _MOOD_TAG.sub("", (name or "").strip()).strip()
+    if not n or n.startswith("("):
+        return False
+    low = _SPACE.sub(" ", n.lower()).strip(" .!?:…")
+    if low.startswith("the ") and low[4:] in _GROUP_WORDS:
+        return True
+    if low in _GROUP_WORDS or _GROUP_ALL.match(low):
+        return True
+    parts = [p.strip() for p in _JOIN.split(n)]
+    if len(parts) < 2 or not all(parts):
+        return False
+    from .name_split import looks_like_name
+    return all(any(c.isalpha() for c in p) and looks_like_name(p, loose=True) for p in parts)

@@ -640,6 +640,12 @@ def line_menu(parent: QWidget, global_pos, speaker: str, text: str, emit,
             a = m.addAction(title, lambda g=g: emit(f"gender:{g}", speaker, text))
             a.setCheckable(True)
             a.setChecked(gender == g)
+    from ..text_clean import is_group_speaker
+    if is_group_speaker(speaker):        # "Everybody", "Mia & Leo": the narrator reads it
+        m.addSeparator()
+        m.addAction(theme.icon("users", "TEXT_2", active="ON_ACCENT"),
+                    f"Group or one character? (“{speaker}”)…",
+                    lambda: emit("group", speaker, text))
     m.exec(global_pos)
 
 

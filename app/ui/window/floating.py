@@ -120,7 +120,8 @@ class FloatingMixin:
         from ...config import NARRATOR
         from .. import theme
         name, text, rec = last[0], last[1], last[2]
-        sub.set_line("" if name == NARRATOR else name,
+        label = last[5] if len(last) > 5 else ""       # a group ("Everybody")
+        sub.set_line(label or ("" if name == NARRATOR else name),
                      html_text if html_text is not None else _h.escape(text),
                      "" if name == NARRATOR else theme.char_colour(rec))
 
