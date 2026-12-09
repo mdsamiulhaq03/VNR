@@ -12,7 +12,7 @@ from pathlib import Path
 from .detect import game_root
 
 PORT = 47811
-VERSION = 7     # 7: v, sid, seq on every packet; seen, rollback on lines; ident (save dir|build), cmd port (advance)
+VERSION = 8     # 8: ital (whole line in {i}); 7: v, sid, seq on every packet; seen, rollback on lines; ident (save dir|build), cmd port (advance)
 FILE = "zz_vnreader_hook.rpy"
 MARKER = "# VN Reader hook"
 
@@ -86,7 +86,7 @@ init 999 python:
         _vnr_strs = (str,)
 
     _vnr_line = {{"id": None, "what": "", "sent": True, "next": [],
-                 "seen": False, "rollback": False}}
+                 "seen": False, "rollback": False, "ital": False}}
 
     def _vnr_seen_before():
         """True when the player has already seen this line in any playthrough."""
@@ -243,7 +243,7 @@ init 999 python:
                    "how": how, "odd": odd, "dyn": dyn, "game": _vnr_game,
                    "dir": _vnr_dir, "ident": _vnr_ident, "next": line["next"],
                    "seen": line["seen"],
-                   "rollback": line["rollback"]}})
+                   "rollback": line["rollback"], "ital": line["ital"]}})
 
     def _vnr_say(event, interact=True, **kw):
         if not interact:
@@ -259,6 +259,12 @@ init 999 python:
                 except Exception:
                     loc = ""
                 _vnr_line["id"], _vnr_line["what"] = loc, _vnr_clean(_vnr_fill(what))
+                try:                       # the whole line italic: an inner thought
+                    w = what.strip()
+                    _vnr_line["ital"] = (w.startswith("{{i}}") and w.endswith("{{/i}}")
+                                         and w.count("{{i}}") == 1)
+                except Exception:
+                    _vnr_line["ital"] = False
                 _vnr_line["next"] = _vnr_ahead()
                 _vnr_line["seen"] = _vnr_seen_before()
                 _vnr_line["rollback"] = _vnr_rolling_back()

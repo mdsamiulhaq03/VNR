@@ -127,6 +127,7 @@ class HookSource:
                               "ident": str(msg.get("ident") or ("" if "game" in msg
                                                                 else self.ident)),
                               "cmd": _int(msg.get("cmd")),   # the game's command port
+                              "ital": bool(msg.get("ital")),     # hook v8+: all in {i}
                               "seen": bool(msg.get("seen")),
                               "rollback": bool(msg.get("rollback")),
                               "next": _next_lines(msg.get("next")),   # hook v6+

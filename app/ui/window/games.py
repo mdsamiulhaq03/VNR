@@ -435,6 +435,16 @@ class GamesMixin:
             self._load_script(game)
             self._sync_ocr_pause()
 
+    def _set_inner_effect(self, game: str, on: bool):
+        """Per game: inner thoughts (in brackets, "(thinking)", or all in italics) sound
+        softer with a light echo."""
+        info = self.cfg.game_info(game)
+        if on:
+            info.pop("inner_effect", None)            # the default
+        else:
+            info["inner_effect"] = False
+        self.cfg.save()
+
     def _set_heard_policy(self, game: str, policy: str):
         """Per game: lines the player has heard before are read as usual ("read"), read
         faster ("fast") or passed over without a voice ("skip")."""

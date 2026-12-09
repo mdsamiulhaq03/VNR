@@ -865,9 +865,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             a = emo.addAction(text, lambda k=key: self._set_game_emotion(self.game, k))
             a.setCheckable(True)
             a.setChecked(cur_e is key)
-        m.addSeparator()
-        m.addAction(theme.icon("trash-2", "DANGER", active="ON_ACCENT"), "Delete this game…", self._delete_game)
-        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        ie = m.addAction(theme.icon("sparkles", "TEXT_2", active="ON_ACCENT"),
+                         "Inner thoughts: softer, with an echo")
+        ie.setCheckable(True)
+        ie.setChecked(info.get("inner_effect", True) is not False)
+        ie.setToolTip("Thoughts (in brackets, \"(thinking)\", or all in italics) sound like "
+                      "an inner voice")
+        ie.toggled.connect(lambda on: self._set_inner_effect(self.game, on))
         hp = m.addMenu(theme.icon("eye", "TEXT_2", active="ON_ACCENT"), "Lines heard before")
         cur_h = info.get("heard_policy", "read")
         for key, text in (("read", "Read them like any other line"),

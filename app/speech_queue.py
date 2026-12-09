@@ -39,6 +39,7 @@ class Line:
     uid: int = 0                                 # tells this line's sentences apart
     heard: tuple = ()                            # PlayLog ids marked heard once it plays
     speed_mult: float = 1.0                      # e.g. a line the player has heard before
+    inner: bool = False                          # a thought sounds like one (effects.thought)
 
 
 Attempt = tuple[TTSEngine, str, dict]            # engine, voice id, synth options
@@ -313,7 +314,10 @@ class SpeechQueue:
             while len(self.sentences) > 20:
                 self.sentences.popitem(last=False)
             from .audio import effects
-            fx = _with_volume(effects.get(line.effect), _char_volume(line))
+            base = effects.get(line.effect)
+            if line.inner and d.mood == "thought":       # an inner voice: softer, a light echo
+                base = effects.chain(effects.thought, base)
+            fx = _with_volume(base, _char_volume(line))
             for c, idx in enumerate(chunks(parts)):
                 if gen != self._gen:
                     finished = False

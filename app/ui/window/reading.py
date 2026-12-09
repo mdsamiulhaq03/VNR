@@ -318,6 +318,8 @@ class ReadingMixin:
     def _speak_hook_line(self, name: str, text: str, line_id: str, extra: dict):
         self._last_ocr_score = None             # the game sent it: no OCR, no confidence
         name, hint = self._speaker_tag(name)          # "X (thinking)" -> X, thought
+        if extra.get("ital") and not hint:             # the whole line in {i}: a thought
+            hint = "thought"
         if name and extra.get("dyn") and self.cfg.absorb_broken(self.game, name):
             self._reload_characters()                 # a broken old record became `name`
         self._advance_token += 1
@@ -1142,9 +1144,10 @@ class ReadingMixin:
             text = f"{name}. {text}"
         mood, effect = emotion.split_hint(mood_hint)
         self._line_uid = getattr(self, "_line_uid", 0) + 1
+        inner = bool(self.cfg.game_info(self.game).get("inner_effect", True))
         return Line(self.game, name, text, dict(rec), iso_lang(self.cfg.settings.ocr_language),
                     self.cfg.design(self.game, name), mood,
-                    effect or rec.get("effect", ""), self._line_uid)
+                    effect or rec.get("effect", ""), self._line_uid, inner=inner)
 
     def _speak(self, name: str, text: str, mood_hint: str = "", shown: str = ""):
         lid, speed_mult = getattr(self, "_speak_ctx", None) or ("", 1.0)

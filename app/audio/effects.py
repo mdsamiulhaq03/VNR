@@ -1,4 +1,4 @@
-"""Small voice effects: a line heard over a phone or a radio.
+"""Small voice effects: a line heard over a phone or a radio, or as an inner thought.
 
 Pure numpy (no extra dependencies). Each effect takes mono float32 samples and the
 sample rate and returns samples of the same length.
@@ -55,6 +55,36 @@ def radio(x: np.ndarray, sr: int, seed: int = 7) -> np.ndarray:
     return _match_level(y, x, 0.8)
 
 
+# Taps of a small room: (delay in seconds, gain). Few and quiet: a thought, not a hall.
+_ROOM = ((0.023, 0.30), (0.041, 0.22), (0.067, 0.15), (0.097, 0.10))
+
+
+def thought(x: np.ndarray, sr: int) -> np.ndarray:
+    """An inner voice: softer and a little darker, with a light echo of a small room.
+    Same length as the input (the echo's tail is cut, the next line follows at once)."""
+    x = np.asarray(x, dtype=np.float32)
+    if len(x) < 16:
+        return x
+    dry = _band(x, sr, 120.0, 6500.0)                 # takes the edge off the highs
+    wet = np.zeros_like(dry)
+    for delay, gain in _ROOM:
+        d = int(sr * delay)
+        if 0 < d < len(dry):
+            wet[d:] += dry[:-d] * gain
+    y = (dry + wet * 0.8) * 0.72                      # ~3 dB quieter than the spoken voice
+    return np.clip(y, -1.0, 1.0).astype(np.float32)
+
+
+def chain(first, second):
+    """first, then second (either may be None)."""
+    if first is None or second is None:
+        return first or second
+
+    def both(x, sr):
+        return second(first(x, sr), sr)
+    return both
+
+
 def get(name: str):
     """The effect function for a name ('' / unknown = None)."""
-    return {"phone": phone, "radio": radio}.get((name or "").lower())
+    return {"phone": phone, "radio": radio, "thought": thought}.get((name or "").lower())
