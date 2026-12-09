@@ -322,8 +322,10 @@ class ReadingMixin:
         self._line_source, self._line_fixed = "hook", False
         lid = script_id(line_id)
         self._depth_tuner().arrived(text)            # was the last guess for this line right?
-        self._heard_ctx = {"lid": lid, "seen": bool(extra.get("seen"))}
-        self.playlog.mark_seen(self.game, lid)
+        rolled = bool(extra.get("rollback"))          # the player went back to this line
+        self._heard_ctx = {"lid": lid, "seen": bool(extra.get("seen")), "rollback": rolled}
+        if not rolled:
+            self.playlog.mark_seen(self.game, lid)
         gi = self.cfg.settings.games.get(self.game)
         if gi is not None and not gi.get("hook"):
             gi["hook"] = True                 # re-installed by itself in a new version
@@ -881,7 +883,8 @@ class ReadingMixin:
         self._advance_ok = auto_advance      # screenshots never move the game on
         skip = self._not_read(name, text, rec, group=group)
         ctx, self._heard_ctx = getattr(self, "_heard_ctx", None) or {}, None
-        heard_how = self._heard_policy_for(shown, text, ctx) if auto_advance else ""
+        rolled = bool(ctx.get("rollback"))   # a replay: not a new line, whatever was heard
+        heard_how = "" if rolled or not auto_advance else             self._heard_policy_for(shown, text, ctx)
         if heard_how == "skip":
             skip = True                      # heard before: moves on without speaking
         speed_mult = self.HEARD_FAST if heard_how == "fast" else 1.0
@@ -902,9 +905,10 @@ class ReadingMixin:
                                        ("heard before" if heard_how == "skip"
                                         else "not read (rule)"))
         skipping = self.skip.skipping
-        self.cfg.count_line(self.game, name)
-        if self.clock is not None and auto_advance:
-            self.clock.line(text, self._line_source, new, self._line_fixed)
+        if not rolled:                       # counters, play time and streaks: new lines only
+            self.cfg.count_line(self.game, name)
+            if self.clock is not None and auto_advance:
+                self.clock.line(text, self._line_source, new, self._line_fixed)
         self._line_source, self._line_fixed = "ocr", False
         if skipping and not new:
             self._skip_seen.add(name)        # its Cast card is updated once skipping ends
@@ -929,10 +933,11 @@ class ReadingMixin:
             mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
                                  hint=mood_hint).mood
         col = "" if name == NARRATOR else theme.char_colour(rec)
-        self._log_line(shown, text, mood, theme.role_of(col) or col, skipping)
+        if not rolled:                       # History keeps each line once
+            self._log_line(shown, text, mood, theme.role_of(col) or col, skipping)
         if skip and not skipping:
             self._schedule_advance()         # not spoken: still move on
-        if not skipping and auto_advance:
+        if not skipping and auto_advance and not rolled:
             n = int(self.cfg.settings.games.get(self.game, {}).get("lines", 0))
             if n % 25 == 0:                  # milestones are round numbers: check now
                 self._check_milestones()
