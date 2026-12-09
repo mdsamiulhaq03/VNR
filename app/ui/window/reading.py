@@ -530,6 +530,13 @@ class ReadingMixin:
                     [(ln.text, not ln.tag) for ln in script.lines], list(names)))
             except Exception as e:       # a guess never stops voice prep
                 applog.warn("app", f"voice prep: pronoun scan failed: {e}")
+            try:                         # who talks with whom (app/scene_cast.py)
+                from ... import scene_cast
+                namer = voice_prep._namer(script, self._speaker_tag, s.read_narrator,
+                                          lambda n: self.cfg.is_group(game, n))
+                self._scene_pairs = (game, scene_cast.pairs(script, namer, NARRATOR))
+            except Exception as e:
+                applog.warn("app", f"voice prep: scene scan failed: {e}")
             try:
                 self.bridge.prep_plan.emit(game, found)
             except RuntimeError:
@@ -542,6 +549,9 @@ class ReadingMixin:
         pg = getattr(self, "_pronoun_guess", ("", {}))
         if pg[0] == game and pg[1]:
             self._apply_pronoun_genders(game, pg[1])
+        sp = getattr(self, "_scene_pairs", ("", None))
+        if sp[0] == game and sp[1]:
+            self._separate_similar_voices(game, sp[1])
         known = set(self.cfg.characters(game))
         try:
             seen = set(self.playlog.game(game).get("seen") or [])
@@ -693,6 +703,43 @@ class ReadingMixin:
         if done:
             self._reload_cast()
         return done
+
+    def _separate_similar_voices(self, game: str, together) -> list[str]:
+        """Characters who share scenes but sound alike: the one with fewer lines gets a
+        different automatic voice, if theirs is still the automatic pick and not made."""
+        from ... import presets as presets_mod
+        from ... import scene_cast, voices
+        chars = self.cfg.characters(game)
+        by_id = presets_mod.by_id(self.cfg.settings.presets)
+
+        def voice_of(n):
+            return by_id.get((chars.get(n) or {}).get("preset") or "")
+
+        moved: list[str] = []
+        for a, b in scene_cast.conflicts(together, voice_of):
+            # the less important of the two moves (fewer lines; the later name on a tie)
+            la, lb = (int(chars[n].get("lines", 0) or 0) for n in (a, b))
+            mover, stay = (a, b) if (la, a) < (lb, b) else (b, a)
+            rec = chars.get(mover) or {}
+            if (rec.get("preset_auto") is False or rec.get("voice_override")
+                    or self.bank.cached(self.cfg.design(game, mover))):
+                continue                                    # chosen by hand, or already made
+            g = rec.get("gender", "unknown")
+            # voices that sound like the scene-mate's count as taken, so none is picked
+            blocked = {f"~{p['id']}": {"preset": p["id"]} for p in self.cfg.settings.presets
+                       if scene_cast.alike(p, voice_of(stay) or {})}
+            others = {k: v for k, v in chars.items() if k != mover} | blocked
+            pid = voices.pick_preset(g, others, self.cfg.game_presets(game),
+                                     rec.get("role", ""))
+            if not pid or pid == rec.get("preset"):
+                continue
+            self.cfg.update_character(game, mover, preset=pid)
+            moved.append(mover)
+            applog.log("app", f"voices: {mover} sounded like {stay} and they share scenes: "
+                              f"now {by_id[pid]['name']}")
+        if moved:
+            self._reload_cast()
+        return moved
 
     def _in_main_cast(self, name: str) -> bool:
         """In the main cast: added by the user, or (unless taken out) 20+ script lines."""
