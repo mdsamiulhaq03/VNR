@@ -48,6 +48,7 @@ class HookSource:
         self.port = port
         self.game = ""                       # config.name reported by the game
         self.dir = ""                        # ...and its folder (config.basedir), hook v5+
+        self.ident = ""                      # ...and its save folder|build name (hook v7+)
         self._seen = 0.0
         self._was_live = False
         self._last_id = None
@@ -107,6 +108,7 @@ class HookSource:
         if msg.get("t") == "hb":
             self.game = str(msg.get("game") or self.game)
             self.dir = str(msg.get("dir") or "")
+            self.ident = str(msg.get("ident") or self.ident)
         elif msg.get("t") == "say":
             text = " ".join(str(msg.get("what") or "").split())
             lid = str(msg.get("id") or "")
@@ -122,6 +124,8 @@ class HookSource:
                               # hook v7+: the packet's place in the game's stream, whether
                               # the player has seen this line before, and rollback
                               "seq": _int(msg.get("seq")), "sid": _int(msg.get("sid")),
+                              "ident": str(msg.get("ident") or ("" if "game" in msg
+                                                                else self.ident)),
                               "seen": bool(msg.get("seen")),
                               "rollback": bool(msg.get("rollback")),
                               "next": _next_lines(msg.get("next")),   # hook v6+

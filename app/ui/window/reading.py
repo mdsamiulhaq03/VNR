@@ -199,10 +199,56 @@ class ReadingMixin:
         import os
         from ...game_scripts.detect import game_root
         d, gname = (extra.get("dir") or "").strip(), (extra.get("game") or "").strip()
-        if not d and not gname:
+        ident = (extra.get("ident") or "").strip()
+        if ident in ("", "|"):
+            ident = ""                       # a game with neither save folder nor build name
+        if not d and not gname and not ident:
             return None
         games = self.cfg.settings.games
         order = [self.game] + [g for g in games if g != self.game]
+        if ident:
+            # The game's own identity beats its folder and name: a new version in another
+            # folder is still the same game, with its history.
+            for g in order:
+                if (games.get(g) or {}).get("renpy_id") == ident:
+                    self._follow_game_folder(g, d)
+                    return g
+        found = self._hook_game_by_folder_or_name(order, d, gname)
+        if found and ident:
+            info = games.get(found) or {}
+            if info.get("renpy_id") != ident:    # learned on first contact (migration)
+                info["renpy_id"] = ident
+                self.cfg.save_soon()
+        return found
+
+    def _follow_game_folder(self, game: str, folder: str):
+        """A game known by its identity now runs from another folder and the old one is
+        gone (the usual update: old version deleted): follow it, keeping everything."""
+        import os
+        info = self.cfg.settings.games.get(game) or {}
+        old = info.get("path") or ""
+        if not folder or not os.path.isdir(folder):
+            return
+        same = os.path.normcase(os.path.normpath(old)) == os.path.normcase(
+            os.path.normpath(folder))
+        if old and same:
+            return
+        if old and os.path.isdir(old):
+            return                           # both exist: two copies, don't guess
+        try:
+            self._move_game_to_folder(game, folder)
+        except Exception as e:               # never break reading over a relink
+            applog.warn("games", f"{game}: couldn't follow the new folder: {e}")
+            return
+        applog.log("games", f"{game}: the game now runs from {folder} (found by its "
+                            "identity): history, cast and settings kept")
+        self._toast(f"{game} now runs from {os.path.basename(os.path.normpath(folder))}: "
+                    "play time, notes and cast kept.")
+
+    def _hook_game_by_folder_or_name(self, order: list, d: str, gname: str) -> str | None:
+        import os
+        from ...game_scripts.detect import game_root
+        games = self.cfg.settings.games
         if d:
             want = os.path.normcase(os.path.normpath(d))
             for g in order:

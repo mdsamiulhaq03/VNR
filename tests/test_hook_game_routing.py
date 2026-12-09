@@ -92,3 +92,82 @@ def test_line_from_the_open_game_reads_as_before(win, tmp_path, monkeypatch):
         assert said == [("Nature Test", "Cerys", "Hi.")]
     finally:
         win.ocr._running = False
+
+
+# ---- the game's own identity (hook v7: save folder | build name) -------------------
+def test_hook_sends_the_identity():
+    t = renpy_hook.hook_text()
+    assert "_vnr_ident" in t and '"ident": _vnr_ident' in t
+    import textwrap
+    compile(textwrap.dedent(t.split("init 999 python:\n", 1)[1]), "hook", "exec")
+
+
+def test_hook_source_passes_the_identity_on_and_remembers_it_from_the_heartbeat():
+    got = []
+    hs = HookSource(lambda *a: got.append(a), port=0)
+    hs.feed(json.dumps({"t": "say", "who": "A", "what": "Hi.", "id": "a:1", "game": "G",
+                        "ident": "G-123|G"}).encode())
+    assert got[0][3]["ident"] == "G-123|G"
+    hs.feed(json.dumps({"t": "hb", "v": 7, "game": "H", "ident": "H-9|H"}).encode())
+    hs.feed(json.dumps({"t": "say", "who": "A", "what": "Yo.", "id": "a:2"}).encode())
+    assert got[1][3]["ident"] == "H-9|H"          # a line without its own: the heartbeat's
+
+
+def test_identity_is_learned_by_a_known_game_on_first_contact(win, tmp_path, monkeypatch):
+    a, _b = _two_games(win, tmp_path)
+    _reading(win, monkeypatch, "Nature Test")
+    try:
+        win._on_hook_line("Cerys", "Hi.", "game/s.rpy:1",
+                          {"how": "screen", "game": "The Nature of Magic", "dir": str(a),
+                           "ident": "NoM-1|Nature"})
+        assert win.cfg.game_info("Nature Test")["renpy_id"] == "NoM-1|Nature"
+        assert "renpy_id" not in win.cfg.game_info("Realms Test")
+    finally:
+        win.ocr._running = False
+
+
+def test_a_new_version_in_another_folder_is_the_same_game(win, tmp_path, monkeypatch):
+    """The old folder is deleted and the new version sits elsewhere, under another name:
+    the identity still finds the game, and its folder follows."""
+    old, _b = _two_games(win, tmp_path)
+    win.cfg.game_info("Nature Test")["renpy_id"] = "NoM-1|Nature"
+    said = _reading(win, monkeypatch, "Nature Test")
+    new = tmp_path / "NatureOfMagic-v2"
+    (new / "game").mkdir(parents=True)
+    import shutil
+    shutil.rmtree(old)                                       # the usual update
+    try:
+        win._on_hook_line("Cerys", "Hello.", "game/s.rpy:1",
+                          {"how": "screen", "game": "Nature of Magic 2.0", "dir": str(new),
+                           "ident": "NoM-1|Nature"})
+        assert win.game == "Nature Test"                     # not a new game
+        assert win.cfg.game_info("Nature Test")["path"] == str(new)
+        assert "Cerys" in win.cfg.characters("Nature Test")
+        assert said == [("Nature Test", "Cerys", "Hello.")]
+        assert not any("2.0" in g for g in win.cfg.settings.games)
+    finally:
+        win.ocr._running = False
+
+
+def test_two_copies_that_both_exist_are_not_merged_by_guesswork(win, tmp_path, monkeypatch):
+    old, _b = _two_games(win, tmp_path)
+    win.cfg.game_info("Nature Test")["renpy_id"] = "NoM-1|Nature"
+    _reading(win, monkeypatch, "Nature Test")
+    other = tmp_path / "NatureCopy"
+    (other / "game").mkdir(parents=True)
+    try:
+        assert win._hook_game({"dir": str(other), "game": "x", "ident": "NoM-1|Nature"}) \
+            == "Nature Test"
+        assert win.cfg.game_info("Nature Test")["path"] == str(old)   # not moved
+    finally:
+        win.ocr._running = False
+
+
+def test_an_empty_identity_is_ignored(win, tmp_path, monkeypatch):
+    a, _b = _two_games(win, tmp_path)
+    _reading(win, monkeypatch, "Nature Test")
+    try:
+        assert win._hook_game({"dir": str(a), "game": "x", "ident": "|"}) == "Nature Test"
+        assert "renpy_id" not in win.cfg.game_info("Nature Test")
+    finally:
+        win.ocr._running = False

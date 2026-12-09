@@ -12,7 +12,7 @@ from pathlib import Path
 from .detect import game_root
 
 PORT = 47811
-VERSION = 7     # 7: v, sid and seq on every packet; seen and rollback on each line
+VERSION = 7     # 7: v, sid, seq on every packet; seen, rollback on lines; ident (save dir|build)
 FILE = "zz_vnreader_hook.rpy"
 MARKER = "# VN Reader hook"
 
@@ -100,6 +100,16 @@ init 999 python:
         _vnr_dir = u"%s" % (config.basedir,)
     except Exception:
         _vnr_dir = ""
+
+    # The game's own identity: its save folder name and build name. They stay the same in
+    # a new version of the game, unlike its folder or .exe, so VN Reader can tell it is
+    # the same game after an update.
+    try:
+        _vnr_ident = u"%s|%s" % (getattr(config, "save_directory", "") or "",
+                                 getattr(getattr(renpy.store, "build", None), "name", "")
+                                 or "")
+    except Exception:
+        _vnr_ident = ""
 
     def _vnr_name_of(c):
         """The speaker's name as the player sees it: the name box of the game's say
@@ -220,7 +230,8 @@ init 999 python:
             dyn = False
         _vnr_send({{"t": "say", "who": who or "", "what": line["what"], "id": line["id"],
                    "how": how, "odd": odd, "dyn": dyn, "game": _vnr_game,
-                   "dir": _vnr_dir, "next": line["next"], "seen": line["seen"],
+                   "dir": _vnr_dir, "ident": _vnr_ident, "next": line["next"],
+                   "seen": line["seen"],
                    "rollback": line["rollback"]}})
 
     def _vnr_say(event, interact=True, **kw):
@@ -251,7 +262,8 @@ init 999 python:
             now = _vnr_time.time()
             if now - _last[0] >= 1.0:
                 _last[0] = now
-                _vnr_send({{"t": "hb", "v": {version}, "game": _vnr_game, "dir": _vnr_dir}})
+                _vnr_send({{"t": "hb", "v": {version}, "game": _vnr_game, "dir": _vnr_dir,
+                            "ident": _vnr_ident}})
         except Exception:
             pass
 
