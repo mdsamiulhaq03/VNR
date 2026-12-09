@@ -435,6 +435,21 @@ class GamesMixin:
             self._load_script(game)
             self._sync_ocr_pause()
 
+    def _set_heard_policy(self, game: str, policy: str):
+        """Per game: lines the player has heard before are read as usual ("read"), read
+        faster ("fast") or passed over without a voice ("skip")."""
+        info = self.cfg.game_info(game)
+        if policy in ("fast", "skip"):
+            info["heard_policy"] = policy
+        else:
+            info.pop("heard_policy", None)
+        self.cfg.save()
+        if game == self.game:
+            self._status_msg({"fast": "Lines you've heard before are read faster",
+                              "skip": "Lines you've heard before are skipped",
+                              "read": "Lines you've heard before are read as usual"}[
+                policy if policy in ("fast", "skip") else "read"], 4000)
+
     def _set_hook_name_ocr(self, game: str, on: bool):
         """Per game: take each hook line's speaker from the name area on screen (OCR);
         a blank name area = the narrator. For games whose hook gives no usable names."""

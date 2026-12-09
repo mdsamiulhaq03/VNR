@@ -35,6 +35,8 @@ class Line:
     mood_hint: str = ""                          # mood from the name tag ("X (whispering)")
     effect: str = ""                             # "phone" / "radio" sound, "" = none
     uid: int = 0                                 # tells this line's sentences apart
+    heard: tuple = ()                            # PlayLog ids marked heard once it plays
+    speed_mult: float = 1.0                      # e.g. a line the player has heard before
 
 
 Attempt = tuple[TTSEngine, str, dict]            # engine, voice id, synth options
@@ -127,6 +129,8 @@ class SpeechQueue:
         self.vocalize: Callable[[], bool] = lambda: True         # *moans* -> "Mmmh…"
         self.strength: Callable[[], str] = lambda: "normal"      # subtle / normal / strong
         self.on_done: Callable[[Line], None] = lambda line: None   # line fully played
+        # first audio of a line handed to the player (playback has started)
+        self.on_start: Callable[[Line], None] = lambda line: None
         # Steps for a line's FIRST sentence (e.g. 8 = fast) so the voice starts sooner;
         # None = same quality as the rest.
         self.quick_steps: Callable[[], int | None] = lambda: None
@@ -261,7 +265,8 @@ class SpeechQueue:
             if not d.spoken:                 # only stage directions: nothing to say
                 self._wait_played(line, gen)
                 continue
-            speed = self.speed_getter() * d.speed * _char_speed(line) * _voice_speed(line)
+            speed = (self.speed_getter() * d.speed * _char_speed(line) * _voice_speed(line)
+                     * (line.speed_mult or 1.0))
             override = (line.char or {}).get("voice_override") or ""
 
             profile_id = ""
@@ -283,6 +288,7 @@ class SpeechQueue:
             act = self.emotion_on(line)
 
             finished = True
+            started = False
             quick = self.quick_steps()
             parts = split_sentences(d.spoken)
             applog.log("speech", f"line {line.uid} {line.speaker or 'narrator'}"
@@ -328,6 +334,12 @@ class SpeechQueue:
                     except Exception as e:   # bad audio / no output device
                         self.on_status(f"Playback error: {e}")
                         break
+                if not started:
+                    started = True
+                    try:
+                        self.on_start(line)
+                    except Exception:
+                        pass
             if finished:
                 self._wait_played(line, gen)
 

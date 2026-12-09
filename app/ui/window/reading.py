@@ -122,6 +122,7 @@ class ReadingMixin:
         self._line_fixed = bool(m) and text != ocr_text
         if m:
             self.playlog.mark_seen(self.game, m.line.id)
+        self._heard_ctx = {"lid": m.line.id} if m else None
         self._learn_from(name, text, info)
         self._show_and_speak(name, text, auto_advance, hint)
         return name, text
@@ -274,6 +275,7 @@ class ReadingMixin:
         self._advance_token += 1
         self._line_source, self._line_fixed = "hook", False
         lid = script_id(line_id)
+        self._heard_ctx = {"lid": lid, "seen": bool(extra.get("seen"))}
         self.playlog.mark_seen(self.game, lid)
         gi = self.cfg.settings.games.get(self.game)
         if gi is not None and not gi.get("hook"):
@@ -756,6 +758,11 @@ class ReadingMixin:
         design = self.cfg.design(self.game, name)
         self._advance_ok = auto_advance      # screenshots never move the game on
         skip = self._not_read(name, text, rec, group=group)
+        ctx, self._heard_ctx = getattr(self, "_heard_ctx", None) or {}, None
+        heard_how = self._heard_policy_for(shown, text, ctx) if auto_advance else ""
+        if heard_how == "skip":
+            skip = True                      # heard before: moves on without speaking
+        speed_mult = self.HEARD_FAST if heard_how == "fast" else 1.0
         gap = self._line_gap_ms()
         # Lines from the game go through skip detection (screenshots never skip).
         verdict = self._skip_verdict((name, text, mood_hint)) if auto_advance else "speak"
@@ -763,12 +770,15 @@ class ReadingMixin:
         spoken = verdict == "speak" and not skip
         if spoken:
             # first: the voice must not wait for the UI (a group: its name in the transcript)
+            self._speak_ctx = (ctx.get("lid", ""), speed_mult)    # read by _speak
             if group:
                 self._speak(name, text, mood_hint, shown=shown)
             else:
                 self._speak(name, text, mood_hint)
             uid = getattr(self, "_speaking_uid", 0)
-        how = "spoken" if spoken else ("skipped" if verdict != "speak" else "not read (rule)")
+        how = "spoken" if spoken else ("skipped" if verdict != "speak" else
+                                       ("heard before" if heard_how == "skip"
+                                        else "not read (rule)"))
         skipping = self.skip.skipping
         self.cfg.count_line(self.game, name)
         if self.clock is not None and auto_advance:
@@ -816,6 +826,21 @@ class ReadingMixin:
         if ocr_ms is not None and self._line_source_was == "ocr":
             fields["ocr"] = ocr_ms
         perf.line(uid or self._perf_uid, **fields)
+
+    HEARD_FAST = 1.4       # speed multiplier for a line the player has heard before
+
+    def _heard_policy_for(self, speaker: str, text: str, ctx: dict) -> str:
+        """What to do with this line under the game's "heard before" setting: "skip",
+        "fast", or "" (read it normally). A line counts as heard when the game says the
+        player has seen it, or when VN Reader once started reading it aloud (its script
+        id, or the hash of speaker and text)."""
+        policy = self.cfg.game_info(self.game).get("heard_policy", "read")
+        if policy not in ("skip", "fast"):
+            return ""
+        keys = (ctx.get("lid", ""), self.playlog.line_key(self.game, speaker, text))
+        if ctx.get("seen") or self.playlog.is_heard(self.game, *keys):
+            return policy
+        return ""
 
     def _not_read(self, name: str, text: str, rec: dict | None = None,
                   group: bool = False) -> bool:
@@ -918,9 +943,15 @@ class ReadingMixin:
                     effect or rec.get("effect", ""), self._line_uid)
 
     def _speak(self, name: str, text: str, mood_hint: str = "", shown: str = ""):
+        lid, speed_mult = getattr(self, "_speak_ctx", None) or ("", 1.0)
+        self._speak_ctx = None
         if hasattr(self, "transcript"):
             self.transcript.set_playing(shown or name, text)   # the line being spoken is highlighted
         line = self._make_line(name, text, mood_hint)
+        # marked heard by the queue once its audio actually starts playing
+        line.heard = tuple(k for k in (lid, self.playlog.line_key(
+            self.game, shown or name, text)) if k)
+        line.speed_mult = speed_mult
         self._speaking_uid = line.uid             # the now-playing card follows this line
         latency.speak(line.text)
         self.queue.say(line)

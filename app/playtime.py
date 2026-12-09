@@ -112,6 +112,49 @@ class PlayLog:
                 g["seen"].append(line_id)
                 self._dirty = True
 
+    HEARD_MAX = 60000                # ids kept per game (oldest dropped first)
+
+    @staticmethod
+    def line_key(game: str, speaker: str, text: str) -> str:
+        """A stable id for a line that has no script id (OCR), or whose game wiped its
+        own "seen" data: a hash of the game, speaker and text."""
+        import hashlib
+        t = " ".join((text or "").split())
+        key = "\n".join((game, speaker, t))
+        return "h:" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+
+    def mark_heard(self, name: str, *keys: str) -> None:
+        """The player was read these ids aloud (call when playback has started, not when
+        the line merely arrived: a skipped or interrupted line isn't heard)."""
+        keys = [k for k in keys if k]
+        if not keys:
+            return
+        with self._lock:
+            g = self.game(name)
+            heard = g.setdefault("_heard_set", None)
+            if heard is None:
+                g.setdefault("heard", [])
+                heard = g["_heard_set"] = set(g["heard"])
+            new = [k for k in keys if k not in heard]
+            if not new:
+                return
+            heard.update(new)
+            g["heard"].extend(new)
+            if len(g["heard"]) > self.HEARD_MAX:
+                for k in g["heard"][:len(g["heard"]) - self.HEARD_MAX]:
+                    heard.discard(k)
+                del g["heard"][:len(g["heard"]) - self.HEARD_MAX]
+            self._dirty = True
+
+    def is_heard(self, name: str, *keys: str) -> bool:
+        with self._lock:
+            g = self.game(name)
+            heard = g.get("_heard_set")
+            if heard is None:
+                g.setdefault("heard", [])
+                heard = g["_heard_set"] = set(g["heard"])
+            return any(k and k in heard for k in keys)
+
     def seen_count(self, name: str) -> int:
         return len(self.game(name)["seen"])
 

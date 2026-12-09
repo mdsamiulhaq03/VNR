@@ -217,6 +217,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.queue.on_timing = lambda uid, stage, ms: perf.timing(
             uid, stage, ms, queue=self.vs.queued, dropped=self.queue.dropped)
         self.bridge.line_done.connect(self._schedule_advance)
+        self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
         self._mood_demo: list = []                    # Cast → Moods: lines still to play
         self.bridge.line_done.connect(self._next_mood)
         self.bridge.moods_ready.connect(self._start_mood_demo)
@@ -854,6 +855,14 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         m.addSeparator()
         m.addAction(theme.icon("trash-2", "DANGER", active="ON_ACCENT"), "Delete this game…", self._delete_game)
         m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        hp = m.addMenu(theme.icon("eye", "TEXT_2", active="ON_ACCENT"), "Lines heard before")
+        cur_h = info.get("heard_policy", "read")
+        for key, text in (("read", "Read them like any other line"),
+                          ("fast", "Read them faster"),
+                          ("skip", "Skip them (move on without reading)")):
+            a = hp.addAction(text, lambda k=key: self._set_heard_policy(self.game, k))
+            a.setCheckable(True)
+            a.setChecked(cur_h == key)
 
     def _set_game_emotion(self, game: str, value):
         """Per-game Emotion override (None = Settings decides). Next line on."""
