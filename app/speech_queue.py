@@ -17,7 +17,7 @@ from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 from typing import Callable
 
-from . import applog, emotion, latency, voices
+from . import applog, emotion, latency, prosody, voices
 from .text_clean import split_sentences
 from .audio_cache import DiskCache
 from .tts.base import TTSCancelled, TTSEngine, TTSError
@@ -134,6 +134,7 @@ class SpeechQueue:
         self.on_done: Callable[[Line], None] = lambda line: None   # line fully played
         # What to do when VoiceStudio is slow or down: "sapi" (a Windows voice for the line,
         # then back when VoiceStudio is), "wait" (keep waiting) or "skip" (say nothing).
+        self.shape_text: Callable[[], bool] = lambda: True   # app/prosody.py on the spoken text
         self.fallback_mode: Callable[[], str] = lambda: "sapi"
         # takes kept on disk between sessions (app/audio_cache.py); None = off
         self.disk: DiskCache | None = None
@@ -369,11 +370,15 @@ class SpeechQueue:
     def direct(self, line: Line) -> emotion.Directed:
         """The line with stage directions removed, and the mood to perform it in."""
         if not getattr(self, "emotion_on", lambda _l: True)(line):
-            return emotion.plain(line.text)
-        act = self.expressive()
-        return emotion.parse(line.text, act=act, vocalize=self.vocalize(),
-                             tags=self.expression_tags if act else None,
-                             strength=self.strength(), hint=line.mood_hint)
+            d = emotion.plain(line.text)
+        else:
+            act = self.expressive()
+            d = emotion.parse(line.text, act=act, vocalize=self.vocalize(),
+                              tags=self.expression_tags if act else None,
+                              strength=self.strength(), hint=line.mood_hint)
+        if d.spoken and self.shape_text():
+            d.spoken = prosody.shape(d.spoken)     # how it is said; History keeps the text
+        return d
 
     def _variant(self, line: Line, d: emotion.Directed, profile_id: str) -> str:
         """The emotional clone for this mood if it's ready, else the normal clone (the

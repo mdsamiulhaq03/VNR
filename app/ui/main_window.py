@@ -214,6 +214,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.queue.strength = lambda: self.cfg.settings.emotion_strength
         self.queue.quick_steps = self._quick_steps
         self.queue.on_done = lambda _line: self.bridge.line_done.emit()
+        self.queue.shape_text = lambda: self.cfg.settings.shape_prosody
         self.queue.on_timing = lambda uid, stage, ms: perf.timing(
             uid, stage, ms, queue=self.vs.queued, dropped=self.queue.dropped)
         self.bridge.line_done.connect(self._schedule_advance)

@@ -47,6 +47,7 @@ class Settings:
     extra_backup_dir: str = ""            # a daily backup zip also goes here ("" = off)
     vndb_covers: bool = True              # games with no art: look the cover up on VNDB
     vs_quality: str = "best"              # "fast" | "balanced" | "best"
+    shape_prosody: bool = True            # stutters, dashes, ellipses reworded for the voice
     vs_fallback: str = "sapi"             # VoiceStudio slow/down: "sapi" | "wait" | "skip"
     quick_start: bool = True              # first sentence on fast quality: starts ~1 s sooner
     prepare_ahead: bool = True            # quiet time: next lines + main cast's voices made ahead

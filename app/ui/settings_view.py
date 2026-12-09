@@ -872,6 +872,14 @@ class SettingsView(QWidget):
         self.cb_vocal.setChecked(s.vocalize)
         self.cb_vocal.toggled.connect(lambda on: self._flag("vocalize", on))
         vf.addRow("", self.cb_vocal)
+        self.cb_prosody = QCheckBox("Smooth stutters, dashes and ellipses for the voice")
+        self.cb_prosody.setChecked(bool(s.shape_prosody))
+        self.cb_prosody.setToolTip("\u201cw-what\u201d is spoken as \u201cw\u2026 what\u201d, a "
+                                   "dash in a sentence becomes a short pause. Only the "
+                                   "spoken wording changes; the screen and History keep "
+                                   "the game's text.")
+        self.cb_prosody.toggled.connect(lambda on: self._flag("shape_prosody", on))
+        vf.addRow("", self.cb_prosody)
         self.cb_strength = QComboBox()
         for key, text in (("subtle", "Subtle: sounds and pacing only"),
                           ("normal", "Normal"),
