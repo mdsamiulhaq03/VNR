@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QComboBox, QDialog, QFileDialog, QMessageBox
 from ... import applog, name_colour, winapi
 from ...game_scripts import detect as game_detect
 from ...game_scripts import renpy_hook
+from ... import game_prefs
 from ...game_scripts.renpy_script import Learned, Matcher, load_folder
 from ...config import NARRATOR
 from .. import theme
@@ -309,6 +310,10 @@ class GamesMixin:
         if new_exe and new_exe.lower() != (old_exe or "").lower():
             self.cfg.relink_exe(game, old_exe, new_exe)
         info.update(path=path, engine=game_detect.detect(path))
+        if not old_path and not game_prefs.has_prefs(info):       # a new game: start like its kin
+            kin = game_prefs.similar_games(self.cfg.settings.games, game)
+            if kin and game_prefs.copy_prefs(self.cfg.settings.games, kin[0][0], game):
+                self._toast(f"{game} starts with the reading settings of {kin[0][0]}.")
         title = game_detect.game_title(path)
         if title:
             info["renpy_name"] = title
@@ -470,6 +475,25 @@ class GamesMixin:
         self.prep.start(jobs, game)
         self._toast(f"Making {len(todo)} voices now: you can start reading once they're done.")
         return len(todo)
+
+    def _copy_prefs_from(self, game: str):
+        """Pick a game and copy its reading preferences here."""
+        from PySide6.QtWidgets import QInputDialog
+        kin = game_prefs.similar_games(self.cfg.settings.games, game)
+        if not kin:
+            self._toast("No other game has reading settings to copy yet.")
+            return
+        name, ok = QInputDialog.getItem(
+            self, "Copy settings", f"Copy the reading settings of which game into {game}?\n"
+            "(text source, lines heard before, emotion, inner thoughts; most alike first)",
+            [n for n, _s in kin], 0, False)
+        if not ok:
+            return
+        copied = game_prefs.copy_prefs(self.cfg.settings.games, name, game)
+        self.cfg.save()
+        if game == self.game:
+            self._sync_ocr_pause()
+        self._toast(f"Copied from {name}: {game_prefs.describe(copied)}.")
 
     def _export_cast(self, game: str):
         """Save this game's cast (voices, aliases, portraits, rules) as a share file."""

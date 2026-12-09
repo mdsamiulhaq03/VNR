@@ -886,6 +886,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             a.setCheckable(True)
             a.setChecked(cur_h == key)
         m.addSeparator()
+        m.addAction(theme.icon("copy", "TEXT_2", active="ON_ACCENT"),
+                    "Copy settings from another game…",
+                    lambda: self._copy_prefs_from(self.game))
         m.addAction(theme.icon("history", "TEXT_2", active="ON_ACCENT"),
                     "Where I stopped…", lambda: self._where_stopped(self.game))
         m.addAction(theme.icon("audio-lines", "TEXT_2", active="ON_ACCENT"),
