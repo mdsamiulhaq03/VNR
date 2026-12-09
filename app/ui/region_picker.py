@@ -13,6 +13,11 @@ from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from .theme import PALETTES
+
+# Drawn over the game: always the dark palette, whatever the app's theme.
+_D = PALETTES["dark"]
+
 
 def _sans() -> str:
     from . import theme
@@ -43,14 +48,14 @@ class RegionPicker(QWidget):
     skipped = Signal()
 
     def __init__(self, hint: str = "Drag around the text box.", title: str = "",
-                 color: str = "#7c9cff", step: int = 0, total: int = 0,
+                 color: str = "", step: int = 0, total: int = 0,
                  skippable: bool = False, keep: list[tuple[list[int], str, str]] | None = None):
         """keep: earlier boxes to show, as (physical rect, label, colour)."""
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setCursor(Qt.CrossCursor)
         self.hint, self.title = hint, title
-        self.color = QColor(color)
+        self.color = QColor(color or _D["ACCENT"])
         self.step, self.total = step, total
         self.skippable = skippable
         self.keep = keep or []
@@ -74,8 +79,10 @@ class RegionPicker(QWidget):
             scr = self.rect()
         w = min(760, scr.width() - 40)
         box = QRectF(scr.center().x() - w / 2, scr.top() + 28, w, 112)
-        p.setPen(QPen(QColor(38, 38, 38), 1))
-        p.setBrush(QColor(10, 10, 10, 245))
+        p.setPen(QPen(QColor(_D["BORDER"]), 1))
+        bg = QColor(_D["PANEL"])
+        bg.setAlpha(245)
+        p.setBrush(bg)
         p.drawRoundedRect(box, 12, 12)
         p.setPen(Qt.NoPen)
         p.setBrush(self.color)
@@ -85,24 +92,24 @@ class RegionPicker(QWidget):
             chip = QRectF(x, box.top() + 18, 104, 26)
             p.setBrush(self.color)
             p.drawRoundedRect(chip, 13, 13)
-            p.setPen(QColor("#0d1020"))
+            p.setPen(QColor(_D["BG"]))   # dark text on the colour
             p.setFont(QFont(_mono(), 8, QFont.Medium))
             p.drawText(chip, Qt.AlignCenter, f"STEP {self.step} / {self.total}")
             tx = chip.right() + 14
         else:
             tx = x
-        p.setPen(QColor("#ffffff"))
+        p.setPen(QColor(_D["TEXT"]))
         p.setFont(QFont(_sans(), 14, QFont.DemiBold))
         p.drawText(QRectF(tx, box.top() + 12, box.right() - tx - 16, 38),
                    Qt.AlignLeft | Qt.AlignVCenter, self.title or "Pick an area")
-        p.setPen(QColor("#EDEDED"))
+        p.setPen(QColor(_D["TEXT_2"]))
         p.setFont(QFont(_sans(), 10))
         keys = ["Esc cancel", "Right-click redo"]
         if self.skippable:
             keys.insert(0, "Enter skip")
         p.drawText(QRectF(x, box.top() + 52, box.width() - 52, 26),
                    Qt.AlignLeft | Qt.AlignVCenter, self.hint)
-        p.setPen(QColor("#888888"))
+        p.setPen(QColor(_D["TEXT_3"]))
         p.setFont(QFont(_mono(), 8.5))
         p.drawText(QRectF(x, box.top() + 78, box.width() - 52, 22),
                    Qt.AlignLeft | Qt.AlignVCenter, "   ·   ".join(keys))
@@ -127,7 +134,7 @@ class RegionPicker(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(color)
             p.drawRoundedRect(tag, 6, 6)
-            p.setPen(QColor("#0d1020"))
+            p.setPen(QColor(_D["BG"]))   # dark text on the colour
             p.drawText(tag, Qt.AlignCenter, label)
 
     def paintEvent(self, _e):

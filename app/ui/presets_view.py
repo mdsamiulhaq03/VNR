@@ -14,7 +14,7 @@ from .reference_panel import ReferencePanel
 from . import theme
 from PySide6.QtGui import QColor, QFont, QIcon
 
-from .components import set_tone
+from .components import fit_bold, set_tone
 from .components import (Callout, ElidedLabel, EmptyState, GridFlow, IconLabel,
                          SearchField, SplitButton, button, chip, FlowLayout, icon_button, label,
                          section)
@@ -71,6 +71,7 @@ def gender_toggle(parent: QWidget, genders=("female", "male"), on_click=None):
             b.clicked.connect(lambda _=False, gg=g: on_click(gg))
         grp.addButton(b)
         inner.addWidget(b)
+        fit_bold(b)
         btns[g] = b
     lay = QHBoxLayout()
     lay.setContentsMargins(0, 0, 0, 0)

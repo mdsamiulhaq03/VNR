@@ -71,7 +71,7 @@ class LogsView(QGroupBox):
         # setMinimumHeight: a rule of its own wins. The same goes for its Inter
         # font-family: the log is monospace so time / source / level line up.)
         self.view.setStyleSheet(f'QPlainTextEdit {{ min-height: 440px; '
-                                f'font-family: "{theme.MONO}"; font-size: 12px; }}')
+                                f'font-family: "{theme.MONO}"; font-size: {theme.FS_XS}px; }}')
         self._hl = _LevelHighlighter(self.view.document())
         self.view.setPlaceholderText("Nothing logged yet. Start reading (F9), and what "
                                      "VN Reader does appears here as it happens.")

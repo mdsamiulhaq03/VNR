@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import (QEasingCurve, QFileInfo, QRectF, QSize, Qt, QTimer, QUrl,
+from PySide6.QtCore import (QEasingCurve, QFileInfo, QPointF, QRectF, QSize, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QGuiApplication, QLinearGradient,
                            QPainter, QPainterPath, QPixmap, QRadialGradient)
@@ -58,6 +58,15 @@ def _when(ts: float) -> str:
 
 
 # ------------------------------------------------------------------ widgets
+
+def read_percent(seen: int, script: int) -> int | None:
+    """How much of the story was read, 0-100, or None when it can't be told: no script,
+    or more lines seen than the script has (the count is from another version of the
+    game, or only part of it was read), which used to show as "1362% read"."""
+    if script <= 0 or seen > script * 1.02:
+        return None
+    return min(100, round(100 * seen / script))
+
 class DayBars(QWidget):
     """Play time per day as real bars, one per day (a thin baseline on days not played),
     the day under each bar, today in the accent colour; hover a bar for its exact time."""
@@ -600,16 +609,23 @@ class _CoverRow(QWidget):
         self._missing_rect = None
         self._continue_rect = None
         p.setFont(theme.sans(7.5, QFont.DemiBold))
-        pill_text = self.MISSING if self.MISSING in self.badges else (
-            "▶" if self.hover else "")
+        missing = self.MISSING in self.badges
+        pill_text = self.MISSING if missing else ("▶" if self.hover else "")
         if pill_text:
-            w = p.fontMetrics().horizontalAdvance(pill_text) + 16
-            box = QRectF(right - w, r.center().y() - 10, w, 20)
+            # The missing folder is a round icon button (the tooltip says what it does):
+            # as a "Find folder…" pill it left no room for the game's name.
+            w = 24 if missing else p.fontMetrics().horizontalAdvance(pill_text) + 16
+            box = QRectF(right - w, r.center().y() - (12 if missing else 10), w,
+                         24 if missing else 20)
             pill = QPainterPath()
-            pill.addRoundedRect(box, 10, 10)
+            pill.addRoundedRect(box, box.height() / 2, box.height() / 2)
             p.fillPath(pill, QColor(theme.ACCENT))
-            p.setPen(QColor(theme.ON_ACCENT))
-            p.drawText(box, Qt.AlignCenter, pill_text)
+            if missing:
+                pm = theme.icon("folder-open", "ON_ACCENT", 14).pixmap(14, 14)
+                p.drawPixmap(QPointF(box.center().x() - 7, box.center().y() - 7), pm)
+            else:
+                p.setPen(QColor(theme.ON_ACCENT))
+                p.drawText(box, Qt.AlignCenter, pill_text)
             if pill_text == self.MISSING:
                 self._missing_rect = box
             else:
@@ -1656,11 +1672,12 @@ class GamesView(QWidget):
             if not last and not secs:
                 sub = "Not played yet"          # (not "0%" for some, "0 m" for others)
             else:
-                first = (f"{100 * self.log.seen_count(n) / script:.0f}% read" if script
+                pct = read_percent(self.log.seen_count(n), script)
+                first = (f"{pct}% read" if pct is not None
                          else fmt_duration(secs, short=True) + " played")
                 sub = f"{first}  ·  {_when(last)}"
             if self.missing(n):
-                sub += "  ·  folder missing"
+                sub = "Folder missing  ·  " + sub   # first: the rest may be cut short
             it = QListWidgetItem()
             it.setData(Qt.UserRole, n)
             it.setSizeHint(QSize(0, _CoverRow.H))
@@ -1924,6 +1941,8 @@ class GamesView(QWidget):
         # ---- the numbers
         total_script = int(self.log.game(g).get("script_lines") or 0)
         seen = self.log.seen_count(g)
+        if read_percent(seen, total_script) is None:
+            total_script = 0                 # more lines seen than the script has: unknown
         days14 = self.log.last_days(g, 14)
         today_played = bool(days14 and days14[-1][1] > 0)
         speed = lines_per_hour(rec["lines"], rec["total"])
@@ -1947,7 +1966,8 @@ class GamesView(QWidget):
                      progress=(seen / total_script) if total_script else 0.0,
                      ring=bool(total_script),
                      foot=f"{seen:,} of {total_script:,} script lines seen" if total_script
-                     else "Needs the game's script (Ren'Py)"),
+                     else ("Script size unknown (game updated?)" if seen
+                           else "Needs the game's script (Ren'Py)")),
         ]
         for c, card in enumerate(cards):
             grid.addWidget(card, row, c)

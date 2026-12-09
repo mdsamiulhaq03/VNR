@@ -133,9 +133,12 @@ class CountdownBadge(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(15, 15, 18, 225))
+        dark = theme.PALETTES["dark"]              # over the game: dark in either theme
+        bg = QColor(dark["PANEL"])
+        bg.setAlpha(225)
+        p.setBrush(bg)
         p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 14, 14)
-        p.setPen(QColor(theme.TEXT))
+        p.setPen(QColor(dark["TEXT"]))             # (theme.TEXT was dark-on-dark in light)
         f = p.font()
         f.setPointSizeF(13)
         f.setBold(True)
@@ -211,19 +214,16 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.queue.emotion_voices = lambda: self.cfg.settings.emotion_voices
         self.queue.emotion_on = lambda line: self.cfg.emotion_on(line.game, line.speaker)
         self.queue.vocalize = lambda: self.cfg.settings.vocalize
+        self.queue.shape_text = lambda: self.cfg.settings.shape_prosody
         self.queue.strength = lambda: self.cfg.settings.emotion_strength
         self.queue.quick_steps = self._quick_steps
         self.queue.on_done = lambda _line: self.bridge.line_done.emit()
-        self.queue.shape_text = lambda: self.cfg.settings.shape_prosody
-        self.queue.on_timing = lambda uid, stage, ms: perf.timing(
-            uid, stage, ms, queue=self.vs.queued, dropped=self.queue.dropped)
-        self.bridge.line_done.connect(self._schedule_advance)
         self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
         self.queue.fallback_mode = lambda: self.cfg.settings.vs_fallback
         self.queue.is_pinned = self._is_main_voice
-        self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
-        self.queue.fallback_mode = lambda: self.cfg.settings.vs_fallback
-        self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
+        self.queue.on_timing = lambda uid, stage, ms: perf.timing(
+            uid, stage, ms, queue=self.vs.queued, dropped=self.queue.dropped)
+        self.bridge.line_done.connect(self._schedule_advance)
         self._mood_demo: list = []                    # Cast → Moods: lines still to play
         self.bridge.line_done.connect(self._next_mood)
         self.bridge.moods_ready.connect(self._start_mood_demo)
@@ -2339,7 +2339,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             self.history.game_name = self.game or ""
             self.history._update_subtitle()
         if hasattr(self, "chars_page"):            # "Cross Realms · 35 characters"
-            n = len(chars)                        # (the same count as the grid's)
+            n = sum(1 for k in chars if k != NARRATOR)   # (as the stats and Games count)
             sub = self.chars_page.header.subtitle
             sub.setText(f"{self.game} · {n} character{'s' if n != 1 else ''}"
                         if self.game else "")

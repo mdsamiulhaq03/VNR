@@ -539,8 +539,8 @@ QLabel#kbd {{ font-size: {FS_XS}px; font-weight: 500; color: {TEXT};
               background: {ELEVATED}; border: 1px solid {BORDER}; border-bottom-width: 2px;
               border-radius: 5px; padding: 1px 6px; }}
 QLabel#badge, QLabel#pill {{ font-size: {FS_XS}px; font-weight: 500; color: {TEXT_2};
-                background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 10px;
-                padding: 1px 8px; max-height: 20px; }}
+                background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 8px;
+                padding: 1px 8px; min-height: 16px; max-height: 20px; }}
 QLabel#pill[tone="accent"] {{ color: {ACCENT}; background: {ACCENT_SOFT}; border-color: transparent; }}
 QLabel#badge[dim="true"] {{ color: {TEXT_3}; background: transparent; border: 1px dashed {BORDER_HOVER}; }}
 QListWidget#gameList {{ background: transparent; border: none; padding: 0; }}

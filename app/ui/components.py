@@ -163,6 +163,18 @@ def icon_button(icon: str, tip: str = "", slot=None, checkable: bool = False,
     return b
 
 
+def fit_bold(b: QPushButton, pad: int = 28) -> None:
+    """A checkable button whose label turns bold when checked (segments, chips): as wide
+    as its bold label, so "Characters" or "Automatic" are never cut when picked."""
+    from PySide6.QtGui import QFontMetrics
+    f = QFont(b.font())
+    f.setWeight(QFont.DemiBold)
+    w = QFontMetrics(f).horizontalAdvance(b.text()) + pad if b.text() else 0
+    if not b.icon().isNull():
+        w += b.iconSize().width() + (6 if b.text() else pad)
+    b.setMinimumWidth(w)
+
+
 class SegmentedControl(QWidget):
     """A row of mutually exclusive options (like a desktop segmented control)."""
     changed = Signal(object)
@@ -189,6 +201,7 @@ class SegmentedControl(QWidget):
             b.clicked.connect(lambda _=False, k=key: self.set_value(k, emit=True))
             lay.addWidget(b)
             self._btns[key] = b
+            fit_bold(b)
         self._value = None
         self.set_value(value if value is not None else options[0][0])
 
@@ -201,6 +214,7 @@ class SegmentedControl(QWidget):
         if b is not None and b.text() != text:
             b.setText(text)
             b.setAccessibleName(text)
+            fit_bold(b)
             self.updateGeometry()
 
     def set_value(self, key, emit: bool = False):
