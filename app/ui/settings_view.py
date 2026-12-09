@@ -902,6 +902,19 @@ class SettingsView(QWidget):
         self.cb_quick.setChecked(s.quick_start)
         self.cb_quick.toggled.connect(self._quick)
         vf.addRow("", self.cb_quick)
+        self.cb_fallback = QComboBox()
+        for key, text in (("sapi", "Use a Windows voice for that line, then switch back"),
+                          ("wait", "Keep waiting for VoiceStudio"),
+                          ("skip", "Say nothing for that line")):
+            self.cb_fallback.addItem(text, key)
+        self.cb_fallback.setCurrentIndex(max(0, self.cb_fallback.findData(s.vs_fallback)))
+        self.cb_fallback.currentIndexChanged.connect(
+            lambda _=0: self._value("vs_fallback", self.cb_fallback.currentData()))
+        self.cb_fallback.setToolTip("When VoiceStudio takes too long or stops answering "
+                                    "(two failures in a row), lines don't wait for it. It is "
+                                    "checked again every few seconds and used again as soon "
+                                    "as it answers; a late take is kept for next time.")
+        vf.addRow("If VoiceStudio is slow:", self.cb_fallback)
         self.cb_ahead = QCheckBox("Use quiet time to prepare voices and the next lines")
         self.cb_ahead.setToolTip("While you read, VoiceStudio makes the next few lines of the "
                                  "game's script and the main characters' voices (and the "

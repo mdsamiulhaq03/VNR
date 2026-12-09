@@ -20,6 +20,7 @@ from typing import Callable
 from . import applog, emotion, latency, voices
 from .text_clean import split_sentences
 from .tts.base import TTSCancelled, TTSEngine, TTSError
+from .tts.breaker import DOWN, Breaker
 from .tts.sapi_fallback import PREFIX as SAPI_PREFIX
 from .tts.sapi_fallback import pitch_for
 
@@ -41,6 +42,7 @@ class Line:
 
 Attempt = tuple[TTSEngine, str, dict]            # engine, voice id, synth options
 _ABANDONED = object()
+_LATE = object()          # a request missed its deadline (it keeps running in the background)
 
 # OmniVoice takes about the same time per request whatever the length (measured: "Yes."
 # 2.7 s, one sentence 3.0 s, four sentences 3.2 s at Best on an RTX 3060 Ti). So a line
@@ -129,6 +131,11 @@ class SpeechQueue:
         self.vocalize: Callable[[], bool] = lambda: True         # *moans* -> "Mmmh…"
         self.strength: Callable[[], str] = lambda: "normal"      # subtle / normal / strong
         self.on_done: Callable[[Line], None] = lambda line: None   # line fully played
+        # What to do when VoiceStudio is slow or down: "sapi" (a Windows voice for the line,
+        # then back when VoiceStudio is), "wait" (keep waiting) or "skip" (say nothing).
+        self.fallback_mode: Callable[[], str] = lambda: "sapi"
+        self.breaker = Breaker()
+        self.breaker.on_change = self._breaker_changed
         # first audio of a line handed to the player (playback has started)
         self.on_start: Callable[[Line], None] = lambda line: None
         # Steps for a line's FIRST sentence (e.g. 8 = fast) so the voice starts sooner;
@@ -308,10 +315,7 @@ class SpeechQueue:
                 steps = quick if c == 0 else None
                 how: list = []
                 text = _join(parts, idx)
-                audio = self._abandonable(
-                    lambda s=text, st=steps, h=how: self._synth_any(plan, s, speed, st, h,
-                                                                   act),
-                    gen, cancel=True)
+                audio = self._make(plan, text, speed, steps, how, act, gen)
                 if c == 0:
                     latency.mark("voice", how[0] if how else "")
                     if audio is not _ABANDONED and audio is not None:
@@ -374,6 +378,53 @@ class SpeechQueue:
             return profile_id
         return self.bank.variant(line.design, d.variant) or profile_id
 
+    def _breaker_changed(self, old: str, new: str) -> None:
+        applog.log("speech", f"VoiceStudio breaker: {old} -> {new}")
+        if new == DOWN:
+            self.on_status("VoiceStudio isn't answering: lines use "
+                           + ("a Windows voice" if self.fallback_mode() == "sapi"
+                              else "no voice") + " until it is back")
+        elif old == DOWN:
+            self.on_status("VoiceStudio is back")
+
+    def _make(self, plan: list[Attempt], text: str, speed: float, steps: int | None,
+              how: list, act: bool, gen: int):
+        """One request's audio, through the circuit breaker (app/tts/breaker.py): a
+        VoiceStudio that misses its deadline or fails twice in a row stops holding the
+        line up; a Windows voice speaks it (or nothing, per fallback_mode) until the
+        server answers again. Returns audio, None (nothing to play) or _ABANDONED."""
+        prim = [a for a in plan if a[0] is self.primary]
+        rest = [a for a in plan if a[0] is not self.primary]
+        mode = self.fallback_mode()
+        if not prim or mode == "wait":
+            return self._abandonable(
+                lambda: self._synth_any(plan, text, speed, steps, how, act), gen, cancel=True)
+        down = not self.breaker.allow(self.primary.available)
+        r = None
+        if not down:
+            deadline = self.breaker.deadline(len(text)) if mode == "sapi" and rest else None
+            r = self._abandonable(
+                lambda: self._synth_any(prim, text, speed, steps, how, act, report=False),
+                gen, cancel=True, deadline=deadline)
+            if r is _ABANDONED:
+                return r
+            if r is not _LATE and r is not None:
+                if how != ["ready"]:             # a cache hit says nothing of the server
+                    self.breaker.success()
+                return r
+            if gen != self._gen or self._stop:   # cancelled (a newer line), not a failure
+                return _ABANDONED
+            self.breaker.failure()
+            applog.warn("speech", "VoiceStudio " + ("missed its deadline" if r is _LATE
+                                                    else "failed") + f": {applog.short(text, 50)!r}")
+        if mode == "skip" or not rest:
+            return None
+        if gen != self._gen:
+            return _ABANDONED
+        if not down:
+            self.on_status("VoiceStudio is slow: using a Windows voice for this line")
+        return self._synth_any(rest, text, speed, steps, how, act)
+
     def _wait_played(self, line: Line, gen: int) -> None:
         """Tell on_done once the line has fully played (used for auto-advance)."""
         playing = getattr(self.player, "is_playing", lambda: False)
@@ -388,14 +439,17 @@ class SpeechQueue:
         except Exception:
             pass
 
-    def _abandonable(self, fn: Callable, gen: int, cancel: bool = False):
+    def _abandonable(self, fn: Callable, gen: int, cancel: bool = False,
+                     deadline: float | None = None):
         """Run fn in a helper thread; stop waiting as soon as a newer line arrives
         (the work itself finishes in the background, e.g. a voice still gets saved).
         cancel: requests fn makes that are still waiting for VoiceStudio once a newer
         line arrived are dropped instead of sent (a skipped line's speech would only
-        hold up the new line's)."""
+        hold up the new line's). deadline: seconds to wait at most; then _LATE is returned
+        and fn runs on; if it then succeeds, the breaker hears of it."""
         box: dict = {}
         done = threading.Event()
+        t_end = None if deadline is None else time.monotonic() + deadline
         when = getattr(self.primary, "cancel_when", None) if cancel else None
 
         def job():
@@ -412,12 +466,21 @@ class SpeechQueue:
                 self.on_status(f"Speech error: {e}")
             finally:
                 done.set()
+                if box.get("late") and box.get("r") is not None:
+                    self.breaker.success()      # it answered, just not in time
+                    applog.log("speech", "VoiceStudio answered late; the take is cached")
                 with self._cond:
                     self._cond.notify_all()
 
         threading.Thread(target=job, daemon=True).start()
         with self._cond:
             while not done.is_set() and gen == self._gen and not self._stop:
+                if t_end is not None and time.monotonic() >= t_end:
+                    box["late"] = True
+                    if done.is_set():             # finished this very moment
+                        box["late"] = False
+                        break
+                    return _LATE
                 self._cond.wait(0.2)
         if not done.is_set() or gen != self._gen:
             return _ABANDONED
@@ -448,6 +511,8 @@ class SpeechQueue:
         avail = getattr(self.primary, "available_nowait", None) or self.primary.available
         if not avail():
             return
+        if not self.breaker.accepting_prefetch():
+            return                                   # VoiceStudio is down: no guesses
         if self._pf_live >= self.MAX_PREFETCH and tier != "line":
             return                                   # skipping: guesses pile up
         override = (line.char or {}).get("voice_override") or ""
@@ -550,7 +615,7 @@ class SpeechQueue:
 
     def _synth_any(self, plan: list[Attempt], text: str, speed: float,
                    steps: int | None = None, how: list | None = None,
-                   act: bool = True) -> bytes | None:
+                   act: bool = True, report: bool = True) -> bytes | None:
         last_err = None
         for i, (engine, voice, opts) in enumerate(plan):
             if engine is self.primary and not engine.available():
@@ -566,8 +631,9 @@ class SpeechQueue:
                 raise                            # not a failure: don't try a Windows voice
             except TTSError as e:
                 last_err = str(e)
-        self.on_status(f"TTS error: {last_err}")
-        applog.error("speech", f"no voice for {applog.short(text, 50)!r}: {last_err}")
+        if report:
+            self.on_status(f"TTS error: {last_err}")
+            applog.error("speech", f"no voice for {applog.short(text, 50)!r}: {last_err}")
         return None
 
     @staticmethod

@@ -218,6 +218,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             uid, stage, ms, queue=self.vs.queued, dropped=self.queue.dropped)
         self.bridge.line_done.connect(self._schedule_advance)
         self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
+        self.queue.fallback_mode = lambda: self.cfg.settings.vs_fallback
+        self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
         self._mood_demo: list = []                    # Cast → Moods: lines still to play
         self.bridge.line_done.connect(self._next_mood)
         self.bridge.moods_ready.connect(self._start_mood_demo)
