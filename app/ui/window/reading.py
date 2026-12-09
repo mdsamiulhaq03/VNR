@@ -275,6 +275,7 @@ class ReadingMixin:
         self._advance_token += 1
         self._line_source, self._line_fixed = "hook", False
         lid = script_id(line_id)
+        self._depth_tuner().arrived(text)            # was the last guess for this line right?
         self._heard_ctx = {"lid": lid, "seen": bool(extra.get("seen"))}
         self.playlog.mark_seen(self.game, lid)
         gi = self.cfg.settings.games.get(self.game)
@@ -285,7 +286,8 @@ class ReadingMixin:
         if not (self.skip.skipping and self.cfg.settings.quiet_skip):
             self._prefetch_next(lid, extra)  # skipping: no guesses about the next line
 
-    AHEAD = 3              # script lines made ahead with "prepare ahead" on
+    AHEAD = 3              # script lines made ahead with "prepare ahead" on (the base:
+    #                        see app/prefetch_depth.py for how far it goes either way)
 
     def _prefetch_next(self, lid: str, extra: dict | None = None):
         """Make the script's next lines while this one plays, so they're ready when the
@@ -293,7 +295,15 @@ class ReadingMixin:
         in the background (after the line being read), the ones after it in quiet time,
         and a new line drops whatever of the old guess wasn't sent yet."""
         whole = self.cfg.settings.prepare_ahead
-        lines = self._ahead_lines(lid, extra or {}, self.AHEAD if whole else 1)
+        tuner = self._depth_tuner()
+        depth = tuner.depth()
+        if depth != getattr(self, "_last_depth", depth):
+            applog.log("speech", f"look-ahead depth {depth} (guesses right "
+                                 f"{'?' if tuner.rate is None else f'{tuner.rate:.0%}'})")
+        self._last_depth = depth
+        nxt = (extra or {}).get("next") or []
+        tuner.guessed(nxt[0].get("what", "") if nxt else "")   # only the hook's own guess
+        lines = self._ahead_lines(lid, extra or {}, depth if whole else 1)
         if lines is None:
             return
         self._ahead_token += 1
@@ -316,6 +326,14 @@ class ReadingMixin:
                                 stale=lambda t=tok: t != self._ahead_token)
             applog.log("speech", f"ahead +{i + 1} ({'next line' if i == 0 else 'quiet time'})"
                                  f": {line.speaker} | {applog.short(line.text, 60)!r}")
+
+    def _depth_tuner(self):
+        t = getattr(self, "_tuner", None)
+        if t is None or getattr(self, "_tuner_game", None) != self.game:
+            from ...prefetch_depth import DepthTuner
+            t = self._tuner = DepthTuner()
+            self._tuner_game = self.game
+        return t
 
     def _ahead_lines(self, lid: str, extra: dict, n: int) -> list | None:
         """The next n lines as Lines (None for one that can't be made yet), or None when

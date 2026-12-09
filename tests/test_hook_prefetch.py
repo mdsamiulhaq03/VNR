@@ -207,3 +207,29 @@ def test_the_games_list_wins_and_odd_names_are_skipped(win, monkeypatch):
     finally:
         win.ocr._running = False
         win._matcher = None
+
+
+def test_look_ahead_depth_follows_how_often_the_guess_is_right(win, monkeypatch):
+    """The first line of the hook's `next` list is the guess; straight reading deepens
+    the look-ahead, a run of wrong guesses makes it shallow."""
+    asked = []
+    monkeypatch.setattr(win, "_ahead_lines",
+                        lambda lid, extra, n: asked.append(n) or [])
+    monkeypatch.setattr(win, "_speak", lambda n, t, h="", shown="": None)
+    win.cfg.settings.prepare_ahead = True
+    win.cfg.character(win.game, "Mila")
+    win.cfg.settings.read_names = False
+    win.ocr._running = True
+    try:
+        def line(i, nxt_text):
+            win._on_hook_line("Mila", f"Line {i}.", f"game/s.rpy:{i}",
+                              {"how": "screen", "next": [
+                                  {"who": "Mila", "what": nxt_text, "id": f"s.rpy:{i + 1}"}]})
+        for i in range(12):                       # every guess right
+            line(i, f"Line {i + 1}.")
+        assert asked[-1] == 5
+        for i in range(100, 130):                 # every guess wrong
+            line(i, "Never happens.")
+        assert asked[-1] == 1
+    finally:
+        win.ocr._running = False

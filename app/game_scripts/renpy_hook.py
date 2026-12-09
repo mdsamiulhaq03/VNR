@@ -165,7 +165,7 @@ init 999 python:
 
     _vnr_stop = ("Menu", "If", "While", "Call", "Return")
 
-    def _vnr_ahead(n=3):
+    def _vnr_ahead(n=5):
         """The next few lines of dialogue the script will reach from the current one
         (up to a menu, a condition or a call, where the way on isn't known yet). Read
         from the running game, so it works when only compiled scripts ship."""
