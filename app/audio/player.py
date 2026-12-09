@@ -47,6 +47,9 @@ class Player:
         self._tags: deque = deque()    # one tag per queued chunk (e.g. which sentence)
         self._cur_tag = None
         self.effect = None             # optional fn(samples, sr) -> samples (radio / phone)
+        self.fade_ms = 25              # stop() lets the sound die away this long (0 = cut)
+        self._tail: np.ndarray | None = None    # the fade-out still to play after a stop()
+        self._tail_pos = 0
 
     # ---- public API ----
     def enqueue_bytes(self, audio: bytes, tag=None, effect=None) -> None:
@@ -98,8 +101,12 @@ class Player:
         self.stop()
         self.enqueue_bytes(audio)
 
-    def stop(self) -> None:
+    def stop(self, fade: bool = True) -> None:
+        """Drop everything queued. What is playing at this moment fades out over fade_ms
+        instead of being cut (a cut is a click); a new line queued meanwhile starts after
+        the fade. Nothing fades when paused, idle, or with fade=False."""
         with self._lock:
+            self._tail, self._tail_pos = (self._make_tail() if fade else None), 0
             self._chunks.clear()
             self._tags.clear()
             self._cur = None
@@ -108,6 +115,17 @@ class Player:
             self._fresh = False
             self._idle.set()
 
+    def _make_tail(self) -> np.ndarray | None:
+        """The next few ms of the chunk now playing, ramped down to silence (lock held)."""
+        if self.paused or self._cur is None or not self._sr or self.fade_ms <= 0:
+            return None
+        n = min(int(self._sr * self.fade_ms / 1000), len(self._cur) - self._pos)
+        if n <= 1:
+            return None
+        seg = self._cur[self._pos:self._pos + n].copy()
+        seg *= np.linspace(1.0, 0.0, n, dtype=np.float32)
+        return seg
+
     def is_playing(self) -> bool:
         return not self._idle.is_set()
 
@@ -115,7 +133,7 @@ class Player:
         return self._idle.wait(timeout)
 
     def close(self) -> None:
-        self.stop()
+        self.stop(fade=False)
         with self._stream_lock:
             s, self._stream = self._stream, None
         if s is not None:
@@ -171,7 +189,15 @@ class Player:
         filled = 0
         vol = self.volume
         with self._lock:
-            while filled < frames:
+            tail_n = 0
+            if self._tail is not None:               # a stop() is fading out: play that first
+                tail_n = min(frames, len(self._tail) - self._tail_pos)
+                out[:tail_n] = self._tail[self._tail_pos:self._tail_pos + tail_n] * vol
+                filled = tail_n
+                self._tail_pos += tail_n
+                if self._tail_pos >= len(self._tail):
+                    self._tail = None
+            while filled < frames and self._tail is None:
                 if self._cur is None:
                     if not self._chunks:
                         break
@@ -188,7 +214,8 @@ class Player:
                 out[filled:] = 0
             if self._cur is None and not self._chunks:
                 self._idle.set()
-            started, self._fresh = self._fresh and filled > 0, self._fresh and filled == 0
+            real = filled - tail_n                  # (the fade-out is not "first audio")
+            started, self._fresh = self._fresh and real > 0, self._fresh and real == 0
         if started:
             try:
                 self.on_start()
