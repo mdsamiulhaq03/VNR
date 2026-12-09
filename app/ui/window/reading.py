@@ -522,6 +522,14 @@ class ReadingMixin:
             except Exception as e:
                 applog.error("app", f"voice prep: couldn't read the cast: {e}")
                 return
+            try:                         # who the story calls she / he (app/pronouns.py)
+                from ... import pronouns
+                names = set(self.cfg.characters(game)) | {
+                    script.speaker(t) for t in script.chars if script.speaker(t)}
+                self._pronoun_guess = (game, pronouns.guess(
+                    [(ln.text, not ln.tag) for ln in script.lines], list(names)))
+            except Exception as e:       # a guess never stops voice prep
+                applog.warn("app", f"voice prep: pronoun scan failed: {e}")
             try:
                 self.bridge.prep_plan.emit(game, found)
             except RuntimeError:
@@ -531,6 +539,9 @@ class ReadingMixin:
     def _on_prep_plan(self, game: str, found: list):
         if game != self.game or not self.cfg.settings.prepare_ahead:
             return
+        pg = getattr(self, "_pronoun_guess", ("", {}))
+        if pg[0] == game and pg[1]:
+            self._apply_pronoun_genders(game, pg[1])
         known = set(self.cfg.characters(game))
         try:
             seen = set(self.playlog.game(game).get("seen") or [])
@@ -648,6 +659,40 @@ class ReadingMixin:
         applog.log("app", f"voice prep: speaking soon -> "
                           f"{', '.join(n for n, _ in todo[:4])}{'…' if len(todo) > 4 else ''}")
         self.prep.start(jobs, game)
+
+    def _apply_pronoun_genders(self, game: str, guesses: dict) -> list[str]:
+        """Characters whose gender was only guessed from their name (never set by hand)
+        take the gender the story gives them. Their voice follows only when it isn't made
+        yet (or already fits): a made clone is never swapped behind the player's back."""
+        from ... import presets as presets_mod
+        from ... import voices
+        chars = self.cfg.characters(game)
+        done: list[str] = []
+        for name, g in guesses.items():
+            rec = chars.get(name)
+            if (rec is None or name == NARRATOR or rec.get("gender_auto") is False
+                    or rec.get("voice_override") or rec.get("gender") == g):
+                continue
+            changes: dict = {"gender": g}                  # still "guessed": gender_auto stays
+            cur = presets_mod.by_id(self.cfg.settings.presets).get(rec.get("preset") or "")
+            if (cur.get("gender") if cur else rec.get("gender")) != g:
+                if rec.get("preset_auto") is False or self.bank.cached(
+                        self.cfg.design(game, name)):
+                    applog.log("app", f"pronouns: {name} reads as {g} but their voice is "
+                                      "chosen or made: left as it is")
+                    continue
+                others = {k: v for k, v in chars.items() if k != name}
+                pid = voices.pick_preset(g, others, self.cfg.game_presets(game),
+                                         rec.get("role", ""))
+                changes["preset"] = pid
+                if not pid:
+                    changes.update(voices.custom_design(name, g, others))
+            self.cfg.update_character(game, name, **changes)
+            done.append(name)
+            applog.log("app", f"pronouns: {name} is {g} (the story says so)")
+        if done:
+            self._reload_cast()
+        return done
 
     def _in_main_cast(self, name: str) -> bool:
         """In the main cast: added by the user, or (unless taken out) 20+ script lines."""
