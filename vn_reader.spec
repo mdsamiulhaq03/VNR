@@ -1,4 +1,5 @@
-# PyInstaller spec: builds a single-file "VN Reader.exe".  Run build_exe.bat.
+# PyInstaller spec: a single-file "VN Reader.exe" (build_exe.bat), or with VNR_ONEDIR=1
+# a folder build for the installer (build_installer.bat).
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 datas, binaries, hiddenimports = [], [], []
@@ -46,15 +47,32 @@ a = Analysis(
     noarchive=False,
 )
 pyz = PYZ(a.pure)
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    [],
-    name="VN Reader",
-    icon="assets/vnr.ico",
-    console=False,
-    upx=False,
-    runtime_tmpdir=None,
-)
+
+import os
+if os.environ.get("VNR_ONEDIR"):
+    # Folder build (build_installer.bat): starts faster than the single file (nothing is
+    # unpacked to a temp folder on each launch) and is what the Inno Setup installer wraps.
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="VN Reader",
+        icon="assets/vnr.ico",
+        console=False,
+        upx=False,
+    )
+    coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="VN Reader")
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        [],
+        name="VN Reader",
+        icon="assets/vnr.ico",
+        console=False,
+        upx=False,
+        runtime_tmpdir=None,
+    )
