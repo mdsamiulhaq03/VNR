@@ -1,4 +1,13 @@
+import atexit
 import os
+import shutil
+import tempfile as _tempfile
+
+# Every test process (each xdist worker too) gets its own %APPDATA%, so tests never read
+# or write the real VNReader folder and parallel workers never share files.
+_APPDATA = _tempfile.mkdtemp(prefix="vnr_appdata_")
+os.environ["APPDATA"] = _APPDATA
+atexit.register(shutil.rmtree, _APPDATA, ignore_errors=True)
 
 # Test windows listen for the game hook on a free port of their own, so a real game
 # running on this PC (sending to the normal port) can't reach them.
@@ -66,3 +75,14 @@ def win(app):
     from PySide6.QtCore import QCoreApplication, QEvent
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)   # really delete now
     app.processEvents()
+
+
+def pytest_collection_modifyitems(items):
+    """Tests that build a Qt window are 'slow'; everything else is 'fast', unless the
+    test already carries its own marker (gpu, integration)."""
+    own = {"gpu", "integration", "slow", "fast"}
+    for item in items:
+        if own & {m.name for m in item.iter_markers()}:
+            continue
+        uses_qt = {"win", "app"} & set(getattr(item, "fixturenames", ()))
+        item.add_marker(pytest.mark.slow if uses_qt else pytest.mark.fast)

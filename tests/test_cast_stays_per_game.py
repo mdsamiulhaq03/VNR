@@ -30,4 +30,6 @@ def test_switching_games_keeps_each_cast_its_own(win, app, monkeypatch):
     win._refresh_games_view()
     app.processEvents()
     assert set(cfg.characters("The Nature of Magic")) <= {NARRATOR}
-    assert set(names) <= set(cfg.characters("Eden"))
+    # A group speaker is read by the narrator and never becomes a character (d301f6f).
+    assert set(names[:3]) <= set(cfg.characters("Eden"))
+    assert names[3] not in cfg.characters("Eden")
