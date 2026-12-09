@@ -439,6 +439,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.fixups = FixupsView(self.cfg, lambda: self.game,
                                  lambda: self.lbl_text.selectedText())
         self.fixups.speak = lambda text: self._speak(NARRATOR, text)   # "Hear it"
+        self.fixups.learned_undo = self._unlearn
         # Cast page: Characters | Fix-ups (word fixes are about how the cast is read)
         fix_row = ToolRow()
         self.fixups.install_toolbar(fix_row)
@@ -3271,7 +3272,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.transcript.set_mood(speaker, text, shown)
         if replay:
             self._speak(speaker, text)
-        self._toast(f"Mood for this line: {shown or 'automatic'}",
+        learned = self._learn_mood(voice, text, mood) if replay and mood is not None else ""
+        self._toast(learned or f"Mood for this line: {shown or 'automatic'}",
                     action=("Undo", lambda: self._set_mood_fix(speaker, text, old, False)))
 
     def _unbookmark(self, mark: dict):
@@ -3311,7 +3313,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
                         lambda n=n: self._reassign_line(speaker, text, n))
         m.exec(self.cursor().pos())
 
-    def _reassign_line(self, old: str, text: str, new: str):
+    def _reassign_line(self, old: str, text: str, new: str, learn: bool = True):
         chars = self.cfg.characters(self.game)
         if old in chars:
             chars[old]["lines"] = max(0, int(chars[old].get("lines", 0)) - 1)
@@ -3322,8 +3324,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.history.rename_speaker(text, old, new)
         self._reload_cast()
         self._speak(new, text)
-        self._toast(f"Now {('the narrator' if new == NARRATOR else new)}'s line",
-                    action=("Undo", lambda: self._reassign_line(new, text, old)))
+        learned = self._learn_speaker(old, new) if learn else ""
+        self._toast(learned or f"Now {('the narrator' if new == NARRATOR else new)}'s line",
+                    action=("Undo", lambda: self._reassign_line(new, text, old, learn=False)))
 
     # ===================================================== command palette
     # Pages and the tabs inside them: (title, icon, shortcut, content attribute)

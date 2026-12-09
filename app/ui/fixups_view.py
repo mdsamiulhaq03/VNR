@@ -136,6 +136,17 @@ class FixupsView(QWidget):
         self.sug_flow = FlowLayout(sbox, spacing=6)
         sl.addWidget(sbox, 1)
         tl.addWidget(self.sug_row)
+        # Habits learned from the player's corrections (app/corrections.py), each undoable.
+        self.learn_row = QWidget()
+        self.learn_row.setObjectName("transparent")
+        ll = QHBoxLayout(self.learn_row)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(label("Learned from your corrections:", "footnote"))
+        lbox = QWidget()
+        lbox.setObjectName("transparent")
+        self.learn_flow = FlowLayout(lbox, spacing=6)
+        ll.addWidget(lbox, 1)
+        tl.addWidget(self.learn_row)
         split.addWidget(top)
 
         # ---- game words: never auto-corrected (made-up names, places, slang)
@@ -186,6 +197,27 @@ class FixupsView(QWidget):
         split.addWidget(bottom)
         split.setSizes([440, 240])
         self.reload()
+
+    # the window sets this: undo one learned rule (by its id)
+    learned_undo = staticmethod(lambda rule_id: None)
+
+    def reload_learned(self):
+        from ..corrections import Corrections
+        self.learn_flow.clear()
+        rules = Corrections(self.cfg.game_info(self.game_getter())).rules() \
+            if self.game_getter() else []
+        for r in rules:
+            c = chip(Corrections.describe(r), removable=True,
+                     tip="Learned after you made this correction again and again. "
+                         "Remove it: it is not learned again for this game.",
+                     slot=lambda _=False, rid=r["id"]: self._undo_learned(rid))
+            c.setAccessibleName(f"Undo learned: {Corrections.describe(r)}")
+            self.learn_flow.addWidget(c)
+        self.learn_row.setVisible(bool(rules))
+
+    def _undo_learned(self, rule_id: str):
+        self.learned_undo(rule_id)
+        self.reload_learned()
 
     def install_toolbar(self, header):
         # (No "Add rule" here: the row under the table is where a rule is typed, and the
@@ -261,6 +293,7 @@ class FixupsView(QWidget):
         self._validate()
         self._reload_suggestions()
         self._update_test()
+        self.reload_learned()
 
     def _update_empty(self):
         self.stack.setCurrentWidget(self.table if self.table.rowCount() else self.empty)

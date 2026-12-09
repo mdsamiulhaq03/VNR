@@ -1072,7 +1072,64 @@ class ReadingMixin:
     def _mood_fix(self, name: str, text: str) -> str | None:
         """The mood the player chose for this exact line ("Wrong mood…"), or None."""
         fixes = self.cfg.settings.games.get(self.game, {}).get("mood_fixes")
-        return fixes.get(self._mood_key(name, text)) if fixes else None
+        exact = fixes.get(self._mood_key(name, text)) if fixes else None
+        if exact is not None:
+            return exact
+        learned = self._corrections().mood_rules(name)     # habits learned from corrections
+        if learned:
+            detected = emotion.parse(text).mood
+            if detected in learned:
+                return learned[detected]
+        return None
+
+    # ---- learning from the player's corrections (app/corrections.py) ----
+    def _corrections(self):
+        from ...corrections import Corrections
+        return Corrections(self.cfg.game_info(self.game))
+
+    def _learn_speaker(self, old: str, new: str) -> str:
+        """The player moved a line from old to new. Returns a message when that was the
+        correction that made a rule (the name is now an alias of the character)."""
+        rule = self._corrections().record_speaker(old, new)
+        if rule is None:
+            return ""
+        rec = self.cfg.characters(self.game).get(new)
+        if rec is not None:
+            aliases = rec.setdefault("aliases", [])
+            if old.lower() not in (a.lower() for a in aliases):
+                aliases.append(old)
+        self.cfg.save()
+        applog.log("app", f"learned from corrections: {self._corrections().describe(rule)}")
+        self._after_learned()
+        return f"Learned: {self._corrections().describe(rule)} from now on"
+
+    def _learn_mood(self, speaker: str, text: str, chosen: str) -> str:
+        detected = emotion.parse(text).mood
+        rule = self._corrections().record_mood(speaker, detected, chosen)
+        if rule is None:
+            return ""
+        self.cfg.save()
+        applog.log("app", f"learned from corrections: {self._corrections().describe(rule)}")
+        self._after_learned()
+        return f"Learned: {self._corrections().describe(rule)} from now on"
+
+    def _unlearn(self, rule_id: str):
+        """Undo a learned rule (Fix-ups > Learned from your corrections, or the toast)."""
+        rule = self._corrections().remove(rule_id)
+        if rule is None:
+            return
+        if rule["kind"] == "speaker":
+            rec = self.cfg.characters(self.game).get(rule["b"])
+            if rec and rec.get("aliases"):
+                rec["aliases"] = [a for a in rec["aliases"] if a.lower() != rule["a"].lower()]
+        self.cfg.save()
+        self._after_learned()
+
+    def _after_learned(self):
+        if hasattr(self, "fixups"):
+            self.fixups.reload_learned()
+        if hasattr(self, "_reload_cast"):
+            self._reload_cast()
 
     def _make_line(self, name: str, text: str, mood_hint: str = "") -> Line:
         if self.cfg.is_group(self.game, name):    # History replay of "Everybody": narrator
