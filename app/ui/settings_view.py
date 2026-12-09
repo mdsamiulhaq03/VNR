@@ -1073,6 +1073,25 @@ class SettingsView(QWidget):
         crow.addWidget(bc)
         crow.addStretch(1)
         df.addRow("Audio cache:", crow)
+        self.sp_disk = QSpinBox(minimum=0, maximum=20480, singleStep=256,
+                                value=int(getattr(s, "disk_cache_mb", 1024)), suffix=" MB")
+        self.sp_disk.setSpecialValueText("Off")
+        self.sp_disk.setToolTip("Voice takes saved on disk, so a line you have heard before "
+                                "plays instantly next time, even after a restart. The "
+                                "least recently used go first; the main cast's last. "
+                                "0 = off.")
+        self.sp_disk.valueChanged.connect(self._disk_mb)
+        drow2 = QHBoxLayout()
+        drow2.addWidget(self.sp_disk)
+        self.lbl_disk = QLabel("")
+        self.lbl_disk.setObjectName("muted")
+        drow2.addWidget(self.lbl_disk)
+        bdc = QPushButton("Clear")
+        bdc.setToolTip("Delete the saved takes (they're made again when needed)")
+        bdc.clicked.connect(self._disk_clear)
+        drow2.addWidget(bdc)
+        drow2.addStretch(1)
+        df.addRow("Saved takes:", drow2)
         drow = QHBoxLayout()
         bd = QPushButton("Run check")
         bd.setToolTip("VoiceStudio, OCR, the speech queue and how responsive the window "
@@ -1517,6 +1536,9 @@ class SettingsView(QWidget):
     cache_info = staticmethod(lambda: (0, 0))          # (bytes, entries) in the cache
     cache_clear = staticmethod(lambda: None)
     cache_budget = staticmethod(lambda mb: None)
+    disk_cache_limit = staticmethod(lambda mb: None)
+    disk_cache_info = staticmethod(lambda: (0, 0))     # (bytes, takes) saved on disk
+    disk_cache_clear = staticmethod(lambda: None)
     diagnostics = staticmethod(lambda: "")
     save_report = staticmethod(lambda path: None)      # writes the report in the background
     restart = staticmethod(lambda: None)
@@ -1534,6 +1556,20 @@ class SettingsView(QWidget):
     def _cache_clear(self):
         self.cache_clear()
         self.refresh_cache_label()
+
+    def refresh_disk_label(self):
+        used, n = self.disk_cache_info()
+        self.lbl_disk.setText(f"{used / 1e6:.0f} MB used, {n} take{'s' if n != 1 else ''}")
+
+    def _disk_mb(self, v: int):
+        self.cfg.settings.disk_cache_mb = int(v)
+        self.cfg.save_soon()
+        self.disk_cache_limit(int(v))
+        self.refresh_disk_label()
+
+    def _disk_clear(self):
+        self.disk_cache_clear()
+        self.refresh_disk_label()
 
     def _diagnose(self):
         self.lbl_diag.setText(self.diagnostics() or "Nothing to report")

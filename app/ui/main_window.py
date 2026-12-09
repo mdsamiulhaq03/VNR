@@ -219,6 +219,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.bridge.line_done.connect(self._schedule_advance)
         self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
         self.queue.fallback_mode = lambda: self.cfg.settings.vs_fallback
+        self.queue.is_pinned = self._is_main_voice
+        self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
+        self.queue.fallback_mode = lambda: self.cfg.settings.vs_fallback
         self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
         self._mood_demo: list = []                    # Cast → Moods: lines still to play
         self.bridge.line_done.connect(self._next_mood)
@@ -482,7 +485,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         sv.save_report = self._save_report
         sv.restart = self._restart
         self.queue.cache_budget = int(self.cfg.settings.audio_cache_mb or 24) * 1024 * 1024
+        disk_root = Path(self.cfg.path).parent / "audiocache"
+        self.queue.set_disk_limit(int(self.cfg.settings.disk_cache_mb), disk_root)
+        sv.disk_cache_limit = lambda mb: self.queue.set_disk_limit(mb, disk_root)
+        sv.disk_cache_info = lambda: self.queue.disk.info() if self.queue.disk else (0, 0)
+        sv.disk_cache_clear = lambda: self.queue.disk and self.queue.disk.clear()
         sv.refresh_cache_label()
+        sv.refresh_disk_label()
         self.settings_view.ocr_options_changed.connect(self._apply_ocr_options)
         self.settings_view.hotkeys_changed.connect(self._apply_hotkeys)
         self.settings_view.voicestudio_changed.connect(self._vs_changed)

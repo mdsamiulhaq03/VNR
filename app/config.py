@@ -114,6 +114,7 @@ class Settings:
     new_character_popup: bool = True      # a card over the game when someone new speaks
     auto_portrait: bool = False           # no portrait yet + one face on screen: use it
     skip_short: int = 0                   # don't read lines shorter than this (0 = all)
+    disk_cache_mb: int = 1024             # voice takes kept on disk between sessions (0 = off)
     audio_cache_mb: int = 24              # voice audio kept in memory (replays, ahead)
     # Bookmarked lines (History > Quotes): {"game", "speaker", "text", "t", "note"}
     bookmarks: list[dict] = field(default_factory=list)

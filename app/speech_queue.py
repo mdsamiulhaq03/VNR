@@ -19,6 +19,7 @@ from typing import Callable
 
 from . import applog, emotion, latency, voices
 from .text_clean import split_sentences
+from .audio_cache import DiskCache
 from .tts.base import TTSCancelled, TTSEngine, TTSError
 from .tts.breaker import DOWN, Breaker
 from .tts.sapi_fallback import PREFIX as SAPI_PREFIX
@@ -134,6 +135,10 @@ class SpeechQueue:
         # What to do when VoiceStudio is slow or down: "sapi" (a Windows voice for the line,
         # then back when VoiceStudio is), "wait" (keep waiting) or "skip" (say nothing).
         self.fallback_mode: Callable[[], str] = lambda: "sapi"
+        # takes kept on disk between sessions (app/audio_cache.py); None = off
+        self.disk: DiskCache | None = None
+        # is this clone id a main-cast voice? Their takes are the last to leave the disk
+        self.is_pinned: Callable[[str], bool] = lambda voice: False
         self.breaker = Breaker()
         self.breaker.on_change = self._breaker_changed
         # first audio of a line handed to the player (playback has started)
@@ -660,6 +665,33 @@ class SpeechQueue:
                 return audio
         return engine.synth(text, voice, speed, **opts)
 
+    def _disk_get(self, engine: TTSEngine, key: tuple) -> bytes | None:
+        if self.disk is None or engine is not self.primary:
+            return None                          # (a Windows voice is instant anyway)
+        try:
+            return self.disk.get(key)
+        except Exception as e:                   # the disk never stops a line
+            applog.warn("speech", f"saved takes unavailable: {e}")
+            return None
+
+    def _disk_put(self, engine: TTSEngine, key: tuple, audio: bytes, voice: str) -> None:
+        if self.disk is None or engine is not self.primary:
+            return
+        try:
+            self.disk.put(key, audio, pin=bool(self.is_pinned(voice)))
+        except Exception as e:
+            applog.warn("speech", f"couldn't save a take: {e}")
+
+    def set_disk_limit(self, mb: int, root=None) -> None:
+        """Saved takes: size limit in MB (0 = off). root: folder, on first use."""
+        if mb <= 0:
+            self.disk = None
+        elif self.disk is None:
+            if root is not None:
+                self.disk = DiskCache(root, mb)
+        else:
+            self.disk.set_limit(mb)
+
     def _synth(self, engine: TTSEngine, voice: str, opts: dict, text: str,
                speed: float, how: list | None = None) -> bytes:
         """how (optional) gets "ready" / "waited for prefetch" / "made now"."""
@@ -704,7 +736,15 @@ class SpeechQueue:
                 if key not in self._cache and self._inflight.get(key) is busy:
                     self._inflight.pop(key, None)    # it hung: make it ourselves
         try:
-            audio = self._engine_synth(engine, text, voice, speed, opts)
+            audio = self._disk_get(engine, key)
+            if audio is not None:
+                if how:
+                    how[-1] = "ready"           # not the server's doing (the breaker)
+                self.stats["disk_hit"] += 1
+                applog.log("speech", f"from disk: {applog.short(text, 50)!r}")
+            else:
+                audio = self._engine_synth(engine, text, voice, speed, opts)
+                self._disk_put(engine, key, audio, voice)
             with self._cache_lock:
                 old = self._cache.pop(key, None)
                 self._cache_bytes -= len(old) if old else 0

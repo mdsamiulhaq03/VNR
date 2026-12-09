@@ -546,6 +546,18 @@ class ReadingMixin:
         self._prep_started = None
         self.prep.start(self._prep_jobs(game, found, {}), game)
 
+    def _is_main_voice(self, voice: str) -> bool:
+        """Is this clone id the voice of a main-cast character (whose saved takes are
+        kept longest, see app/audio_cache.py)?"""
+        game, found = getattr(self, "_prep_found", ("", []))
+        if not voice or game != self.game:
+            return False
+        try:
+            return any(self.bank.cached(self.cfg.design(game, p.name)) == voice
+                       for p in found)
+        except Exception:
+            return False
+
     PREP_EVERY = 8         # lines between looks at who speaks soon (voice prep order)
 
     def _prep_jobs(self, game: str, found: list, ahead: dict) -> list:
