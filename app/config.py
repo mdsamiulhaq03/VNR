@@ -107,6 +107,7 @@ class Settings:
 
     read_names: bool = False              # speak "Sayori." before her line
     auto_advance: bool = False            # go to the next line when reading is done
+    advance_via_hook: bool = True         # a hooked game is moved on by the hook, not a keypress
     advance_key: str = "enter"            # "enter" | "space" | "click" | "ctrl"
     advance_delay: float = 0.8            # seconds to wait after the voice finishes
     skip_threshold_ms: int = 700          # lines faster than this: the player is skipping

@@ -2610,9 +2610,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         QTimer.singleShot(int(max(0.0, s.advance_delay) * 1000),
                           lambda: token == self._advance_token and self._advance())
 
-    def _advance(self):
+    def _advance(self, hook: bool = True):
         s = self.cfg.settings
         if not (s.auto_advance and self.ocr.running) or self.player.paused:
+            return
+        if hook and self._advance_by_hook():
             return
         hwnd = self._resolve_hwnd()
         if not hwnd:                         # whole-screen mode: use the active window

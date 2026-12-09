@@ -5,6 +5,7 @@ through self."""
 from __future__ import annotations
 
 import threading
+from PySide6.QtCore import QTimer
 import time
 from ... import applog, emotion, latency, name_colour, perf, text_fixes, winapi
 from ...game_scripts.renpy_script import Learned, script_id
@@ -118,6 +119,7 @@ class ReadingMixin:
         ocr_text = text
         name, text, m = self._script_fix(name, text)
         name = self._colour_fix(name, info, m)
+        self._advance_cmd = None             # (an OCR line: moved on by key, not by the hook)
         self._line_source = "script" if m else "ocr"
         self._line_fixed = bool(m) and text != ocr_text
         if m:
@@ -322,6 +324,7 @@ class ReadingMixin:
         self._line_source, self._line_fixed = "hook", False
         lid = script_id(line_id)
         self._depth_tuner().arrived(text)            # was the last guess for this line right?
+        self._advance_cmd = (int(extra.get("cmd") or 0), line_id)   # to move the game on
         rolled = bool(extra.get("rollback"))          # the player went back to this line
         self._heard_ctx = {"lid": lid, "seen": bool(extra.get("seen")), "rollback": rolled}
         if not rolled:
@@ -559,6 +562,23 @@ class ReadingMixin:
                        for p in found)
         except Exception:
             return False
+
+    ADVANCE_FALLBACK_MS = 1500     # the game didn't move on after a hook request: press a key
+
+    def _advance_by_hook(self) -> bool:
+        """Auto-advance from inside the game (Ren'Py hook): True when it was asked to
+        move on. The key press follows if the game is still on this line a moment later
+        (an older hook, a custom screen that ignores the request)."""
+        cmd = getattr(self, "_advance_cmd", None)
+        if not (cmd and self.cfg.settings.advance_via_hook):
+            return False
+        port, lid = cmd
+        if not self.hook.send_dismiss(port, lid):
+            return False
+        token = self._advance_token
+        QTimer.singleShot(self.ADVANCE_FALLBACK_MS,
+                          lambda: token == self._advance_token and self._advance(hook=False))
+        return True
 
     PREP_EVERY = 8         # lines between looks at who speaks soon (voice prep order)
 

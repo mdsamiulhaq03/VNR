@@ -12,7 +12,7 @@ from pathlib import Path
 from .detect import game_root
 
 PORT = 47811
-VERSION = 7     # 7: v, sid, seq on every packet; seen, rollback on lines; ident (save dir|build)
+VERSION = 7     # 7: v, sid, seq on every packet; seen, rollback on lines; ident (save dir|build), cmd port (advance)
 FILE = "zz_vnreader_hook.rpy"
 MARKER = "# VN Reader hook"
 
@@ -31,6 +31,16 @@ init 999 python:
     except Exception:
         _vnr_sock = None
 
+    # A private port VN Reader can send commands to (advance the line): every game binds
+    # its own, so several games never clash. Read from the game's own thread below.
+    try:
+        _vnr_cmd = _vnr_socket.socket(_vnr_socket.AF_INET, _vnr_socket.SOCK_DGRAM)
+        _vnr_cmd.bind(("127.0.0.1", 0))
+        _vnr_cmd.setblocking(False)
+        _vnr_cmd_port = _vnr_cmd.getsockname()[1]
+    except Exception:
+        _vnr_cmd, _vnr_cmd_port = None, 0
+
     # Every packet carries the protocol version, a session id (changes each time the game
     # starts) and a counter that only goes up, so VN Reader can tell an old or repeated
     # packet from the newest one.
@@ -42,6 +52,7 @@ init 999 python:
             if _vnr_sock is not None:
                 _vnr_n[0] += 1
                 d["v"], d["sid"], d["seq"] = {version}, _vnr_sid, _vnr_n[0]
+                d["cmd"] = _vnr_cmd_port
                 _vnr_sock.sendto(_vnr_json.dumps(d).encode("utf-8"), ("127.0.0.1", {port}))
         except Exception:
             pass
@@ -257,7 +268,35 @@ init 999 python:
         except Exception:
             pass
 
+    def _vnr_dismiss(line_id):
+        """Move the game on, as if the player had clicked: only while the line VN Reader
+        asked about is still the one on screen, and never on a choice menu."""
+        try:
+            if line_id != _vnr_line["id"]:
+                return                     # the game has moved on already
+            if renpy.get_screen("choice") is not None:
+                return
+            renpy.queue_event("dismiss")
+        except Exception:
+            pass
+
+    def _vnr_poll():
+        if _vnr_cmd is None:
+            return
+        for _i in range(8):
+            try:
+                data = _vnr_cmd.recv(4096)
+            except Exception:
+                return                     # nothing waiting
+            try:
+                msg = _vnr_json.loads(data.decode("utf-8"))
+                if msg.get("t") == "dismiss":
+                    _vnr_dismiss(msg.get("id"))
+            except Exception:
+                pass
+
     def _vnr_beat(_last=[0.0]):
+        _vnr_poll()
         try:
             now = _vnr_time.time()
             if now - _last[0] >= 1.0:

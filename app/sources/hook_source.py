@@ -126,6 +126,7 @@ class HookSource:
                               "seq": _int(msg.get("seq")), "sid": _int(msg.get("sid")),
                               "ident": str(msg.get("ident") or ("" if "game" in msg
                                                                 else self.ident)),
+                              "cmd": _int(msg.get("cmd")),   # the game's command port
                               "seen": bool(msg.get("seen")),
                               "rollback": bool(msg.get("rollback")),
                               "next": _next_lines(msg.get("next")),   # hook v6+
@@ -135,6 +136,21 @@ class HookSource:
                                                             else self.dir))})
             except Exception:
                 pass
+
+    def send_dismiss(self, cmd_port: int, line_id: str) -> bool:
+        """Ask the game (at its command port, from the line's packet) to move on from
+        this line, as if the player had clicked. False when it can't be asked (no port,
+        or the hook isn't live); True only means the request was sent: the game checks the
+        line is still the one on screen."""
+        if not cmd_port or not self.live:
+            return False
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(json.dumps({"t": "dismiss", "id": line_id}).encode("utf-8"),
+                         ("127.0.0.1", int(cmd_port)))
+            return True
+        except OSError:
+            return False
 
     def _fresh(self, msg: dict) -> bool:
         """False for a packet that is older than, or the same as, one already handled

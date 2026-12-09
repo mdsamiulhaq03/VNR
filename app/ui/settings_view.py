@@ -950,6 +950,15 @@ class SettingsView(QWidget):
                                    "(Ren'Py too); use Click if your game ignores keys.")
         self.cb_adv_key.currentIndexChanged.connect(self._adv_key)
         af.addRow("Next line by:", self.cb_adv_key)
+        self.cb_adv_hook = QCheckBox("Let the game hook move it on (no key press)")
+        self.cb_adv_hook.setChecked(bool(s.advance_via_hook))
+        self.cb_adv_hook.setToolTip("A Ren'Py game with the hook installed is moved on from "
+                                    "inside the game: it works while another window is in "
+                                    "front, and never presses a key in the wrong place. If "
+                                    "the game doesn't move within a second, the key above "
+                                    "is used.")
+        self.cb_adv_hook.toggled.connect(lambda on: self._flag("advance_via_hook", on))
+        af.addRow("", self.cb_adv_hook)
         drow = QHBoxLayout()
         self.sl_delay = QSlider(Qt.Horizontal, minimum=0, maximum=40,
                                 value=int(round(s.advance_delay * 10)))
