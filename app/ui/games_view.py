@@ -33,7 +33,7 @@ from .components import (Banner, ElidedLabel, EmptyState, FlowLayout, GridFlow,
                          section)
 
 SOURCE_LABEL = {"auto": "Automatic", "hook": "Game hook (live)", "files": "Script + OCR",
-                "ocr": "OCR"}
+                "ocr": "OCR", "clipboard": "Clipboard"}
 WORDS_PER_MIN = 150           # speech rate, for "≈ hours of voice"
 
 

@@ -194,6 +194,22 @@ class ReadingMixin:
         self._learn_script_line(name, text, line_id)
         self._speak_hook_line(name, text, line_id, extra)
 
+    def _on_clipboard_event(self, ev):
+        """A line copied by a reader program (Textractor...): only in a game whose text
+        source is "Clipboard". It has no speaker, so the narrator reads it."""
+        if not self.ocr.running or self._auto_paused or self._text_source() != "clipboard":
+            return
+        if not self.cfg.settings.read_narrator and not getattr(self, "_clip_told", False):
+            self._clip_told = True
+            self._status_msg("Clipboard text has no speaker: turn on “Read the narrator” "
+                             "to hear it", 10000)
+        applog.log("clipboard", f"{applog.short(ev.text, 70)!r}")
+        latency.changed()
+        latency.mark("clipboard")
+        self._advance_cmd = None             # nothing in a game to ask to move on
+        self._speak_hook_line("", ev.text, ev.id, ev.as_extra())
+        self._update_source_chip()
+
     def _hook_game(self, extra: dict) -> str | None:
         """The game a hook line came from: a known game's name, "" for a game VN Reader
         doesn't know, None when the line doesn't say (a very old hook). Every hooked
@@ -829,7 +845,7 @@ class ReadingMixin:
         """OCR rests while the game isn't in front, while the game hook delivers, and
         always with "Game hook only" (the screen is never read then)."""
         src = self._text_source()
-        self.ocr.paused = self._auto_paused or src == "hook" or (
+        self.ocr.paused = self._auto_paused or src in ("hook", "clipboard") or (
             getattr(self, "_hook_live", False) and src == "auto")
         self._update_source_chip()
 
@@ -842,7 +858,15 @@ class ReadingMixin:
             return
         src = self._text_source()
         live = getattr(self, "_hook_live", False)
-        if src == "hook":
+        if src == "clipboard":
+            clip = getattr(self, "clipboard", None)
+            on = bool(clip and clip.live)
+            self.st_src.set("Text: clipboard" + (" (live)" if on else " (waiting)"),
+                            theme.OK if on else theme.WARN)
+            pill = ("● Clipboard" if on else "Clipboard: waiting for text",
+                    "ok" if on else "warn",
+                    "Lines come from text a reader program (e.g. Textractor) copies")
+        elif src == "hook":
             self.st_src.set("Text: game hook" + (" (live)" if live else " (waiting)"),
                             theme.OK if live else theme.WARN)
             pill = ("● Game hook" if live else "Game hook: waiting for the game",

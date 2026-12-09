@@ -257,6 +257,10 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.hook = HookSource(self.bridge.hook_line.emit, self.bridge.hook_live.emit,
                                port=int(os.environ.get("VNR_HOOK_PORT") or renpy_hook.PORT))
         self.bridge.hook_line.connect(self._on_hook_line)
+        from ..sources.clipboard_source import ClipboardWatcher
+        self.clipboard = ClipboardWatcher(self._on_clipboard_event,
+                                          is_ours=lambda: self.isActiveWindow())
+        self.clipboard.start()               # (ignored unless a game's text source is Clipboard)
         self.bridge.hook_named.connect(self._on_hook_named)
         self.bridge.faces_found.connect(self._on_faces_found)
         self.bridge.hook_live.connect(self._on_hook_live)
@@ -847,6 +851,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         for key, text in (("auto", "Automatic (game hook → script → OCR)"),
                           ("hook", "Game hook only (never OCR)"),
                           ("files", "Script files + OCR (ignore the hook)"),
+                          ("clipboard", "Clipboard (Textractor and similar)"),
                           ("ocr", "OCR only")):
             a = src.addAction(text, lambda k=key: self._set_text_source(self.game, k))
             a.setCheckable(True)
