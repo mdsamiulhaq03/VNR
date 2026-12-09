@@ -368,6 +368,7 @@ def test_characters_on_whisper_presets_get_moved_once():
     c.save()
     raw = json.loads((d / "settings.json").read_text(encoding="utf-8"))
     raw.pop("whisper_fix")                                     # like an older settings file
+    raw.pop("schema_version", None)                            # (which had no number yet)
     (d / "settings.json").write_text(json.dumps(raw), encoding="utf-8")
     c = Config(d / "settings.json")
     assert c.characters("G")["Lewd"]["preset"] not in ("u-hush",)

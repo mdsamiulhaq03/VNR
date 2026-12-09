@@ -146,6 +146,7 @@ class Settings:
     # a preset the user deleted is never brought back).
     preset_defaults_seen: list[str] = field(default_factory=lambda: [
         p["id"] for p in _default_presets()])
+    schema_version: int = 7               # see MIGRATIONS (SCHEMA); 0 in files from before it
     presets_version: int = field(default_factory=lambda: _presets_version())
     whisper_fix: int = 1                  # 0 in older settings: see _whisper_fix()
     quality_v3: int = 1                   # 0 in older settings: their quality moves to Best
@@ -321,6 +322,60 @@ def _whisper_fix(s: "Settings") -> None:
     s.whisper_fix = 1
 
 
+# ---- schema migrations ---------------------------------------------------------------
+# Settings carry `schema_version`. Each step below runs once on a file older than it, in
+# order; to change the stored shape, append a step (next number, flag None), bump SCHEMA
+# and add a test. Steps 1-6 were separate "_v1/_v3/…" flags before there was a number:
+# a file that still has the flag set counts as having had that step.
+SCHEMA = 7
+
+
+def _m_quality(s: "Settings") -> None:         # 4-8 step voices crackled: default to Best
+    s.vs_quality, s.quality_v3 = "best", 1
+
+
+def _m_female_regroup(s: "Settings") -> None:  # the casting-studio regroup
+    from .presets import LEGACY_CATEGORY
+    for p in s.presets:
+        if p.get("category") in LEGACY_CATEGORY:
+            p["category"] = LEGACY_CATEGORY[p["category"]]
+    s.female_regroup_v1 = 1
+
+
+def _m_subtitles_hotkey(s: "Settings") -> None:   # new hotkey: add it, keep the rest
+    s.hotkeys = {**s.hotkeys, "subtitles": s.hotkeys.get("subtitles")
+                 or DEFAULT_HOTKEYS["subtitles"]}
+    s.subtitles_v1 = 1
+
+
+def _m_face_hotkey(s: "Settings") -> None:        # new hotkey: add it, keep the rest
+    s.hotkeys = {**s.hotkeys, "face": s.hotkeys.get("face") or DEFAULT_HOTKEYS["face"]}
+    s.face_v1 = 1
+
+
+def _m_ocr_mode(s: "Settings") -> None:           # the old default "auto" -> "learn"
+    if s.ocr_mode == "auto":
+        s.ocr_mode = "learn"
+    s.ocr_mode_v8 = True
+
+
+def _m_vs_fallback(s: "Settings") -> None:        # new: what to do when VoiceStudio is slow
+    if s.vs_fallback not in ("sapi", "wait", "skip"):
+        s.vs_fallback = "sapi"
+
+
+# (step, the legacy flag it replaces or None, function)
+MIGRATIONS = [
+    (1, "quality_v3", _m_quality),
+    (2, "whisper_fix", lambda s: _whisper_fix(s)),
+    (3, "female_regroup_v1", _m_female_regroup),
+    (4, "subtitles_v1", _m_subtitles_hotkey),
+    (5, "face_v1", _m_face_hotkey),
+    (6, "ocr_mode_v8", _m_ocr_mode),
+    (7, None, _m_vs_fallback),
+]
+
+
 class Config:
     def __init__(self, path: Path | None = None):
         self.path = path or (config_dir() / "settings.json")
@@ -373,34 +428,29 @@ class Config:
                 if p["id"] not in seen and p["id"] not in have:
                     s.presets.append(p)          # a new built-in voice
             s.preset_defaults_seen = sorted(seen | {p["id"] for p in defaults()})
-        if not data.get("quality_v3"):         # 4-8 step voices crackled: default to Best
-            s.vs_quality, s.quality_v3 = "best", 1
+        have = int(data.get("schema_version") or 0)
+        if have > SCHEMA:                       # written by a newer VN Reader
+            kept = jsonfile.keep_copy(self.path)
+            self.load_problem = (f"{self.path.name} was saved by a newer VN Reader "
+                                 f"(schema {have}, this one knows {SCHEMA}): loaded what is "
+                                 "understood." + (f" A copy was kept as {kept.name}."
+                                                  if kept else ""))
+        elif self._run_migrations(s, data, have):
             self._migrated = True
-        if not data.get("whisper_fix"):
-            _whisper_fix(s)
-            self._migrated = True
-        if not data.get("female_regroup_v1"):      # the casting-studio regroup
-            from .presets import LEGACY_CATEGORY
-            for p in s.presets:
-                if p.get("category") in LEGACY_CATEGORY:
-                    p["category"] = LEGACY_CATEGORY[p["category"]]
-            s.female_regroup_v1 = 1
-            self._migrated = True
-        if not data.get("subtitles_v1"):           # new hotkey: add it, keep the rest
-            s.hotkeys = {**s.hotkeys, "subtitles": s.hotkeys.get("subtitles")
-                         or DEFAULT_HOTKEYS["subtitles"]}
-            s.subtitles_v1 = 1
-            self._migrated = True
-        if not data.get("face_v1"):                # new hotkey: add it, keep the rest
-            s.hotkeys = {**s.hotkeys, "face": s.hotkeys.get("face")
-                         or DEFAULT_HOTKEYS["face"]}
-            s.face_v1 = 1
-            self._migrated = True
-        if not data.get("ocr_mode_v8"):            # the old default "auto" -> "learn"
-            if s.ocr_mode == "auto":
-                s.ocr_mode = "learn"
-            s.ocr_mode_v8 = True
         return s
+
+    @staticmethod
+    def _run_migrations(s: "Settings", data: dict, have: int) -> bool:
+        """Run the steps this file hasn't had, in order. True when anything ran or the
+        schema number changed (so the file is rewritten with it)."""
+        ran = False
+        for step, flag, fn in MIGRATIONS:
+            if have >= step or (flag and data.get(flag)):
+                continue
+            fn(s)
+            ran = True
+        s.schema_version = SCHEMA
+        return ran or have != SCHEMA
 
     def save(self) -> None:
         with self._lock:

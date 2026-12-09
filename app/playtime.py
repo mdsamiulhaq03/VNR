@@ -17,6 +17,16 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 
+FILE_VERSION = 1          # "version" in playlog.json; a newer file is kept as a copy
+
+
+def _int(v) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
+
+
 def default_path() -> Path:
     base = os.environ.get("APPDATA") or str(Path.home())
     return Path(base) / "VNReader" / "playlog.json"
@@ -59,6 +69,11 @@ class PlayLog:
         self.read_only = self.load_problem.startswith("Couldn't open")
         if isinstance(raw, dict) and isinstance(raw.get("games") or {}, dict):
             self.games = raw.get("games") or {}
+            if _int(raw.get("version")) > FILE_VERSION:      # saved by a newer VN Reader
+                kept = jsonfile.keep_copy(self.path)
+                self.load_problem = (f"{self.path.name} was saved by a newer VN Reader: "
+                                     "loaded what is understood."
+                                     + (f" A copy was kept as {kept.name}." if kept else ""))
         elif raw is not None:                        # readable JSON, wrong shape
             kept = jsonfile.keep_copy(self.path)
             self.untrusted = True
@@ -211,7 +226,7 @@ class PlayLog:
         with self._lock:
             if not (self._dirty or force):
                 return
-            data = {"version": 1, "games": {
+            data = {"version": FILE_VERSION, "games": {
                 n: {k: v for k, v in g.items() if not k.startswith("_")}
                 for n, g in self.games.items()}}
             try:
