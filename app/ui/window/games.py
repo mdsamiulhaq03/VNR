@@ -8,7 +8,7 @@ import os
 import subprocess
 import threading
 from pathlib import Path
-from PySide6.QtWidgets import QComboBox, QDialog, QFileDialog
+from PySide6.QtWidgets import QComboBox, QDialog, QFileDialog, QMessageBox
 from ... import applog, name_colour, winapi
 from ...game_scripts import detect as game_detect
 from ...game_scripts import renpy_hook
@@ -434,6 +434,52 @@ class GamesMixin:
         if game == self.game:
             self._load_script(game)
             self._sync_ocr_pause()
+
+    def _export_cast(self, game: str):
+        """Save this game's cast (voices, aliases, portraits, rules) as a share file."""
+        from ... import cast_share
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"Share {game}'s cast", f"{game} cast.zip", "VN Reader cast (*.zip)")
+        if not path:
+            return
+        try:
+            self.cfg.save()
+            out = cast_share.export_cast(self.cfg, game, Path(path))
+        except OSError as e:
+            self._toast(f"Couldn't save the cast file: {e}", theme.WARN)
+            return
+        self._toast(f"Saved {out['characters']} characters and {out['portraits']} "
+                    "portraits. Play time and history aren't in it.")
+
+    def _import_cast(self, game: str):
+        """Add a cast share file to this game: yours stays, theirs fills the gaps."""
+        from ... import cast_share
+        path, _ = QFileDialog.getOpenFileName(
+            self, f"Add a cast to {game}", "", "VN Reader cast (*.zip)")
+        if not path:
+            return
+        try:
+            doc, _imgs = cast_share.read_cast(Path(path))
+        except (ValueError, OSError) as e:
+            self._toast(f"That isn't a usable cast file: {e}", theme.WARN)
+            return
+        n = cast_share.summary(doc)
+        ok = QMessageBox.question(
+            self, "Add this cast?",
+            f"Add {n['characters']} characters and {n['rules']} fix-up rules from "
+            f"“{n['game'] or 'a cast file'}” to {game}?\n\n"
+            "Characters you already have keep their own voice; they only gain what "
+            "they lack. A backup is made first.")
+        if ok != QMessageBox.Yes:
+            return
+        self._auto_backup()
+        rep = cast_share.import_cast(self.cfg, game, Path(path))
+        self._reload_cast()
+        self._refresh_games_view()
+        if hasattr(self, "fixups"):
+            self.fixups.reload()
+        self._toast(f"Added {rep['added']} new characters, updated {rep['updated']}, "
+                    f"{rep['portraits']} portraits, {rep['rules']} rules.")
 
     def _set_inner_effect(self, game: str, on: bool):
         """Per game: inner thoughts (in brackets, "(thinking)", or all in italics) sound

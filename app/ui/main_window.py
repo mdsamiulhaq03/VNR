@@ -880,6 +880,14 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             a = hp.addAction(text, lambda k=key: self._set_heard_policy(self.game, k))
             a.setCheckable(True)
             a.setChecked(cur_h == key)
+        m.addSeparator()
+        m.addAction(theme.icon("file-down", "TEXT_2", active="ON_ACCENT"),
+                    "Share this game's cast…", lambda: self._export_cast(self.game))
+        m.addAction(theme.icon("download", "TEXT_2", active="ON_ACCENT"),
+                    "Add a cast file…", lambda: self._import_cast(self.game))
+        m.addSeparator()
+        m.addAction(theme.icon("trash-2", "DANGER", active="ON_ACCENT"), "Delete this game…", self._delete_game)
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     def _set_game_emotion(self, game: str, value):
         """Per-game Emotion override (None = Settings decides). Next line on."""
