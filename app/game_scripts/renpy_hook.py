@@ -12,7 +12,7 @@ from pathlib import Path
 from .detect import game_root
 
 PORT = 47811
-VERSION = 6
+VERSION = 7     # 7: v, sid and seq on every packet; seen and rollback on each line
 FILE = "zz_vnreader_hook.rpy"
 MARKER = "# VN Reader hook"
 
@@ -31,9 +31,17 @@ init 999 python:
     except Exception:
         _vnr_sock = None
 
+    # Every packet carries the protocol version, a session id (changes each time the game
+    # starts) and a counter that only goes up, so VN Reader can tell an old or repeated
+    # packet from the newest one.
+    _vnr_sid = int(_vnr_time.time() * 1000)
+    _vnr_n = [0]
+
     def _vnr_send(d):
         try:
             if _vnr_sock is not None:
+                _vnr_n[0] += 1
+                d["v"], d["sid"], d["seq"] = {version}, _vnr_sid, _vnr_n[0]
                 _vnr_sock.sendto(_vnr_json.dumps(d).encode("utf-8"), ("127.0.0.1", {port}))
         except Exception:
             pass
@@ -66,7 +74,21 @@ init 999 python:
     except NameError:
         _vnr_strs = (str,)
 
-    _vnr_line = {{"id": None, "what": "", "sent": True, "next": []}}
+    _vnr_line = {{"id": None, "what": "", "sent": True, "next": [],
+                 "seen": False, "rollback": False}}
+
+    def _vnr_seen_before():
+        """True when the player has already seen this line in any playthrough."""
+        try:
+            return bool(renpy.is_seen(ever=True))
+        except Exception:
+            return False
+
+    def _vnr_rolling_back():
+        try:
+            return bool(renpy.in_rollback())
+        except Exception:
+            return False
 
     # Which game sent a line: every hooked game uses the same port, so VN Reader files
     # each line under the game it came from, not under whichever game it has open.
@@ -198,7 +220,8 @@ init 999 python:
             dyn = False
         _vnr_send({{"t": "say", "who": who or "", "what": line["what"], "id": line["id"],
                    "how": how, "odd": odd, "dyn": dyn, "game": _vnr_game,
-                   "dir": _vnr_dir, "next": line["next"]}})
+                   "dir": _vnr_dir, "next": line["next"], "seen": line["seen"],
+                   "rollback": line["rollback"]}})
 
     def _vnr_say(event, interact=True, **kw):
         if not interact:
@@ -215,6 +238,8 @@ init 999 python:
                     loc = ""
                 _vnr_line["id"], _vnr_line["what"] = loc, _vnr_clean(_vnr_fill(what))
                 _vnr_line["next"] = _vnr_ahead()
+                _vnr_line["seen"] = _vnr_seen_before()
+                _vnr_line["rollback"] = _vnr_rolling_back()
                 _vnr_line["sent"] = False
             elif event in ("show_done", "end"):
                 _vnr_flush()               # the name box is up now

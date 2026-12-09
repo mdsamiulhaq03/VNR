@@ -14,6 +14,13 @@ from ..game_scripts.renpy_hook import PORT
 LIVE_FOR = 3.0          # s: the hook counts as live this long after its last heartbeat
 
 
+def _int(v) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _next_lines(raw) -> list[dict]:
     """The lines the game's script reaches next (hook v6+), as {who, what, id}; anything
     malformed is dropped."""
@@ -44,6 +51,9 @@ class HookSource:
         self._seen = 0.0
         self._was_live = False
         self._last_id = None
+        self._newest: dict[int, int] = {}    # hook session id -> newest packet number seen
+        self.stale_dropped = 0               # packets dropped for being old or repeated
+        self.version = 0                     # protocol version of the last packet
         self._sock: socket.socket | None = None
         self._stop = False
         self.error = ""
@@ -90,6 +100,8 @@ class HookSource:
             return
         if not isinstance(msg, dict):
             return
+        if not self._fresh(msg):
+            return
         self._seen = time.monotonic()
         self._check_live()
         if msg.get("t") == "hb":
@@ -107,6 +119,11 @@ class HookSource:
                 self.on_line(str(msg.get("who") or ""), text, lid,
                              {"odd": bool(msg.get("odd")), "how": str(msg.get("how") or ""),
                               "dyn": bool(msg.get("dyn")),
+                              # hook v7+: the packet's place in the game's stream, whether
+                              # the player has seen this line before, and rollback
+                              "seq": _int(msg.get("seq")), "sid": _int(msg.get("sid")),
+                              "seen": bool(msg.get("seen")),
+                              "rollback": bool(msg.get("rollback")),
                               "next": _next_lines(msg.get("next")),   # hook v6+
                               # the game that sent it (an older hook: its last heartbeat's)
                               "game": str(msg.get("game") or self.game or ""),
@@ -114,6 +131,22 @@ class HookSource:
                                                             else self.dir))})
             except Exception:
                 pass
+
+    def _fresh(self, msg: dict) -> bool:
+        """False for a packet that is older than, or the same as, one already handled
+        from the same game run (UDP can repeat and reorder). A hook before v7 sends no
+        numbers: all of its packets are fresh."""
+        self.version = _int(msg.get("v")) or self.version
+        sid, seq = _int(msg.get("sid")), _int(msg.get("seq"))
+        if not sid or not seq:
+            return True
+        if seq <= self._newest.get(sid, 0):
+            self.stale_dropped += 1
+            return False
+        if len(self._newest) > 16 and sid not in self._newest:
+            self._newest.pop(next(iter(self._newest)))     # forget the oldest game run
+        self._newest[sid] = seq
+        return True
 
     def _check_live(self) -> None:
         live = self.live
