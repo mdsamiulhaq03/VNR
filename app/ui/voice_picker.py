@@ -69,7 +69,7 @@ class VoiceTile(QFrame):
 
     def __init__(self, p: dict, used_by: list[str], is_current: bool,
                  on_play: Callable[[str], None],
-                 is_playing: Callable[[], bool] | None = None):
+                 is_playing: Callable[[], bool] | None = None, match: int | None = None):
         super().__init__()
         self.setObjectName("card")
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -91,7 +91,8 @@ class VoiceTile(QFrame):
         top = QHBoxLayout()
         top.setSpacing(8)
         g = p.get("gender")
-        ic = IconLabel("mars" if g == "male" else "venus", "MALE" if g == "male" else "FEMALE", 14)
+        from .components import GenderMark
+        ic = GenderMark("male" if g == "male" else "female", 10)
         ic.setToolTip("Male voice" if g == "male" else "Female voice")
         top.addWidget(ic)
         # "Tavern Keeper (M)": the ♂ beside it says that already
@@ -103,6 +104,11 @@ class VoiceTile(QFrame):
             cur = label("Current", "pill")
             cur.setProperty("tone", "accent")
             top.addWidget(cur)
+        if match is not None:                     # how well it fits this character
+            m = label(f"{match}%", "fitPct")
+            m.setProperty("tone", "ok" if match >= 80 else "warn" if match >= 60 else "")
+            m.setToolTip(f"{match}% match for this character (gender, role, free or used)")
+            top.addWidget(m)
         self.b_play = icon_button("play", f"Hear {p.get('name', 'this voice')}",
                                   self.play, size=14)
         top.addWidget(self.b_play)
@@ -185,7 +191,7 @@ class VoicePicker(Dialog):
                  is_playing: Callable[[], bool] | None = None):
         super().__init__(parent, f"Choose a voice for {character}",
                          "Voices are grouped by what they sound like and who they suit. Click "
-                         "a voice to select it (▶ plays it), then Use voice.", "audio-lines",
+                         "a voice to select it (its play button plays it), then Use voice.", "audio-lines",
                          width=900)
         self.character, self.rec, self.presets = character, rec, presets
         self.used, self.others, self.on_play = used, others, on_play
@@ -249,9 +255,11 @@ class VoicePicker(Dialog):
     def _grid(self, items: list[dict]) -> GridFlow:
         grid = GridFlow(self.MIN_CARD, 8)
         for p in items:
-            tile = VoiceTile(p, [n for n in self.used.get(p["id"], []) if n != self.character],
-                             self.current == "preset:" + p["id"], self._play,
-                             self.is_playing)
+            from .presets_view import fit_score
+            users = [n for n in self.used.get(p["id"], []) if n != self.character]
+            pct, _why = fit_score(p, self.character, self.rec, users)
+            tile = VoiceTile(p, users, self.current == "preset:" + p["id"], self._play,
+                             self.is_playing, match=pct)
             tile.clicked.connect(self._select)
             tile.activated.connect(lambda t: self._use(t.value))
             grid.add(tile)

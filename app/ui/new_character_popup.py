@@ -53,7 +53,7 @@ class NewCharacterPopup(QWidget):
         self._lay.setContentsMargins(14, 12, 10, 12)
         fl.addWidget(inner)
         from .components import TimerEdge
-        self.edge = TimerEdge(self._timer, "MALE")     # time left before it goes
+        self.edge = TimerEdge(self._timer, "ACCENT")   # time left before it goes
         fl.addWidget(self.edge)
 
     # ------------------------------------------------------------ content
@@ -113,7 +113,7 @@ class NewCharacterPopup(QWidget):
         h.addWidget(av, 0, Qt.AlignTop)
         col = QVBoxLayout()
         col.setSpacing(2)
-        col.addWidget(label("FIRST LINE JUST NOW", "statLabel"))
+        col.addWidget(label("FIRST LINE JUST NOW", "overline"))
         col_ = theme.resolve(theme.char_colour(rec)) if theme.char_colour(rec) else theme.TEXT
         t = QLabel(f"<span style='color:{col_}'>{html.escape(name)}</span>")
         t.setObjectName("popupName")
@@ -130,9 +130,11 @@ class NewCharacterPopup(QWidget):
         seg.setSpacing(0)
         seg.setContentsMargins(0, 6, 0, 0)
         for gk, gt in (("female", "Female"), ("male", "Male")):
-            b = button(gt, "venus" if gk == "female" else "mars", checkable=True,
+            b = button(gt, "", checkable=True,
                        tip=f"{name} is {gk}" + ("" if g == gk else
                                                  ": switch (with a fitting voice)"))
+            from .components import gender_icon
+            b.setIcon(gender_icon(gk, 11))
             b.setObjectName("segLeft" if gk == "female" else "segRight")
             b.setChecked(g == gk)
             if g != gk:
@@ -151,7 +153,7 @@ class NewCharacterPopup(QWidget):
                            lambda: self._act("play", name), size=14)
         vrow.addWidget(play)
         vrow.addWidget(ElidedLabel(voice or "Voice", ""), 1)
-        vrow.addWidget(button("Change ▾", "", "ghost", tip="Choose another voice",
+        vrow.addWidget(button("Change voice", "", "ghost", tip="Choose another voice",
                               slot=lambda: self._act("voice", name)))
         col.addSpacing(4)
         col.addWidget(vbox)
@@ -159,7 +161,7 @@ class NewCharacterPopup(QWidget):
         row.setSpacing(8)
         row.setContentsMargins(0, 4, 0, 0)
         in_main = rec.get("main_cast") is True
-        row.addWidget(button("In Main" if in_main else "Add to Main", "",
+        row.addWidget(button("In Main" if in_main else "Add to Main", "star",
                              "ghost" if in_main else "primary",
                              tip="Add to your Main characters (voice made ahead)",
                              slot=lambda: self._act("main", name)))

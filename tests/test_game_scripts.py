@@ -483,3 +483,23 @@ def test_hook_source_keeps_the_next_lines():
                          "next": "junk"}).encode())
     assert got[0][3]["next"] == [{"who": "B", "what": "Yo there", "id": "a:2"}]
     assert got[1][3]["next"] == []
+
+
+def test_dynamic_character_name_is_learned_not_read_literally():
+    """DynamicCharacter("persistent.mc_name") names a variable: the speaker is unknown
+    until the game says it (else every prepared line goes to "persistent.mc_name" and
+    the player's character is voiced late)."""
+    from app.game_scripts.renpy_script import Learned, parse
+    sc = parse({"script.rpy": 'define mc = DynamicCharacter("persistent.mc_name", '
+                              'color="#0044ff")\n'
+                              'define p = Character("player_name", dynamic=True)\n'
+                              'define o = Character("Olivia")\n'
+                              'label start:\n    mc "Where am I?"\n    mc "Hello?"\n'
+                              '    o "Hi."\n'})
+    assert sc.speaker("mc") == "" and sc.speaker("p") == ""
+    assert sc.speaker("o") == "Olivia"
+    assert sc.chars["mc"].colour == "#0044ff"
+    learned = Learned()
+    first = sc.lines[0]
+    assert learned.learn(sc, first.id, "Orion", first.text)
+    assert learned.speaker(sc, "mc") == "Orion"

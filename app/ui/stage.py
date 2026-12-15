@@ -13,11 +13,11 @@ import statistics
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap, QRadialGradient)
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
 from . import theme
-from .components import label
+from .components import StatusChip, label
 
 
 def _c(role_or_hex: str, alpha: float | None = None) -> QColor:
@@ -89,17 +89,18 @@ class StageBackdrop(QWidget):
             p.setOpacity(0.55 if theme.MODE == "dark" else 0.35)
             p.drawImage(QRectF((r.width() - w) / 2, (r.height() - h) / 2, w, h), im)
             p.setOpacity(1.0)
-        else:                                       # no cover: two soft glows
-            for cx, cy, rad, col in ((0.55, 0.25, 0.6, "ACCENT"), (0.2, 0.8, 0.45, "MALE")):
+        else:                                       # no cover: three quiet glows
+            for cx, cy, rad, col in ((0.30, 0.30, 0.5, "OK"), (0.75, 0.40, 0.55, "MALE"),
+                                     (0.55, 0.85, 0.5, "WARN")):
                 g = QRadialGradient(r.width() * cx, r.height() * cy,
                                     max(r.width(), r.height()) * rad)
-                g.setColorAt(0, _c(col, 0.16 if theme.MODE == "dark" else 0.10))
+                g.setColorAt(0, _c(col, 0.10 if theme.MODE == "dark" else 0.08))
                 g.setColorAt(1, _c(col, 0.0))
                 p.fillRect(r, g)
         g = QLinearGradient(0, 0, 0, r.height())    # darker toward the controls
-        g.setColorAt(0.0, _c("BG", 0.25))
-        g.setColorAt(0.55, _c("BG", 0.62))
-        g.setColorAt(1.0, _c("BG", 0.94))
+        g.setColorAt(0.0, _c("BG", 0.0))
+        g.setColorAt(0.30, _c("BG", 0.0))
+        g.setColorAt(1.0, _c("BG", 0.7))
         p.fillRect(r, g)
 
 
@@ -111,26 +112,31 @@ class StagePortrait(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("stagePortrait")
-        self.setMinimumSize(150, 210)
-        self.setMaximumWidth(250)
+        self.setMinimumSize(120, 170)
+        self.setMaximumWidth(210)
+        self.setMaximumHeight(300)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
         self._name = ""
         self._colour = ""
         self._img: QPixmap | None = None
         self._caption = ""
+        self._detail = ""
         self._busy = False
         self.setAccessibleName("Speaker")
 
     def sizeHint(self):
-        return QSize(230, 330)
+        return QSize(210, 300)
 
     def hasHeightForWidth(self):
         return False
 
-    def set_speaker(self, name: str, colour: str, image: str | None, caption: str):
+    def set_speaker(self, name: str, colour: str, image: str | None, caption: str,
+                    detail: str = ""):
+        """caption: the voice line (with a status dot); detail: "Male · 212 lines"."""
         pm = QPixmap(image) if image else QPixmap()
         self._img = None if pm.isNull() else pm
         self._name, self._colour, self._caption = name, colour, caption
+        self._detail = detail
         self.setAccessibleName(f"{name}: {caption}" if caption else name)
         self.update()
 
@@ -144,16 +150,11 @@ class StagePortrait(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         w = min(self.width(), int(self.height() * 0.7))
-        h = min(self.height(), int(w / 0.66))
-        r = QRectF((self.width() - w) / 2, self.height() - h, w, h).adjusted(6, 6, -6, -2)
+        h = min(self.height(), int(w / 0.7))
+        r = QRectF((self.width() - w) / 2, self.height() - h, w, h).adjusted(0.5, 0.5, -0.5, -0.5)
         col = _c(self._colour or "ACCENT")
-        for i, a in ((10, 0.05), (6, 0.08), (3, 0.12)):       # glow
-            glow = QColor(col)
-            glow.setAlphaF(a)
-            p.setPen(QPen(glow, i))
-            p.drawRoundedRect(r, 20, 20)
         path = QPainterPath()
-        path.addRoundedRect(r, 20, 20)
+        path.addRoundedRect(r, 18, 18)
         p.save()
         p.setClipPath(path)
         if self._img is not None:
@@ -174,35 +175,44 @@ class StagePortrait(QWidget):
             p.setPen(_c("TEXT", 0.55))
             initials = "".join(x[0] for x in self._name.split()[:2]).upper() or "·"
             p.drawText(r.adjusted(0, -r.height() * 0.12, 0, 0), Qt.AlignCenter, initials)
-        cap = QRectF(r.x(), r.bottom() - 74, r.width(), 74)       # caption shade
+        extra = 16 if self._detail else 0
+        cap = QRectF(r.x(), r.bottom() - 96 - extra, r.width(), 96 + extra)   # caption shade
         g = QLinearGradient(cap.topLeft(), cap.bottomLeft())
         g.setColorAt(0, _c("BG", 0.0))
-        g.setColorAt(0.6, _c("BG", 0.92))
+        g.setColorAt(0.55, _c("BG", 0.92))
+        g.setColorAt(1, _c("BG", 0.92))
         p.fillRect(cap, g)
         p.restore()
         p.setPen(QPen(_c(self._colour or "ACCENT", 0.55), 1))
         p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(r, 20, 20)
+        p.drawRoundedRect(r, 18, 18)
         f = QFont(theme.HEAD)
-        f.setPixelSize(20)
+        f.setPixelSize(19)
         f.setWeight(QFont.Bold)
         p.setFont(f)
         p.setPen(_c("TEXT"))
-        name_r = QRectF(r.x() + 14, r.bottom() - 52, r.width() - 28, 26)
+        name_r = QRectF(r.x() + 12, r.bottom() - 54 - extra, r.width() - 24, 24)
         p.drawText(name_r, Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(self._name, Qt.ElideRight, int(name_r.width())))
         f = QFont(theme.SANS)
         f.setPixelSize(11)
         p.setFont(f)
-        cap_r = QRectF(r.x() + 28, r.bottom() - 26, r.width() - 42, 18)
+        cap_r = QRectF(r.x() + 25, r.bottom() - 29 - extra, r.width() - 37, 16)
         dot = _c("WARN" if self._busy else "OK")
         p.setPen(Qt.NoPen)
         p.setBrush(dot)
-        p.drawEllipse(QRectF(r.x() + 14, cap_r.center().y() - 3.5, 7, 7))
-        p.setPen(dot.lighter(130) if theme.MODE == "dark" else dot)
+        p.drawEllipse(QRectF(r.x() + 12, cap_r.center().y() - 3, 6, 6))
+        p.setPen(_c("WARN_TEXT" if self._busy else "OK_TEXT"))
         text = "Making this voice (first time only)" if self._busy else self._caption
         p.drawText(cap_r, Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(text, Qt.ElideRight, int(cap_r.width())))
+        if self._detail:
+            f.setPixelSize(10)
+            p.setFont(f)
+            p.setPen(_c("TEXT_SOFT"))
+            d_r = QRectF(r.x() + 12, r.bottom() - 28, r.width() - 24, 16)
+            p.drawText(d_r, Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(self._detail, Qt.ElideRight, int(d_r.width())))
 
 
 # ------------------------------------------------------------------ dialogue box
@@ -226,9 +236,9 @@ class DialogueBox(QFrame):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, self.TAG_OVERLAP + 0.5, -0.5, -0.5)
-        bg = _c("PANEL", 0.86)
+        bg = _c("PANEL", 0.9)
         p.setBrush(bg)
-        p.setPen(QPen(_c(self._colour or "ACCENT", 0.40), 1))
+        p.setPen(QPen(_c(self._colour or "ACCENT", 0.45), 1))
         p.drawRoundedRect(r, 18, 18)
 
 
@@ -240,15 +250,23 @@ class NameTag(QLabel):
         super().__init__(text)
         self.setObjectName("nameTag")
         self._colour = ""
+        self._gender = ""
         f = QFont(theme.HEAD)
-        f.setPixelSize(15)
+        f.setPixelSize(14)
         f.setWeight(QFont.Bold)
         self.setFont(f)
-        self.setContentsMargins(14, 5, 14, 5)
+        self.setContentsMargins(13, 5, 13, 5)
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
 
     def set_colour(self, colour: str):
         self._colour = colour
+        self.update()
+
+    def set_gender(self, gender: str):
+        """"male" / "female" / "unknown" (a shape before the name), "" for none."""
+        self._gender = gender if gender in ("male", "female", "unknown") else ""
+        self.setContentsMargins(30 if self._gender else 13, 5, 13, 5)
+        self.updateGeometry()
         self.update()
 
     def paintEvent(self, _e):
@@ -259,8 +277,26 @@ class NameTag(QLabel):
         p.setBrush(bg)
         p.drawRoundedRect(QRectF(self.rect()), 10, 10)
         lum = 0.2126 * bg.redF() + 0.7152 * bg.greenF() + 0.0722 * bg.blueF()
-        p.setPen(QColor("#1A0B14") if lum > 0.45 else QColor("#FFFFFF"))
+        ink = QColor(theme.mix(theme.BG, bg.name(), 0.12)) if lum > 0.45 else QColor(theme.WHITE)
         p.setFont(self.font())
+        if self._gender:
+            p.setPen(QPen(ink, 2))
+            p.setBrush(Qt.NoBrush)
+            cy = self.height() / 2
+            box = QRectF(13, cy - 5, 10, 10)
+            if self._gender == "male":
+                p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 1.5, 1.5)
+            elif self._gender == "female":
+                p.drawEllipse(box.adjusted(0.5, 0.5, -0.5, -0.5))
+            else:
+                path = QPainterPath()
+                path.moveTo(box.center().x(), box.top())
+                path.lineTo(box.right(), cy)
+                path.lineTo(box.center().x(), box.bottom())
+                path.lineTo(box.left(), cy)
+                path.closeSubpath()
+                p.drawPath(path)
+        p.setPen(ink)
         p.drawText(self.contentsRect(), Qt.AlignCenter, self.text())
 
 
@@ -277,7 +313,7 @@ class SentenceWave(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("sentenceWave")
-        self.setFixedHeight(40)
+        self.setFixedHeight(32)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._parts: list[str] = []
         self._amp: list[list[float]] = []
@@ -340,7 +376,8 @@ class SentenceWave(QWidget):
         lens = [max(1, len(s)) for s in self._parts]
         whole = sum(lens)
         h = self.height()
-        hi, mid, lo = _c("ACCENT"), _c("ACCENT", 0.45), _c("BORDER_HOVER")
+        hi, mid = _c("ACCENT"), _c("ACCENT", 0.55)
+        lo = QColor(theme.mix(theme.BG, theme.ACCENT, 0.32))
         head = _c("TEXT")
         x = 0.0
         for si, amps in enumerate(self._amp):
@@ -348,16 +385,16 @@ class SentenceWave(QWidget):
             playhead = min(nb - 1, int(self._frac * nb))
             for bi in range(nb):
                 a = amps[min(self.RES - 1, int(bi / nb * self.RES))]
-                bh = max(3.0, a * (h - 4))
+                bh = max(3.0, a * (h - 2))
                 if self._done or si < self._cur:
                     col = mid
                 elif si == self._cur:
                     col = hi if bi <= playhead else lo
                 else:
                     col = lo
-                p.fillRect(QRectF(x, (h - bh) / 2, self.BAR, bh), col)
                 if si == self._cur and bi == playhead:
-                    p.fillRect(QRectF(x + self.BAR, 0, 2, h), head)
+                    col = head                 # the playhead: one bright bar
+                p.fillRect(QRectF(x, (h - bh) / 2, self.BAR, bh), col)
                 x += step
             x += self.SEG_GAP
         p.setPen(_c("TEXT_2"))
@@ -371,7 +408,7 @@ class DelayBars(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(38)
+        self.setFixedHeight(30)
         self._vals: list[float] = []
 
     def set_values(self, vals: list[float]):
@@ -390,7 +427,7 @@ class DelayBars(QWidget):
             p.setFont(f)
             p.drawText(self.rect(), Qt.AlignLeft | Qt.AlignVCenter, "No lines yet")
             return
-        gap = 2
+        gap = 3
         bw = (self.width() - gap * (n - 1)) / n
         x = self.width() - len(vals) * (bw + gap) + gap
         for v in vals:
@@ -401,10 +438,13 @@ class DelayBars(QWidget):
 
 
 class _UpRow(QWidget):
+    """A line made ahead: a disc in the speaker's colour ringed by its state, the name
+    and the line, the state on the right (ready / making 0.8 s / ...)."""
+
     def __init__(self):
         super().__init__()
         self.setObjectName("transparent")
-        self.setFixedHeight(34)
+        self.setFixedHeight(36)
         self._name = self._text = self._state = ""
         self._colour = ""
         self._secs = ""
@@ -419,36 +459,137 @@ class _UpRow(QWidget):
             self.setToolTip(f"{name}: {text}")
             self.update()
 
+    def state_text(self) -> tuple[str, str]:
+        return {"ready": ("ready", "OK_TEXT"),
+                "queued": (f"making {self._secs} s" if self._secs else "making…", "WARN_TEXT"),
+                "no voice": ("making the voice", "WARN_TEXT"),
+                "failed": ("couldn't make it", "DANGER_TEXT"),
+                "dropped": ("skipped", "TEXT_3"),
+                "ask": ("waits for a name", "WARN_TEXT")}.get(self._state, ("", "TEXT_3"))
+
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         ring = {"ready": "OK", "queued": "WARN", "no voice": "WARN", "failed": "DANGER",
-                "dropped": "BORDER_HOVER"}.get(self._state, "BORDER_HOVER")
-        d = QRectF(2, 3, 28, 28)
+                "dropped": "BORDER_HOVER", "ask": "WARN"}.get(self._state, "BORDER_HOVER")
+        d = QRectF(3, 3, 30, 30)
         p.setPen(QPen(_c(ring), 2))
-        p.setBrush(_c(self._colour or "UNKNOWN", 0.35))
+        p.setBrush(QColor(theme.mix(theme.BG, theme.resolve(self._colour or "UNKNOWN"), 0.35)))
         p.drawEllipse(d)
         f = QFont(theme.SANS)
+        f.setPixelSize(10)
+        p.setFont(f)
+        st, st_role = self.state_text()
+        sw = p.fontMetrics().horizontalAdvance(st) + 4 if st else 0
+        p.setPen(_c(st_role))
+        p.drawText(QRectF(self.width() - sw, 0, sw, self.height()),
+                   Qt.AlignRight | Qt.AlignVCenter, st)
         f.setPixelSize(12)
         f.setWeight(QFont.DemiBold)
         p.setFont(f)
         p.setPen(_c(self._colour or "TEXT"))
-        x = 40
-        w = self.width() - x
-        p.drawText(QRectF(x, 0, w, 16), Qt.AlignLeft | Qt.AlignVCenter, self._name)
+        x = 43
+        w = self.width() - x - sw - 6
+        p.drawText(QRectF(x, 1, w, 17), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(self._name, Qt.ElideRight, int(w)))
         f.setWeight(QFont.Normal)
         p.setFont(f)
-        sub = {"queued": f"making… {self._secs} s" if self._secs else "making…",
-               "no voice": "making the voice first",
-               "failed": "couldn't make it", "dropped": "skipped"}.get(self._state)
-        p.setPen(_c("TEXT_2"))
-        p.drawText(QRectF(x, 17, w, 16), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(sub or self._text, Qt.ElideRight, int(w)))
+        p.setPen(_c("TEXT_SOFT"))
+        p.drawText(QRectF(x, 18, w, 17), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(self._text, Qt.ElideRight, int(w)))
+
+
+class _AskBar(QFrame):
+    """Under an Up next line that needs you: "Name not set · Name it" (a name the game
+    sets while you play), or "It's Lora · Someone else" (a new name close to one in the
+    Cast). on_ask(kind, ask, speaker) is the console's."""
+
+    def __init__(self, console: "VoiceConsole"):
+        super().__init__()
+        self.console = console
+        self.setObjectName("warnNote")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(8, 5, 6, 5)
+        h.setSpacing(6)
+        self.text = label("", wrap=False)
+        h.addWidget(self.text, 1)
+        self.b_yes = QPushButton("")
+        self.b_no = QPushButton("Someone else")
+        for b in (self.b_yes, self.b_no):
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(24)
+            h.addWidget(b)
+        self.b_no.setObjectName("quiet")
+        self.b_yes.clicked.connect(lambda: self._answer(True))
+        self.b_no.clicked.connect(lambda: self._answer(False))
+        self._key = None
+        self._ask: dict = {}
+        self._who = ""
+
+    def set(self, ask: dict | None, who: str):
+        key = (tuple(sorted((ask or {}).items())), who)
+        if key == self._key:
+            return
+        self._key = key
+        self._ask, self._who = dict(ask or {}), who
+        if not ask:
+            self.hide()
+            return
+        if ask.get("kind") == "name":
+            self.setObjectName("warnNote")
+            self.text.setText("Name not set yet")
+            self.text.show()
+            self.b_yes.setText("Name it")
+            self.b_yes.setObjectName("warnSolid")
+            self.b_yes.setToolTip("The game sets this name while you play (often your own "
+                                  "character's): type it, and these lines are made ahead")
+            self.b_no.hide()
+        else:
+            self.setObjectName("transparent")
+            self.text.hide()
+            self.b_yes.setText(f"It's {ask.get('who', '')}")
+            self.b_yes.setObjectName("softAccent")
+            self.b_yes.setToolTip(f"{who} is {ask.get('who', '')}: the same character and "
+                                  "voice")
+            self.b_no.setToolTip(f"{who} is a new character (not asked again)")
+            self.b_no.show()
+        for w in (self, self.b_yes):
+            w.style().unpolish(w)
+            w.style().polish(w)
+        self.show()
+
+    def _answer(self, yes: bool):
+        fn = getattr(self.console, "on_ask", None)
+        if fn is not None:
+            fn(self._ask.get("kind", ""), self._ask, self._who, yes)
+
+
+class StatTile(QFrame):
+    """A small number with its caption under it (the console's "This session")."""
+
+    def __init__(self, value: str = "–", caption: str = ""):
+        super().__init__()
+        self.setObjectName("statTile")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(10, 8, 10, 8)
+        v.setSpacing(0)
+        self.value = label(value, "tileValue")
+        self.caption = label(caption, "tileLabel")
+        v.addWidget(self.value)
+        v.addWidget(self.caption)
+
+    def set(self, value: str, tip: str = ""):
+        if self.value.text() != value:
+            self.value.setText(value)
+        self.setToolTip(tip)
 
 
 class VoiceConsole(QWidget):
-    """Right panel, top: where the voice of this line came from and how fast, the delay
-    of the last lines, and the lines made ahead with a ring for how ready each is."""
+    """Right panel (the canvas "Voice console"): the engine state, where the voice of
+    this line came from and how fast, the delay of the last lines, a note when a line
+    was late, the lines made ahead, and this session's numbers."""
 
     UP = 3
 
@@ -457,11 +598,11 @@ class VoiceConsole(QWidget):
         self.setObjectName("voiceConsole")
         self.setAttribute(Qt.WA_StyledBackground, True)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(10)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(12)
         head = QHBoxLayout()
-        head.addWidget(label("VOICE CONSOLE", "statLabel"), 1)
-        self.source = label("Stopped", "pill")
+        head.addWidget(label("VOICE CONSOLE", "overline"), 1)
+        self.source = StatusChip("Stopped")
         head.addWidget(self.source)
         lay.addLayout(head)
         # Until the first line there's nothing to time: one line says so (in place of
@@ -473,7 +614,7 @@ class VoiceConsole(QWidget):
         self.timing.setObjectName("transparent")
         tl = QVBoxLayout(self.timing)
         tl.setContentsMargins(0, 0, 0, 0)
-        tl.setSpacing(10)
+        tl.setSpacing(7)
         self.rows: dict[str, tuple[QLabel, QLabel]] = {}
         for key, title, tip in (
                 ("shown", "Line shown", "Time from the line appearing in the game to VN "
@@ -481,30 +622,59 @@ class VoiceConsole(QWidget):
                 ("voice", "Voice", "Whether the voice was made ahead, waited for, or made "
                                    "on the spot"),
                 ("sound", "First sound", "Time from the line appearing to the voice "
-                                         "starting")):
+                                         "starting"),
+                ("queue", "Queue", "Lines made ahead and ready, and lines being made")):
             r = QHBoxLayout()
             r.setSpacing(6)
             t = label(title, "consoleKey")
             t.setToolTip(tip)
             v = label("—", "consoleVal")
+            v.setTextFormat(Qt.RichText)
             r.addWidget(t, 1)
             r.addWidget(v)
             tl.addLayout(r)
             self.rows[key] = (t, v)
+        tl.addSpacing(5)
         self.bars = DelayBars()
         tl.addWidget(self.bars)
         self.median = label("Delay per line  —", "footnote")
         tl.addWidget(self.median)
+        self.late = QFrame()
+        self.late.setObjectName("lateNote")
+        ll = QVBoxLayout(self.late)
+        ll.setContentsMargins(9, 7, 9, 7)
+        self.late_text = label("", wrap=True)
+        ll.addWidget(self.late_text)
+        self.late.hide()
+        tl.addWidget(self.late)
         lay.addWidget(self.timing)
         self.timing.hide()
-        lay.addSpacing(2)
-        lay.addWidget(label("UP NEXT", "statLabel"))
+        up_head = label("UP NEXT", "overline")
+        lay.addSpacing(4)
+        lay.addWidget(up_head)
         self.up: list[_UpRow] = []
+        self.up_asks: list[_AskBar] = []
+        self.up_items: list[QWidget] = []
+        self.on_ask = None              # fn(kind, ask, speaker, yes): the window's
         for _ in range(self.UP):
+            item = QWidget()
+            item.setObjectName("transparent")
+            iv = QVBoxLayout(item)
+            iv.setContentsMargins(0, 0, 0, 0)
+            iv.setSpacing(4)
             r = _UpRow()
-            r.hide()
-            lay.addWidget(r)
+            iv.addWidget(r)
+            ask = _AskBar(self)
+            ask.hide()
+            al = QHBoxLayout()
+            al.setContentsMargins(40, 0, 0, 0)
+            al.addWidget(ask)
+            iv.addLayout(al)
+            item.hide()
+            lay.addWidget(item)
             self.up.append(r)
+            self.up_asks.append(ask)
+            self.up_items.append(item)
         self.up_empty = label("The next lines show here while the game hook reads.",
                               "footnote", wrap=True)
         lay.addWidget(self.up_empty)
@@ -512,18 +682,41 @@ class VoiceConsole(QWidget):
         self.ai_note.hide()
         lay.addWidget(self.ai_note)
         lay.addStretch(1)                          # (the card fills the panel's height)
+        self.session_head = label("THIS SESSION", "overline")
+        lay.addWidget(self.session_head)
+        tiles = QHBoxLayout()
+        tiles.setSpacing(8)
+        self.tiles = {k: StatTile("–", c) for k, c in (("time", "reading"), ("lines", "lines"),
+                                                     ("ahead", "made ahead"))}
+        for t in self.tiles.values():
+            tiles.addWidget(t, 1)
+        lay.addLayout(tiles)
         self._marks_id = None
 
     def set_ai_note(self, text: str):
         self.ai_note.setText(text)
         self.ai_note.setVisible(bool(text))
 
-    def set_source(self, text: str, tone: str):
-        if self.source.text() != text or self.source.property("tone") != tone:
-            self.source.setText(text)
-            self.source.setProperty("tone", tone)
-            self.source.style().unpolish(self.source)
-            self.source.style().polish(self.source)
+    def set_source(self, text: str, tone: str, tip: str | None = None):
+        if self.source.text() != text.removeprefix("● ") or \
+                self.source.property("tone") != tone:
+            self.source.set(text, tone)
+        if tip is not None:
+            self.source.setToolTip(tip)
+
+    def set_queue(self, ready: int, making: int):
+        ok, warn = theme.resolve("OK_TEXT"), theme.resolve("WARN_TEXT")
+        parts = []
+        if ready:
+            parts.append(f'<span style="color:{ok}">{ready} ready</span>')
+        if making:
+            parts.append(f'<span style="color:{warn}">{making} making</span>')
+        self.rows["queue"][1].setText(" · ".join(parts) or "empty")
+
+    def set_session(self, minutes: str, lines: str, ahead: str, ahead_tip: str = ""):
+        self.tiles["time"].set(minutes, "Time read this session")
+        self.tiles["lines"].set(lines, "Lines read this session")
+        self.tiles["ahead"].set(ahead, ahead_tip or "Lines whose voice was ready when shown")
 
     def set_timing(self, marks: list, history: list[float]):
         """marks: the last line's [(stage, secs, note)] (app/latency.py)."""
@@ -537,7 +730,12 @@ class VoiceConsole(QWidget):
             self.idle.setVisible(not timed)
         self.bars.set_values(history)
         if history:
-            self.median.setText(f"Delay per line · median {statistics.median(history):.2f} s")
+            slow = sum(1 for v in history[-14:] if v >= 1.5)
+            danger = theme.resolve("DANGER_TEXT")
+            self.median.setTextFormat(Qt.RichText)
+            self.median.setText(f"Delay per line · median {statistics.median(history):.2f} s"
+                                + (f' · <span style="color:{danger}">{slow} slow</span>'
+                                   if slow else ""))
         if not marks:
             return
         first = next((t for s, t, _n in marks if s in ("hook", "ocr1", "stable")), 0.0)
@@ -551,6 +749,10 @@ class VoiceConsole(QWidget):
         self._val("voice", how, tone)
         self._val("sound", f"{total:.2f} s",
                   "ok" if total < 0.5 else "warn" if total < 1.5 else "danger")
+        late = how == "made now" and total >= 1.5
+        self.late_text.setText("This line was made late: it wasn't in the queue yet "
+                               "(skipped ahead, or a new voice).")
+        self.late.setVisible(late)
 
     def _val(self, key: str, text: str, tone: str):
         v = self.rows[key][1]
@@ -562,13 +764,46 @@ class VoiceConsole(QWidget):
 
     def set_up_next(self, items: list[dict], colour_of):
         shown = items[:self.UP]
-        for row, it in zip(self.up, shown):
+        for row, ask, item, it in zip(self.up, self.up_asks, self.up_items, shown):
             row.set(it.get("name", ""), it.get("text", ""), it.get("state", ""),
                     colour_of(it.get("name", "")), it.get("t0"))
-            row.show()
-        for row in self.up[len(shown):]:
-            row.hide()
+            ask.set(it.get("ask"), it.get("name", ""))
+            item.show()
+        for item in self.up_items[len(shown):]:
+            item.hide()
         self.up_empty.setVisible(not shown)
+        self.set_queue(sum(1 for it in items if it.get("state") == "ready"),
+                       sum(1 for it in items if it.get("state") in ("queued", "no voice")))
+
+
+class ReadProgress(QWidget):
+    """The Read header's progress: where you are in the story over a thin bar, the
+    percent and the time left (the game's script size and your reading speed)."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("transparent")
+        self.setFixedWidth(250)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(5)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        self.where = label("", "soft")
+        self.rest = label("", "mono")
+        top.addWidget(self.where, 1)
+        top.addWidget(self.rest)
+        v.addLayout(top)
+        from .components import ValueBar
+        self.bar = ValueBar(0.0, 4)
+        v.addWidget(self.bar)
+
+    def set(self, where: str, frac: float | None, rest: str, tip: str = ""):
+        self.where.setText(where)
+        self.rest.setText(rest)
+        self.bar.set_value(frac or 0.0)
+        self.bar.setVisible(frac is not None)
+        self.setToolTip(tip)
 
 
 # ------------------------------------------------------------------ control pill
@@ -597,4 +832,4 @@ class ControlPill(QFrame):
 
 
 __all__ = ["StageBackdrop", "StagePortrait", "DialogueBox", "NameTag", "SentenceWave",
-           "VoiceConsole", "ControlPill"]
+           "VoiceConsole", "ControlPill", "ReadProgress", "StatTile"]

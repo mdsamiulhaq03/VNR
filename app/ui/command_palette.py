@@ -111,6 +111,8 @@ class CommandPalette(QDialog):
         self.list.setFrameShape(QFrame.NoFrame)
         self.list.setItemDelegate(_KeysDelegate(self.list))
         self.list.setUniformItemSizes(True)
+        from PySide6.QtCore import QSize
+        self.list.setIconSize(QSize(16, 16))
         self.list.itemActivated.connect(self._run)
         self.list.itemClicked.connect(self._run)
         lay.addWidget(self.list, 1)

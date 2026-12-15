@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
                                QLabel, QLayout, QLineEdit, QMenu, QPushButton, QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
@@ -129,8 +129,9 @@ def button(text: str = "", icon: str = "", kind: str = "", tip: str = "",
         b.setObjectName(kind)
     b.setAccessibleName((text or tip).strip())
     if icon:
-        col = {"primary": "ON_ACCENT", "danger": "DANGER", "ghost": "ACCENT",
-               "dangerSolid": "#FFFFFF"}.get(kind, "TEXT")
+        col = {"primary": "ON_ACCENT", "danger": "DANGER", "ghost": "ACCENT_TEXT",
+               "dangerSolid": "#FFFFFF", "quiet": "TEXT_SOFT",
+               "link": "ACCENT_TEXT"}.get(kind, "TEXT")
         b.setIcon(theme.icon(icon, col, 16))
         # with text: 6 px of the icon's box is a gap before the words (Fusion's own is ~2)
         b.setIconSize(QSize(21 if text else 15, 15))
@@ -999,20 +1000,26 @@ class Skeleton(QFrame):
 
 
 class CollapsibleSection(QWidget):
-    """A titled section whose body folds away."""
+    """A titled section whose body folds away. row=True: the canvas drawer row ("More ·
+    Accent, age, effect… ›"): the title, a one-line summary, a chevron at the right, a
+    hairline under it."""
     toggled = Signal(bool)
 
-    def __init__(self, title: str, body: QWidget | None = None, open_: bool = True):
+    def __init__(self, title: str, body: QWidget | None = None, open_: bool = True,
+                 row: bool = False):
         super().__init__()
         self.setObjectName("transparent")
+        self.row = row
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
+        lay.setSpacing(8 if not row else 0)
         head = QWidget()
-        head.setObjectName("collapseHead")
+        head.setObjectName("sectionRow" if row else "collapseHead")
+        head.setAttribute(Qt.WA_StyledBackground, row)
+        self.head = head
         hl = QHBoxLayout(head)
-        hl.setContentsMargins(0, 0, 0, 0)
-        hl.setSpacing(6)
+        hl.setContentsMargins(2 if row else 0, 0, 2 if row else 0, 0)
+        hl.setSpacing(10 if row else 6)
         self.btn = QPushButton(title)
         self.btn.setObjectName("disclosure")      # a heading, not an accent link
         self.btn.setCursor(Qt.PointingHandCursor)
@@ -1022,21 +1029,53 @@ class CollapsibleSection(QWidget):
         self.btn.setFont(f)
         self.btn.clicked.connect(lambda: self.set_open(not self._open, emit=True))
         hl.addWidget(self.btn)
-        hl.addStretch(1)
+        self.summary = ElidedLabel("", "sectionSummary") if row else None
+        if row:
+            head.setFixedHeight(44)
+            self.btn.setFixedWidth(84)
+            self.summary.setCursor(Qt.PointingHandCursor)
+            self.summary.mousePressEvent = lambda _e: self.set_open(not self._open, emit=True)
+            hl.addWidget(self.summary, 1)
+            self.chev = QLabel()
+            self.chev.setObjectName("transparent")
+            hl.addWidget(self.chev)
+        else:
+            hl.addStretch(1)
         self.extra = QHBoxLayout()           # trailing widgets (legend, counts)
         self.extra.setSpacing(8)
         hl.addLayout(self.extra)
         lay.addWidget(head)
         self.body = body or QWidget()
-        lay.addWidget(self.body)
+        if row:
+            wrap = QWidget()
+            wrap.setObjectName("transparent")
+            wl = QVBoxLayout(wrap)
+            wl.setContentsMargins(2, 10, 2, 12)
+            wl.addWidget(self.body)
+            self._wrap = wrap
+            lay.addWidget(wrap)
+        else:
+            self._wrap = None
+            lay.addWidget(self.body)
         self._title = title
         self._open = True
         self.set_open(open_)
 
+    def set_summary(self, text: str):
+        if self.summary is not None:
+            self.summary.setText(text)
+
     def set_open(self, on: bool, emit: bool = False):
         self._open = on
         self.body.setVisible(on)
-        self.btn.setIcon(theme.icon("chevron-down" if on else "chevron-right", "TEXT_2", 14))
+        if self._wrap is not None:
+            self._wrap.setVisible(on)
+            self.chev.setPixmap(theme.pixmap("chevron-down" if on else "chevron-right",
+                                             "TEXT_2", 15))
+            self.btn.setIcon(QIcon())
+            self.summary.setVisible(not on)
+        else:
+            self.btn.setIcon(theme.icon("chevron-down" if on else "chevron-right", "TEXT_2", 14))
         self.btn.setToolTip(("Hide " if on else "Show ") + self._title.lower())
         if emit:
             self.toggled.emit(on)
@@ -1119,6 +1158,104 @@ class Sparkline(QWidget):
             p.drawRoundedRect(QRectF(x, h - bh, bw, bh), 1.5, 1.5)
 
 
+def paint_gender_mark(p: QPainter, box: QRectF, gender: str, colour: QColor) -> None:
+    """The gender as an outlined shape: male a square, female a circle, other a
+    diamond (the canvas marks; colour is not the only cue)."""
+    from PySide6.QtGui import QPainterPath
+    p.setPen(QPen(colour, 2))
+    p.setBrush(Qt.NoBrush)
+    r = box.adjusted(1, 1, -1, -1)
+    if gender == "male":
+        p.drawRoundedRect(r, 1.5, 1.5)
+    elif gender == "female":
+        p.drawEllipse(r)
+    else:
+        path = QPainterPath()
+        c = r.center()
+        path.moveTo(c.x(), r.top())
+        path.lineTo(r.right(), c.y())
+        path.lineTo(c.x(), r.bottom())
+        path.lineTo(r.left(), c.y())
+        path.closeSubpath()
+        p.drawPath(path)
+
+
+def gender_icon(gender: str, size: int = 12) -> QIcon:
+    """The gender shape (square / circle / diamond) as an icon, in its colour."""
+    from PySide6.QtGui import QPixmap
+    dpr = 2
+    pm = QPixmap(size * dpr, size * dpr)
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    paint_gender_mark(p, QRectF(1, 1, size - 2, size - 2), gender,
+                      QColor(theme.gender_color(gender)))
+    p.end()
+    return QIcon(pm)
+
+
+class GenderMark(QWidget):
+    """A character's gender as a small shape in its colour."""
+
+    def __init__(self, gender: str = "unknown", size: int = 11):
+        super().__init__()
+        self.setFixedSize(size + 2, size + 2)
+        self.gender = gender
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def set_gender(self, g: str):
+        if g != self.gender:
+            self.gender = g
+            self.setToolTip({"male": "Male", "female": "Female"}.get(g, "Gender not set"))
+            self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        paint_gender_mark(p, QRectF(1, 1, self.width() - 2, self.height() - 2), self.gender,
+                          QColor(theme.gender_color(self.gender)))
+
+
+class StatusChip(QLabel):
+    """A rounded status chip with a dot painted in front (the canvas "● Game hook",
+    "● Engine ready"): tone "ok" / "warn" / "danger" colours chip and dot; no tone, no
+    dot. A leading "● " in the text is dropped (the dot is drawn, not typed)."""
+
+    def __init__(self, text: str = "", tone: str = ""):
+        super().__init__()
+        self.setObjectName("statusChip")
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.set(text, tone)
+
+    def setText(self, text: str):                     # noqa: N802 (Qt name)
+        super().setText((text or "").removeprefix("● ").removeprefix("●"))
+
+    def set(self, text: str, tone: str = "", tip: str | None = None):
+        self.setText(text)
+        if self.property("tone") != tone:
+            self.setProperty("tone", tone)
+            self.style().unpolish(self)
+            self.style().polish(self)
+        self.setIndent(14 if tone else 0)
+        if tip is not None:
+            self.setToolTip(tip)
+        self.update()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        tone = self.property("tone") or ""
+        if not tone:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.resolve({"ok": "OK", "warn": "WARN",
+                                         "danger": "DANGER"}.get(tone, "TEXT_3"))))
+        cr = self.contentsRect()
+        p.drawEllipse(QRectF(cr.x() + 1, self.height() / 2 - 3.5, 7, 7))
+
+
 class ValueBar(QWidget):
     """A thin rounded progress bar (story progress, memory used)."""
 
@@ -1139,7 +1276,7 @@ class ValueBar(QWidget):
         r = QRectF(0, 0, self.width(), self.height())
         rad = self.height() / 2
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(theme.BORDER))
+        p.setBrush(QColor(theme.TRACK))
         p.drawRoundedRect(r, rad, rad)
         if self.value > 0:
             p.setBrush(QColor(getattr(theme, self.role, theme.ACCENT)))
@@ -1197,7 +1334,7 @@ class ProgressRing(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(5, 5, -5, -5)
-        p.setPen(QPen(QColor(theme.HOVER), 8))
+        p.setPen(QPen(QColor(theme.TRACK), 8))
         p.drawEllipse(r)
         pen = QPen(QColor(theme.ACCENT), 8)
         pen.setCapStyle(Qt.RoundCap)

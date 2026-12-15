@@ -84,9 +84,16 @@ def test_keys_page_through(hist):
 
 def test_games_page_uses_the_history_chart(win, app):
     from app.ui.games_view import PlayTimeHistory
+    from PySide6.QtWidgets import QPushButton
     win.tabs.setCurrentWidget(win.games_view)
     app.processEvents()
-    assert win.games_view.scroll.widget().findChildren(PlayTimeHistory)
+    page = win.games_view.scroll.widget()
+    # the year heatmap first (the board); the chart is one click away, built on demand
+    month = [b for b in page.findChildren(QPushButton) if b.text() == "Month view"]
+    assert month
+    month[0].click()
+    app.processEvents()
+    assert page.findChildren(PlayTimeHistory)
 
 
 @pytest.mark.parametrize("h", [24, 30, 40])

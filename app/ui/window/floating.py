@@ -51,6 +51,8 @@ class FloatingMixin:
             "quit": lambda: self.quit_app(),
             "resume": lambda: self._resume_held(),
             "face": lambda: self._grab_speaker_face(),
+            "skip": lambda: self._skip_line(),
+            "fix": lambda: (self._show_window(), self._line_quick("fix")),
         }
         self._float_actions = actions
         old = getattr(self, "chat_head", None)

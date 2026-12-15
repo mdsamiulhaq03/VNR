@@ -32,7 +32,7 @@ def test_stats_chips():
     from app.ui.dashboard import stats_chips
     chips = stats_chips(1, 5, True)
     assert chips[0][0].endswith("1 character") and chips[1][0].endswith("5 lines read")
-    assert chips[-1] == ("● Reading", True)
+    assert chips[-1] == ("Reading", True)
     assert not any(live for _, live in stats_chips(2, 1, False, 0))
 
 

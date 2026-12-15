@@ -22,6 +22,14 @@ from ..settings_view import QUALITY_STEPS, QUICK_STEPS
 from .common import iso_lang
 
 
+class _Ask:
+    """An Up next line that can't be made yet because it needs the player: its speaker
+    is a name the game sets while you play (ask: {"kind": "name", "tag"})."""
+
+    def __init__(self, speaker: str, text: str, ask: dict):
+        self.speaker, self.text, self.ask = speaker, text, ask
+
+
 class ReadingMixin:
     def _interpret(self, lines: list, boxes: list | None = None,
                    name: str | None = None, styled: bool | None = None,
@@ -343,6 +351,9 @@ class ReadingMixin:
         lid = script_id(line_id)
         self._depth_tuner().arrived(text)            # was the last guess for this line right?
         self._advance_cmd = (int(extra.get("cmd") or 0), line_id)   # to move the game on
+        # the speaker's sprite (hook v9+): for portraits of this character
+        self._hook_spr = (name or NARRATOR, extra.get("spr"), int(extra.get("cmd") or 0),
+                          time.monotonic())
         rolled = bool(extra.get("rollback"))          # the player went back to this line
         self._heard_ctx = {"lid": lid, "seen": bool(extra.get("seen")), "rollback": rolled}
         if not rolled:
@@ -373,6 +384,8 @@ class ReadingMixin:
         self._last_depth = depth
         nxt = (extra or {}).get("next") or []
         tuner.guessed(nxt[0].get("what", "") if nxt else "")   # only the hook's own guess
+        self._note_no_look_ahead(bool(nxt))
+        self._ahead_at = (lid, extra)          # (Up next's questions look ahead again)
         lines = self._ahead_lines(lid, extra or {}, depth if whole else 1)
         if lines is None:
             return
@@ -382,8 +395,15 @@ class ReadingMixin:
         for i, line in enumerate(lines):
             if line is None:
                 continue
+            if isinstance(line, _Ask):       # a speaker the game names later: ask
+                self.up_next.append({"name": line.speaker, "text": line.text,
+                                     "state": "ask", "ask": line.ask})
+                continue
             item = {"name": line.speaker, "text": line.text, "state": "queued",
                     "t0": time.monotonic()}                        # (Up next: "making… 1.2 s")
+            same = self._similar_speaker(line.speaker)
+            if same:                         # a new name close to one in the Cast
+                item["ask"] = {"kind": "same", "who": same}
             self.up_next.append(item)
             on_state = (lambda st, it=item, t=tok:
                         t == self._ahead_token and it.__setitem__("state", st))
@@ -396,6 +416,24 @@ class ReadingMixin:
                                 stale=lambda t=tok: t != self._ahead_token)
             applog.log("speech", f"ahead +{i + 1} ({'next line' if i == 0 else 'quiet time'})"
                                  f": {line.speaker} | {applog.short(line.text, 60)!r}")
+
+    NO_AHEAD_WARN = 20     # hook lines in a row without any next line: say so (once a game)
+
+    def _note_no_look_ahead(self, has_next: bool):
+        """A game whose hook never sends the next lines gets no voices made ahead. Menus
+        and branches leave a line or two without any; a long run means the hook can't
+        read this game's script (a Ren'Py change), so put it in the log."""
+        if has_next:
+            self._no_ahead = 0
+            return
+        self._no_ahead = getattr(self, "_no_ahead", 0) + 1
+        warned = getattr(self, "_no_ahead_warned", set())
+        self._no_ahead_warned = warned
+        if self._no_ahead >= self.NO_AHEAD_WARN and self.game not in warned:
+            warned.add(self.game)
+            applog.warn("hook", f"{self.game}: the game hook sent no next lines for "
+                                f"{self._no_ahead} lines in a row, so voices aren't made "
+                                "ahead for this game")
 
     def _depth_tuner(self):
         t = getattr(self, "_tuner", None)
@@ -455,6 +493,10 @@ class ReadingMixin:
         script = self._matcher.script
         name = learned.speaker(script, nxt.tag) if nxt.tag else NARRATOR
         if not name:                                       # a name the game sets later
+            if nxt.tag and "tag:" + nxt.tag not in learned.unsure:
+                text = learned.fill(nxt.text)              # Up next asks for the name
+                return _Ask(nxt.tag, text if text is not None else nxt.text,
+                            {"kind": "name", "tag": nxt.tag})
             return None
         text = learned.fill(nxt.text)                      # [variables] seen before
         if text is None:
@@ -470,6 +512,86 @@ class ReadingMixin:
         if self._not_read(name, text, group=group):
             return None
         return self._make_line(name, text, hint)
+
+    # ---- Up next's questions ----
+    def _similar_speaker(self, name: str) -> str:
+        """A character already in the Cast whose name is close to this new speaker's
+        ("Lora?" / "Lora (young)" / "Young Lora" -> "Lora"), or "". Only for names not
+        met yet, never for a pair the player said are two people."""
+        if not name or name == NARRATOR:
+            return ""
+        chars = self.cfg.characters(self.game)
+        rec = chars.get(name)
+        if rec is not None and not rec.get("unmet"):
+            return ""
+        apart = {tuple(x) for x in self.cfg.game_info(self.game).get("distinct_speakers") or []
+                 if isinstance(x, (list, tuple)) and len(x) == 2}
+        import difflib
+        import re as _re
+
+        def norm(n: str) -> str:
+            return _re.sub(r"[^a-z0-9 ]+", "", n.lower()).strip()
+        a = norm(name)
+        if len(a) < 3:
+            return ""
+        aw = set(a.split())
+        best, score = "", 0.0
+        for other, orec in chars.items():
+            if other in (name, NARRATOR) or orec.get("unmet") or (name, other) in apart:
+                continue
+            if self.cfg.is_group(self.game, other):
+                continue
+            b = norm(other)
+            if len(b) < 3:
+                continue
+            r = difflib.SequenceMatcher(None, a, b).ratio()
+            bw = set(b.split())
+            if (aw < bw or bw < aw) and min(len(w) for w in (aw & bw) or {""}) >= 3:
+                r = max(r, 0.9)                  # "Lora" / "Young Lora"
+            if r > score:
+                best, score = other, r
+        return best if score >= 0.8 else ""
+
+    def _up_next_answer(self, kind: str, ask: dict, who: str, yes: bool):
+        """A button under an Up next line: "Name it", "It's X" or "Someone else"."""
+        game = self.game
+        if kind == "name":
+            from PySide6.QtWidgets import QInputDialog
+            tag = ask.get("tag", "")
+            name, ok = QInputDialog.getText(
+                self, "Name this character",
+                "The game sets this name while you play (often your own character's).\n"
+                "What is it?")
+            name = (name or "").strip()
+            if not (ok and name and tag):
+                return
+            learned = getattr(self, "_learned", None)
+            if learned is None:
+                learned = self._learned = Learned()
+            learned.names[tag] = name
+            gi = self.cfg.settings.games.get(game)
+            if gi is not None:
+                gi["script_learned"] = learned.to_dict()
+                self.cfg.save_soon()
+            self._set_status(f"Named: {name}. Their next lines are made ahead")
+        elif kind == "same":
+            other = ask.get("who", "")
+            if not other:
+                return
+            if yes:
+                self.cfg.merge_character(game, who, other)
+                self._reload_characters()
+                self._set_status(f"{who} is {other}: same character and voice from now on")
+            else:
+                gi = self.cfg.settings.games.setdefault(game, {})
+                pairs = list(gi.get("distinct_speakers") or [])
+                pairs.append([who, other])
+                gi["distinct_speakers"] = pairs[-200:]
+                self.cfg.save_soon()
+                self._set_status(f"{who} is a new character (not {other})")
+        at = getattr(self, "_ahead_at", None)
+        if at is not None:
+            self._prefetch_next(*at)              # the look-ahead with the answer
 
     def _meet_ahead(self, name: str, tag: str | None) -> bool:
         """A script speaker not in the Cast yet (often a side character's first line):
@@ -1067,8 +1189,8 @@ class ReadingMixin:
             self._update_stats()
         self.preview.set_name_on_top(shown != NARRATOR)
         self._show_line(name, text, rec, design, mood_hint, label=shown if group else "")
-        if auto_advance and not skipping and not rec.get("portrait"):
-            self._auto_face_soon(name)
+        if auto_advance and not skipping:
+            self._auto_face_soon(name)       # no portrait yet, or one the sprite can beat
         mood = ""
         if self.cfg.settings.expressive and not skipping and                 self.cfg.emotion_on(self.game, name):
             mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,

@@ -155,6 +155,8 @@ class Directed:
     variant: str = ""            # voice variant (a mood clone) or ""
     speed: float = 1.0           # multiplier for the user's speed
     directions: tuple[str, ...] = ()
+    sure: int = 0                # how sure the mood is, 0-100 (0 = no mood)
+    why: str = ""                # what it was read from ("the stage direction *smiles*")
 
 
 def _mood_of(direction: str) -> Mood | None:
@@ -362,6 +364,7 @@ def parse(text: str, *, act: bool = True, vocalize: bool = True,
 
     mood: Mood | None = None
     chosen = ""
+    sure, why = 0, ""
     already_sound = _moaning(re.sub(_PH + r"\d+" + _PH, " ", raw))
     fills: list[str] = []
     for d in dirs:
@@ -378,6 +381,8 @@ def parse(text: str, *, act: bool = True, vocalize: bool = True,
         fills.append(fill)
         if m and mood is None:
             mood, chosen = m, d
+            sure, why = (95, f"the stage direction *{d}*") if _mood_of(d) else \
+                (90, f"the sound *{d}*")
 
     def put(match: re.Match) -> str:
         return f" {fills[int(match.group(1))]} "
@@ -402,34 +407,46 @@ def parse(text: str, *, act: bool = True, vocalize: bool = True,
     if hint.startswith("!"):                   # the player chose this line's mood
         mood = BY_NAME.get(hint[1:], NEUTRAL)
         chosen = ""
+        sure, why = 100, "your choice for this line"
     if mood is None and hint:
         mood = BY_NAME.get(hint)
+        if mood is not None:
+            sure, why = 90, "the speaker's name tag"
     if mood is None:
         moans = _moaning(spoken)
         if thought:
             mood = _INFERRED["thought"]
+            sure, why = 85, "the line in brackets (a thought)"
         elif moans:
             mood = BY_NAME["aroused"]
+            sure, why = 80, "the sounds in the line"
         elif hearts:
             mood = BY_NAME["seductive"]
+            sure, why = 70, "the hearts in the line"
         elif tilde:
             mood = BY_NAME["playful"]
+            sure, why = 60, "the ~ in the line"
         elif shouting or "!!" in spoken:
             angry = shouting and (re.search(r"\?!|!\?", spoken) or _ANGRY_WORDS.search(spoken))
-            mood = BY_NAME["angry"] if angry or _ANGRY_WORDS.search(spoken) \
-                else _INFERRED["excited"]
+            angry = bool(angry or _ANGRY_WORDS.search(spoken))
+            mood = BY_NAME["angry"] if angry else _INFERRED["excited"]
+            sure, why = (75 if angry else 65), ("the shouting" if shouting else "the !!")
         elif _STUTTER.search(spoken):
             mood = BY_NAME["scared"] if "!" in spoken else BY_NAME["shy"]
+            sure, why = 55, "the stutter"
         elif spoken.count("…") + spoken.count("...") >= 3:
             mood = BY_NAME["shy"]
+            sure, why = 50, "the pauses (…)"
 
     spoken = _tidy(spoken)
     if not _WORD.search(_TAG.sub("", spoken)):
         spoken = ""
     mood = mood or NEUTRAL
+    if not mood.name:
+        sure, why = 0, ""
     if not act:                         # only strip: same voice, same speed
-        return Directed(spoken, mood.name, "", 1.0, tuple(dirs))
-    out = Directed(spoken, mood.name, mood.variant, mood.speed, tuple(dirs))
+        return Directed(spoken, mood.name, "", 1.0, tuple(dirs), sure, why)
+    out = Directed(spoken, mood.name, mood.variant, mood.speed, tuple(dirs), sure, why)
     if not spoken:
         return out
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from .detect import game_root
 
 PORT = 47811
-VERSION = 8     # 8: ital (whole line in {i}); 7: v, sid, seq on every packet; seen, rollback on lines; ident (save dir|build), cmd port (advance)
+VERSION = 11    # 11: look-ahead follows if (plain conditions), call and return; 10: look-ahead reads Ren'Py 8.1+ TranslateSay lines; 9: spr (speaker's sprite) on lines, sprite render command; 8: ital (whole line in {i}); 7: v, sid, seq on every packet; seen, rollback on lines; ident (save dir|build), cmd port (advance)
 FILE = "zz_vnreader_hook.rpy"
 MARKER = "# VN Reader hook"
 
@@ -184,23 +184,74 @@ init 999 python:
         except Exception:
             return ""
 
-    _vnr_stop = ("Menu", "If", "While", "Call", "Return")
+    _vnr_stop = ("Menu", "While")
+
+    def _vnr_cond(cond):
+        """An if's condition, worked out now: True/False, or None when it can't be
+        (it calls something: that could change the game, so it's never run here; the
+        same rule Ren'Py's own prediction uses)."""
+        try:
+            text = u"%s" % (cond,)
+            if "(" in text:
+                return None
+            return bool(renpy.python.py_eval(cond))
+        except Exception:
+            return None
 
     def _vnr_ahead(n=5):
-        """The next few lines of dialogue the script will reach from the current one
-        (up to a menu, a condition or a call, where the way on isn't known yet). Read
-        from the running game, so it works when only compiled scripts ship."""
+        """The next few lines of dialogue the script will reach from the current one.
+        Follows jumps, calls and returns, and ifs whose condition is a plain test of
+        the game's variables (worked out as they are now); stops at a menu, a loop or
+        anything else whose way on isn't known yet. Read from the running game, so it
+        works when only compiled scripts ship. Never changes the game's state."""
         out = []
         try:
             script = renpy.game.script
-            node = script.lookup(renpy.game.context().current)
+            ctx = renpy.game.context()
+            node = script.lookup(ctx.current)
             node = getattr(node, "next", None)
+            calls = []                     # return sites of calls made in this walk
+            try:                           # the game's own call stack (a copy)
+                returns = list(ctx.return_stack)
+            except Exception:
+                returns = []
             steps = 0
-            while node is not None and len(out) < n and steps < 200:
+            while node is not None and len(out) < n and steps < 300:
                 steps += 1
                 kind = type(node).__name__
                 if kind in _vnr_stop:
                     break
+                if kind == "If":
+                    nxt = getattr(node, "next", None)
+                    for cond, block in node.entries:
+                        ok = _vnr_cond(cond)
+                        if ok is None:
+                            nxt = False
+                            break
+                        if ok:
+                            nxt = block[0] if block else getattr(node, "next", None)
+                            break
+                    if nxt is False:
+                        break
+                    node = nxt
+                    continue
+                if kind == "Call":
+                    if getattr(node, "expression", False):
+                        break
+                    label = node.label
+                    if label.startswith("."):
+                        label = (getattr(node, "global_label", "") or "") + label
+                    calls.append(getattr(node, "next", None))
+                    node = script.lookup(label)
+                    continue
+                if kind == "Return":
+                    if calls:
+                        node = calls.pop()
+                    elif returns:
+                        node = script.lookup(returns.pop())
+                    else:
+                        break
+                    continue
                 if kind == "Translate":
                     block = getattr(node, "block", None)
                     node = block[0] if block else node.next
@@ -210,12 +261,63 @@ init 999 python:
                         break
                     node = script.lookup(node.target)
                     continue
-                if kind == "Say" and node.who != "extend":
+                # Any kind of dialogue: Ren'Py 8.1+ compiles it to TranslateSay (a Say
+                # subclass), and a later version may add others; by name as a fallback.
+                try:
+                    is_say = isinstance(node, renpy.ast.Say)
+                except Exception:
+                    is_say = kind in ("Say", "TranslateSay")
+                if is_say and getattr(node, "who", None) != "extend":
                     what = _vnr_clean(_vnr_fill(renpy.substitute(node.what or "")))
                     if what.strip():
                         out.append({{"who": _vnr_char_name(node.who), "what": what,
                                     "id": "%s:%s" % (node.filename, node.linenumber)}})
                 node = getattr(node, "next", None)
+        except Exception:
+            pass
+        return out
+
+    def _vnr_sprite_info(c):
+        """The speaker's sprite: its image tag (only one the game itself ties to the
+        character, never a guess), attributes and place on screen."""
+        out = {{"render": _vnr_can_render()}}
+        try:
+            out["scr"] = [int(config.screen_width), int(config.screen_height)]
+        except Exception:
+            pass
+        try:
+            out["rv"] = [int(x) for x in tuple(renpy.version_tuple)[:3]]
+        except Exception:
+            pass
+        try:
+            out["shown"] = [u"%s" % (t,) for t in
+                            list(renpy.get_showing_tags("master"))[:8]]
+        except Exception:
+            pass
+        tag = None
+        try:
+            if hasattr(renpy, "get_say_image_tag"):
+                tag = renpy.get_say_image_tag()
+        except Exception:
+            tag = None
+        if not tag:
+            try:
+                tag = getattr(c, "image_tag", None)
+            except Exception:
+                tag = None
+        if not isinstance(tag, _vnr_strs) or not tag:
+            return out
+        out["tag"] = tag
+        try:
+            a = renpy.get_attributes(tag)
+            if a:
+                out["attrs"] = [u"%s" % (x,) for x in a][:12]
+        except Exception:
+            pass
+        try:
+            b = renpy.get_image_bounds(tag)
+            if b:
+                out["bounds"] = [float(x) for x in b]
         except Exception:
             pass
         return out
@@ -239,7 +341,13 @@ init 999 python:
             dyn = bool(getattr(c, "dynamic", False))
         except Exception:
             dyn = False
-        _vnr_send({{"t": "say", "who": who or "", "what": line["what"], "id": line["id"],
+        spr = None
+        if c is not None:
+            try:
+                spr = _vnr_sprite_info(c)
+            except Exception:
+                spr = None
+        _vnr_send({{"t": "say", "spr": spr, "who": who or "", "what": line["what"], "id": line["id"],
                    "how": how, "odd": odd, "dyn": dyn, "game": _vnr_game,
                    "dir": _vnr_dir, "ident": _vnr_ident, "next": line["next"],
                    "seen": line["seen"],
@@ -286,6 +394,62 @@ init 999 python:
         except Exception:
             pass
 
+    # Sprites are drawn only into VN Reader's own temp folder, nowhere else.
+    try:
+        import os as _vnr_os
+        import tempfile as _vnr_tempfile
+        _vnr_spr_dir = _vnr_os.path.normcase(_vnr_os.path.abspath(_vnr_os.path.join(
+            _vnr_tempfile.gettempdir(), "VNReader", "sprites")))
+    except Exception:
+        _vnr_spr_dir = None
+
+    def _vnr_can_render():
+        try:
+            d = getattr(renpy.display, "draw", None)
+            return d is not None and hasattr(d, "screenshot") and                 hasattr(renpy.display, "render")
+        except Exception:
+            return False
+
+    def _vnr_render(msg):
+        """Draw the image shown with a tag, as it is on screen now (its transforms, ATL
+        and layered parts, at their current time), twice: over black into `path` and
+        over white into `path` + "_w" - VN Reader works the transparency out from the
+        pair. Only into VN Reader's own temp folder. Replies with the outcome. (The same
+        drawing renpy.render_to_surface does in Ren'Py 8.5, which older versions lack.)"""
+        ok, err = False, ""
+        try:
+            tag, path = msg.get("tag"), msg.get("path")
+            if not isinstance(tag, _vnr_strs) or not isinstance(path, _vnr_strs):
+                raise ValueError("bad request")
+            full = _vnr_os.path.normcase(_vnr_os.path.abspath(path))
+            if _vnr_spr_dir is None or not full.endswith(".png") or                     _vnr_os.path.dirname(full) != _vnr_spr_dir:
+                raise ValueError("path refused")
+            if not _vnr_can_render():
+                raise ValueError("unsupported")
+            ent = None
+            for e in renpy.game.context().scene_lists.layers.get("master", []):
+                if e.tag == tag:
+                    ent = e
+            if ent is None:
+                raise ValueError("not shown")
+            now = renpy.display.core.get_time()
+            st = (now - ent.show_time) if ent.show_time is not None else 0.0
+            at = (now - ent.animation_time) if ent.animation_time is not None else st
+            sw, sh = int(config.screen_width), int(config.screen_height)
+            try:
+                import pygame_sdl2 as _vnr_pg
+            except Exception:
+                import pygame as _vnr_pg
+            for colour, out in (("#000", full), ("#fff", full[:-4] + "_w.png")):
+                box = renpy.store.Fixed(renpy.store.Solid(colour), ent.displayable,
+                                        xysize=(sw, sh))
+                r = renpy.display.render.render(box, sw, sh, st, at)
+                _vnr_pg.image.save(renpy.display.draw.screenshot(r), out)
+            ok = True
+        except Exception as e:
+            err = (u"%s" % (e,))[:120] or type(e).__name__
+        _vnr_send({{"t": "sprite", "req": msg.get("req"), "ok": ok, "err": err}})
+
     def _vnr_poll():
         if _vnr_cmd is None:
             return
@@ -298,6 +462,8 @@ init 999 python:
                 msg = _vnr_json.loads(data.decode("utf-8"))
                 if msg.get("t") == "dismiss":
                     _vnr_dismiss(msg.get("id"))
+                elif msg.get("t") == "sprite":
+                    _vnr_render(msg)
             except Exception:
                 pass
 

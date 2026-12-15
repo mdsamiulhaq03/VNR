@@ -44,8 +44,16 @@ class ControlPill(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(frame)
         lay = QHBoxLayout(frame)
-        lay.setContentsMargins(6, 4, 6, 4)
+        lay.setContentsMargins(12, 4, 6, 4)
         lay.setSpacing(2)
+        # who is speaking and in what mood (the canvas pill: "Lora? · calm")
+        self.who = QLabel("")
+        self.who.setObjectName("pillWho")
+        self.who.hide()
+        lay.addWidget(self.who)
+        self.who_sep = vline()
+        self.who_sep.hide()
+        lay.addWidget(self.who_sep)
 
         self.note = QLabel("")
         self.note.setObjectName("footnote")
@@ -57,10 +65,11 @@ class ControlPill(QWidget):
         self.b_resume.hide()
         lay.addWidget(self.b_resume)
         self.buttons: dict = {}
-        spec = [("toggle", "play", False), ("pause", "pause", False),
-                ("replay", "rotate-ccw", False), ("stop", "x", False), None,
-                ("auto", "arrow-right", True), ("mute", "volume-2", True), None,
-                ("face", "scan-face", False), ("open", "app-window", False)]
+        spec = [("toggle", "power", False), ("pause", "pause", False),
+                ("stop", "square", False), ("replay", "rotate-ccw", False),
+                ("skip", "skip-forward", False), None,
+                ("auto", "chevrons-right", True), ("mute", "volume-2", True), None,
+                ("face", "camera", False), ("open", "external-link", False)]
         for item in spec:
             if item is None:
                 lay.addWidget(vline())
@@ -95,13 +104,15 @@ class ControlPill(QWidget):
 
     def set_state(self, reading: bool, paused: bool, auto: bool, muted: bool):
         b = self.buttons
-        self._icon(b["toggle"], "square" if reading else "play")
+        b["toggle"].setIcon(theme.icon("power", "OK" if reading else "TEXT_2", 16,
+                                       active="TEXT"))
         b["toggle"].setToolTip(self._tip("Stop reading" if reading else "Start reading",
                                          "toggle"))
         self._icon(b["pause"], "play" if paused else "pause")
         b["pause"].setToolTip(self._tip("Resume" if paused else "Pause", "pause"))
         b["replay"].setToolTip(self._tip("Replay last line", "replay"))
-        b["stop"].setToolTip(self._tip("Stop speaking (skip this line)", "stop"))
+        b["stop"].setToolTip(self._tip("Stop speaking", "stop"))
+        b["skip"].setToolTip("Skip this line: stop its voice and go to the next line")
         for name, on, tip in (("auto", auto, "Auto-advance"), ("mute", muted, "Mute")):
             b[name].blockSignals(True)
             b[name].setChecked(on)
@@ -109,8 +120,15 @@ class ControlPill(QWidget):
             b[name].setToolTip(self._tip(f"{tip}: {'on' if on else 'off'}",
                                          "advance" if name == "auto" else ""))
         self._icon(b["mute"], "volume-x" if muted else "volume-2")
-        b["face"].setToolTip(self._tip("Portrait from the speaker's face", "face"))
+        b["face"].setToolTip(self._tip("Screenshot: the speaker's face becomes their "
+                                       "portrait", "face"))
         b["open"].setToolTip("Open VN Reader")
+
+    def set_who(self, text: str):
+        self.who.setText(text)
+        self.who.setVisible(bool(text))
+        self.who_sep.setVisible(bool(text))
+        self.adjustSize()
 
     def set_note(self, note: str):
         self.note.setText(f"  {note}" if note else "")
@@ -172,6 +190,8 @@ class ChatHead(QWidget):
         self._dragging = False
         self._anim: QPropertyAnimation | None = None
         self.pill = ControlPill(actions, key_for)
+        self._progress = 0.0
+        self._mood = ""
         self._top_timer = QTimer(self, interval=1500, timeout=self._stay_on_top)
         self._update_tip()
 
@@ -182,6 +202,7 @@ class ChatHead(QWidget):
         self.reading, self.paused, self.auto, self.muted = reading, paused, auto, muted
         if speaker is not None:
             self.speaker = speaker
+            self._sync_who()
         if ring is not None:
             self.ring = ring or theme.TEXT_2
         if busy is not None:
@@ -189,6 +210,22 @@ class ChatHead(QWidget):
         self.pill.set_state(reading, paused, auto, muted)
         self._update_tip()
         self.update()
+
+    def _sync_who(self):
+        self.pill.set_who(" · ".join(x for x in (self.speaker, self._mood) if x))
+
+    def set_line(self, _html: str, mood: str = ""):
+        """The line being read (the pill shows who and the mood)."""
+        if mood != self._mood:
+            self._mood = mood
+            self._sync_who()
+
+    def set_progress(self, frac: float):
+        """How far into the line the voice is: a thin ring around the bubble."""
+        frac = max(0.0, min(1.0, float(frac or 0.0)))
+        if abs(frac - self._progress) > 0.005:
+            self._progress = frac
+            self.update()
 
     def set_face(self, image: str | None):
         """The speaker's portrait for the bubble (None: the app logo)."""
@@ -380,6 +417,18 @@ class ChatHead(QWidget):
             p.setBrush(Qt.NoBrush)
             grow = 1.5 + w / 2
             p.drawEllipse(circle.adjusted(-grow, -grow, grow, grow))
+
+        # The line's progress: a thin accent arc around the bubble (the canvas ring).
+        if self._progress > 0 and self.reading:
+            track = QColor(theme.BORDER_HOVER)
+            p.setPen(QPen(track, 2.5))
+            p.setBrush(Qt.NoBrush)
+            ring = circle.adjusted(-4, -4, 4, 4)
+            p.drawEllipse(ring)
+            pen = QPen(QColor(theme.ACCENT), 2.5)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            p.drawArc(ring, 90 * 16, -int(self._progress * 360 * 16))
 
         # Making the speaker's voice: a turning accent arc just outside the body.
         if getattr(self, "busy", False):

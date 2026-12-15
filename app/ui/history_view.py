@@ -233,7 +233,7 @@ class HistoryView(QWidget):
         self.quotes.customContextMenuRequested.connect(self._quote_menu)
         self.quotes_empty = EmptyState("sparkles", "No quotes yet",
                                        "Right-click a line (or press the Menu key) and "
-                                       "choose Bookmark (★) to keep it here.")
+                                       "choose Bookmark (the star) to keep it here.")
         self.stack.addWidget(self.quotes)
         self.stack.addWidget(self.quotes_empty)
         self._bookmarks: list[dict] = []
@@ -244,7 +244,7 @@ class HistoryView(QWidget):
         self.chip_row = QHBoxLayout(chips)
         self.chip_row.setContentsMargins(4, 4, 4, 6)
         self.chip_row.setSpacing(6)
-        self.b_marked = chip("★ Bookmarked", checkable=True, tip="Your bookmarked lines (Quotes)",
+        self.b_marked = chip("Bookmarked", checkable=True, tip="Your bookmarked lines (Quotes)",
                              slot=lambda _=False: self.bt_quotes.setChecked(
                                  self.b_marked.isChecked()) if hasattr(self, "bt_quotes")
                              else None)

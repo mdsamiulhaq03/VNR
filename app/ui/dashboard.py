@@ -445,7 +445,12 @@ class StartSteps(QWidget):
         current = next((i for i, s in enumerate(steps) if not s[0]), len(steps))
         for i, ((mark, text, btn), (done, t, action, slot)) in enumerate(zip(self.rows,
                                                                                 steps)):
-            mark.setText("✓" if done else str(i + 1))
+            if done:
+                mark.setText("")
+                mark.setPixmap(theme.pixmap("check", "ACCENT_TEXT", 12, 2.5))
+            else:
+                mark.setPixmap(QPixmap())
+                mark.setText(str(i + 1))
             mark.setProperty("state", "done" if done else ("current" if i == current else ""))
             text.setText(t)
             text.setObjectName("" if i == current else "muted")
@@ -979,7 +984,9 @@ class CastRow(QFrame):
         # The voice: a small dropdown (pick another voice in place) + "No voice yet"
         vrow = QHBoxLayout()
         vrow.setSpacing(6)
-        self.b_voice = QPushButton((voice_label or "Pick a voice") + "  ▾")
+        self.b_voice = QPushButton(voice_label or "Pick a voice")
+        self.b_voice.setIcon(theme.icon("chevron-down", "TEXT_2", 12))
+        self.b_voice.setLayoutDirection(Qt.RightToLeft)
         self.b_voice.setObjectName("castVoice")
         self.b_voice.setCursor(Qt.PointingHandCursor)
         self.b_voice.setToolTip(f"Change {nm.text()}'s voice")
@@ -1166,7 +1173,7 @@ def stats_chips(n_chars: int, n_lines: int, reading: bool, last: float = 0
     chips = [(f"{n_chars} character{'s' if n_chars != 1 else ''}", False),
              (f"{n_lines} line{'s' if n_lines != 1 else ''} read", False)]
     if reading:
-        chips.append(("● Reading", True))
+        chips.append(("Reading", True))
     elif last:
         chips.append(("last " + time.strftime("%d %b", time.localtime(last)), False))
     return chips

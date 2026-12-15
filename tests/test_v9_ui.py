@@ -26,7 +26,7 @@ def test_icons_and_fonts(app):
         used |= set(re.findall(r'''button\([^)]*?,\s*["']([a-z0-9-]+)["']''', f.read_text("utf-8")))
     missing = [u for u in used if u and "-" in u or u.isalpha()]
     missing = [u for u in missing if u not in names and not theme.has_icon(u) and len(u) > 2
-               and u not in ("primary", "ghost", "danger", "icon", "link")]
+               and u not in ("primary", "ghost", "danger", "icon", "link", "small", "quiet")]
     assert not missing, missing
 
 
@@ -46,10 +46,10 @@ def test_pages_and_shortcuts(win, app):
 
 
 def test_sidebar_and_inspector_toggle(win, app):
-    win.sidebar.set_compact(True)                # the rail: always 64 px of icons
-    assert win.sidebar.width() == 64 and not win.sidebar.items[0].text()
+    win.sidebar.set_compact(True)                # the rail: always 56 px of icons (canvas)
+    assert win.sidebar.width() == 56 and not win.sidebar.items[0].text()
     win.sidebar.set_compact(False)
-    assert win.sidebar.width() == 64 and win.sidebar.items[0].accessibleName() == "Read"
+    assert win.sidebar.width() == 56 and win.sidebar.items[0].accessibleName() == "Read"
     was = win.inspector.isVisible()
     win._toggle_inspector()
     assert win.inspector.isVisible() != was and win.cfg.settings.inspector_open != was

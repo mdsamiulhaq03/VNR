@@ -87,9 +87,9 @@ def test_cast_grouped_by_voice_type(win, app):
     win._reload_characters()
     headers = [win.chars.md.list.item(i).text() for i in range(win.chars.md.list.count())
                if win.chars.md.list.item(i).data(0x0100) is None]
-    # Group headings are sentence case (the redesign dropped all-caps labels).
-    assert "Leading Ladies" in headers and "Leading Men" in headers
-    assert headers[0] == "Narrator"
+    # Group headings are overlines, as on the canvas ("LEADING LADIES").
+    assert "LEADING LADIES" in headers and "LEADING MEN" in headers
+    assert headers[0] == "NARRATOR"
     win.chars.cb_group.setCurrentIndex(win.chars.cb_group.findData("name"))
     assert win.cfg.settings.cast_group == "name"
     assert all(win.chars.md.list.item(i).data(0x0100) is not None

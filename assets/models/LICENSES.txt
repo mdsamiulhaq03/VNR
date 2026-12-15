@@ -9,3 +9,7 @@ scrfd_2.5g.onnx
 anime_face_s.onnx
   Anime face detector face_detect_v1.4_s (YOLOv8), deepghs.
   https://huggingface.co/deepghs/anime_face_detection - MIT License.
+
+anime_seg_isnetis.onnx (optional: python tools/get_face_models.py --seg)
+  Anime character segmentation (ISNet), skytnt.
+  https://huggingface.co/skytnt/anime-seg (isnetis.onnx) - Apache License 2.0.

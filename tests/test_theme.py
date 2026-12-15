@@ -38,11 +38,11 @@ def _close(a: QColor, hex_: str, tol: int = 40) -> bool:
 def test_tokens_and_stylesheet_follow_the_theme(app):
     theme.set_mode("light", animate=False)
     assert theme.MODE == "light" and theme.BG == "#F6F4FA" and theme.TEXT == "#17131F"
-    assert theme.ACCENT == "#C2185B" and "#F6F4FA" in app.styleSheet()
+    assert theme.ACCENT == "#6D28D9" and "#F6F4FA" in app.styleSheet()
     theme.set_mode("dark", animate=False)
-    assert theme.MODE == "dark" and theme.BG == "#0B0A12" and theme.PANEL == "#13101C"
-    assert theme.CARD == "#1A1626" and theme.ACCENT == "#F472B6"
-    assert "#13101C" in app.styleSheet()
+    assert theme.MODE == "dark" and theme.BG == "#0B0A12" and theme.PANEL == "#100E18"
+    assert theme.CARD == "#14121D" and theme.ACCENT == "#A78BFA"
+    assert "#14121D" in app.styleSheet()
     # no pure black anywhere in either theme
     for mode in ("light", "dark"):
         assert "#000000" not in theme.PALETTES[mode].values()

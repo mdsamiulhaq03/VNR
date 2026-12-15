@@ -152,6 +152,9 @@ def import_cast(cfg, game: str, src: Path, overwrite: bool = False) -> dict:
                 continue
             rec = _clean_record(rec)
             rec.pop("portrait_file", None)
+            # a portrait brought in by the user is theirs: never replaced automatically
+            rec.pop("portrait_src", None)
+            rec.pop("portrait_score", None)
             have = chars.get(name)
             if rec.get("preset") and (rec["preset"] not in known_presets or not same_presets):
                 for k in _DESIGN:                      # another voice set: design it afresh
@@ -161,6 +164,7 @@ def import_cast(cfg, game: str, src: Path, overwrite: bool = False) -> dict:
                 rec.pop("portrait", None)
                 if pid:
                     rec["portrait"] = pid
+                    rec["portrait_src"] = "manual"
                     report["portraits"] += 1
                 chars[name] = rec
                 if name != NARRATOR and "preset" not in rec:
@@ -184,6 +188,8 @@ def import_cast(cfg, game: str, src: Path, overwrite: bool = False) -> dict:
                     if have.get("portrait"):
                         portraits.delete(base, have["portrait"])
                     have["portrait"], changed = pid, True
+                    have["portrait_src"] = "manual"
+                    have.pop("portrait_score", None)
                     report["portraits"] += 1
             report["updated"] += changed
         info = cfg.game_info(game)

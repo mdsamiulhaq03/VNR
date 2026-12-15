@@ -1002,9 +1002,13 @@ class SettingsView(QWidget):
         af.addRow(self.cb_new_char)
         self.cb_auto_face = QCheckBox("Fill in missing portraits from the speaker's face")
         self.cb_auto_face.setChecked(bool(getattr(s, "auto_portrait", False)))
-        self.cb_auto_face.setToolTip("When a character with no portrait speaks and exactly "
-                                     "one face is on screen, it becomes their portrait. "
-                                     "The portrait hotkey / button works either way.")
+        self.cb_auto_face.setToolTip("When a character with no portrait speaks, a clean "
+                                     "picture of them is looked for: their sprite from the "
+                                     "game (Ren'Py hook), the game's own images, or the "
+                                     "screen - never with the dialogue box or text, and "
+                                     "never when it isn't clear who is speaking. Portraits "
+                                     "you set yourself are never replaced. The portrait "
+                                     "hotkey / button works either way.")
         self.cb_auto_face.toggled.connect(self._auto_portrait)
         af.addRow(self.cb_auto_face)
         self.sp_short = QSpinBox(minimum=0, maximum=40, value=int(s.skip_short or 0),
@@ -1368,7 +1372,10 @@ class SettingsView(QWidget):
 
     def _ai_show(self, msg: str, ok: bool):
         self.b_ai_test.setEnabled(True)
-        self.lbl_ai.setText(("✓ " if ok else "✗ ") + msg)
+        self.lbl_ai.setTextFormat(Qt.RichText)
+        import html as _h
+        self.lbl_ai.setText(theme.img_tag("check" if ok else "x", "OK" if ok else "DANGER")
+                            + "&nbsp; " + _h.escape(msg))
         self.lbl_ai.setVisible(bool(msg))
 
     # ---- OCR ----

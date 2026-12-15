@@ -32,40 +32,52 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractScrollArea, QAbstractSl
 # needs hex).
 PALETTES: dict[str, dict[str, str]] = {
     "light": {
-        "BG": "#F6F4FA", "BG_2": "#FAF9FC", "PANEL": "#FFFFFF", "ELEVATED": "#F1EEF6",
+        "BG": "#F6F4FA", "BG_2": "#EFECF5", "PANEL": "#FBFAFD", "ELEVATED": "#F1EEF6",
         "CARD": "#FFFFFF", "HOVER": "#EBE7F2", "BORDER": "#E4E0EC", "BORDER_HOVER": "#CFC9DA",
         "BORDER_STRONG": "#8E86A2",          # controls: 3.4:1 on panel, 3.2:1 on bg
-        "TEXT": "#17131F", "TEXT_2": "#5B5470", "TEXT_3": "#635C76",   # 4.5:1+ on every surface
-        "ACCENT": "#C2185B", "ACCENT_HOVER": "#AD1457", "ACCENT_PRESSED": "#9C1350",
-        "ACCENT_SOFT": "rgba(194, 24, 91, 0.10)", "ON_ACCENT": "#FFFFFF",
-        "OK": "#15803D", "WARN": "#B45309", "DANGER": "#DC2626",
+        "TEXT": "#17131F", "TEXT_SOFT": "#3A3448", "TEXT_2": "#5B5470",
+        "TEXT_3": "#635C76",                 # 4.5:1+ on every surface
+        "CHIP": "#EEEAF5", "TRACK": "#DDD7E8", "STATUS_BG": "#EFECF5",
+        "ACCENT": "#6D28D9", "ACCENT_HOVER": "#5B21B6", "ACCENT_PRESSED": "#4C1D95",
+        "ACCENT_SOFT": "rgba(109, 40, 217, 0.10)", "ON_ACCENT": "#FFFFFF",
+        "ACCENT_TEXT": "#5B21B6",
+        "OK": "#15803D", "WARN": "#B45309", "DANGER": "#DC2626", "STOP": "#DC2626",
+        "OK_TEXT": "#15803D", "WARN_TEXT": "#92400E", "DANGER_TEXT": "#B91C1C",
+        "OK_SOFT": "rgba(21, 128, 61, 0.10)", "WARN_SOFT": "rgba(217, 119, 6, 0.10)",
         "DANGER_SOFT": "rgba(220, 38, 38, 0.08)",
         "FEMALE": "#C2185B", "MALE": "#0369A1", "UNKNOWN": "#77708A",
-        "NAME": "#0284C7", "DIALOGUE": "#C2185B",
-        "SIDEBAR": "#FFFFFF", "GLASS": "rgba(255, 255, 255, 0.95)",
+        "NAME": "#0284C7", "DIALOGUE": "#6D28D9",
+        "SIDEBAR": "#F6F4FA", "GLASS": "rgba(255, 255, 255, 0.95)",
         "SHADOW": "rgba(23, 19, 31, 0.14)", "SCRIM": "rgba(23, 19, 31, 0.28)",
-        "SELECTION": "#F8D3E4", "SCROLL": "#CFC9DA", "SCROLL_HOVER": "#A9A1B8",
+        "SELECTION": "#E4D9FB", "SCROLL": "#CFC9DA", "SCROLL_HOVER": "#A9A1B8",
     },
+    # The design canvas tokens (Read / Cast / Voices / Games FINAL boards).
     "dark": {
-        "BG": "#0B0A12", "BG_2": "#0F0D17", "PANEL": "#13101C", "ELEVATED": "#1A1626",
-        "CARD": "#1A1626", "HOVER": "#241F33", "BORDER": "#2A2537", "BORDER_HOVER": "#3E3650",
+        "BG": "#0B0A12", "BG_2": "#0E0C16", "PANEL": "#100E18", "ELEVATED": "#1A1726",
+        "CARD": "#14121D", "HOVER": "#23202F", "BORDER": "#24212F", "BORDER_HOVER": "#3E3650",
         "BORDER_STRONG": "#6E6684",          # controls: 3.3:1 on card, 3.6:1 on bg
-        "TEXT": "#F4F1FA", "TEXT_2": "#B8B2C8", "TEXT_3": "#A39CB5",   # 4.5:1+ on every surface
-        "ACCENT": "#F472B6", "ACCENT_HOVER": "#F9A8D4", "ACCENT_PRESSED": "#EC4899",
-        "ACCENT_SOFT": "rgba(244, 114, 182, 0.18)", "ON_ACCENT": "#1A0B14",
-        "OK": "#22C55E", "WARN": "#F59E0B", "DANGER": "#EF4444",
-        "DANGER_SOFT": "rgba(239, 68, 68, 0.14)",
-        "FEMALE": "#F472B6", "MALE": "#7DD3FC", "UNKNOWN": "#8F88A6",
-        "NAME": "#7DD3FC", "DIALOGUE": "#F472B6",
-        "SIDEBAR": "#0B0A12", "GLASS": "rgba(20, 17, 29, 0.96)",
+        "TEXT": "#F4F1FA", "TEXT_SOFT": "#D6D1E3", "TEXT_2": "#B8B2C8",
+        "TEXT_3": "#A39CB5",                 # 4.5:1+ on every surface
+        "CHIP": "#23202F", "TRACK": "#2A2537", "STATUS_BG": "#0E0C16",
+        "ACCENT": "#A78BFA", "ACCENT_HOVER": "#C4B5FD", "ACCENT_PRESSED": "#8B5CF6",
+        "ACCENT_SOFT": "rgba(167, 139, 250, 0.18)", "ON_ACCENT": "#160F2B",
+        "ACCENT_TEXT": "#C4B5FD",
+        "OK": "#22C55E", "WARN": "#F59E0B", "DANGER": "#EF4444", "STOP": "#DC2626",
+        "OK_TEXT": "#86EFAC", "WARN_TEXT": "#FCD34D", "DANGER_TEXT": "#FCA5A5",
+        "OK_SOFT": "rgba(34, 197, 94, 0.12)", "WARN_SOFT": "rgba(245, 158, 11, 0.12)",
+        "DANGER_SOFT": "rgba(239, 68, 68, 0.12)",
+        "FEMALE": "#F472B6", "MALE": "#7DD3FC", "UNKNOWN": "#A39CB5",
+        "NAME": "#7DD3FC", "DIALOGUE": "#A78BFA",
+        "SIDEBAR": "#0B0A12", "GLASS": "rgba(16, 14, 24, 0.94)",
         "SHADOW": "rgba(0, 0, 0, 0.55)", "SCRIM": "rgba(6, 5, 10, 0.55)",
-        "SELECTION": "#4A2140", "SCROLL": "#2E2939", "SCROLL_HOVER": "#453E55",
+        "SELECTION": "#3B2F63", "SCROLL": "#2E2939", "SCROLL_HOVER": "#453E55",
     },
 }
 # Roles an icon colour can stand for (first match wins when a hex value is shared).
-_ICON_ROLES = ("TEXT", "TEXT_2", "TEXT_3", "ON_ACCENT", "ACCENT", "DANGER", "OK", "WARN",
+_ICON_ROLES = ("TEXT", "TEXT_SOFT", "TEXT_2", "TEXT_3", "ON_ACCENT", "ACCENT", "ACCENT_TEXT",
+               "DANGER", "OK", "WARN", "OK_TEXT", "WARN_TEXT", "DANGER_TEXT",
                "FEMALE", "MALE", "UNKNOWN", "NAME", "DIALOGUE", "BORDER_HOVER", "BORDER",
-               "BG", "PANEL", "ELEVATED")
+               "BG", "PANEL", "ELEVATED", "CARD")
 
 MODES = ("system", "light", "dark")
 PREF = "system"            # what the user picked
@@ -74,8 +86,11 @@ MODE = "dark"              # the theme in use ("light" / "dark")
 # Tokens (filled by _set_tokens; dark until apply() runs).
 BG = BG_2 = PANEL = ELEVATED = CARD = HOVER = BORDER = BORDER_HOVER = SCROLL = SCROLL_HOVER = ""
 BORDER_STRONG = ""
-TEXT = TEXT_2 = TEXT_3 = ACCENT = ACCENT_HOVER = ACCENT_PRESSED = ACCENT_SOFT = ON_ACCENT = ""
+TEXT = TEXT_SOFT = TEXT_2 = TEXT_3 = ""
+ACCENT = ACCENT_HOVER = ACCENT_PRESSED = ACCENT_SOFT = ON_ACCENT = ACCENT_TEXT = ""
 OK = WARN = DANGER = DANGER_SOFT = FEMALE = MALE = UNKNOWN = NAME = DIALOGUE = ""
+OK_TEXT = WARN_TEXT = DANGER_TEXT = OK_SOFT = WARN_SOFT = STOP = ""
+CHIP = TRACK = STATUS_BG = ""
 SIDEBAR = GLASS = SHADOW = SCRIM = SELECTION = ""
 WHITE = "#FFFFFF"
 
@@ -83,13 +98,17 @@ SANS = "Inter"
 HEAD = "Outfit"     # headings (page titles, names, big numbers)
 MONO = "JetBrains Mono"
 RADIUS = 12         # controls
-RADIUS_LG = 16      # cards
+RADIUS_LG = 18      # cards, the stage, the console
 RADIUS_SHEET = 22   # dialogs
 RADIUS_POP = 14     # menus, popovers
+RADIUS_SM = 10      # small tiles
 # Type scale (px) and spacing grid (8 px; 4 px only inside controls).
-FS_XS, FS_SM, FS_BASE, FS_MD, FS_LG, FS_XL = 12, 13, 14, 16, 20, 24
-FS_READ = 21        # the line being read
-HEADER_H = 56       # every page header
+FS_XS, FS_SM, FS_BASE, FS_MD, FS_LG, FS_XL = 12, 13, 14, 16, 20, 22
+FS_OVER = 11        # UPPERCASE overlines (letter-spaced)
+FS_READ = 26        # the line being read
+HEADER_H = 64       # every page header
+RAIL_W = 56         # the page rail
+STATUS_H = 28       # the status bar
 
 
 # Preferences (Settings -> Appearance) layered on the palettes.
@@ -125,7 +144,7 @@ def set_prefs(accent: str | None = None, read_px: int | None = None,
             ok = bool(accent) and len(accent.lstrip("#")) == 6
             if not ok:
                 for k in ("ACCENT", "ACCENT_HOVER", "ACCENT_PRESSED", "ACCENT_SOFT",
-                          "DIALOGUE", "SELECTION"):
+                          "ACCENT_TEXT", "ON_ACCENT", "DIALOGUE", "SELECTION"):
                     pal[k] = base[k]
                 continue
             a = "#" + accent.lstrip("#").upper()
@@ -135,6 +154,8 @@ def set_prefs(accent: str | None = None, read_px: int | None = None,
             pal["ACCENT_HOVER"] = _shade(a, 0.15 if dark else -0.08)
             pal["ACCENT_PRESSED"] = _shade(a, -0.15)
             pal["ACCENT_SOFT"] = f"rgba({r}, {g}, {b}, {0.18 if dark else 0.12})"
+            pal["ACCENT_TEXT"] = _shade(a, 0.35) if dark else _shade(a, -0.2)
+            pal["ON_ACCENT"] = ("#160F2B" if _lum(a) > 0.3 else "#FFFFFF")
             pal["DIALOGUE"] = a
             pal["SELECTION"] = _shade(a, -0.55) if dark else _shade(a, 0.80)
     if read_px is not None:
@@ -351,10 +372,28 @@ def _render(name: str, color: str, size: int, stroke: float) -> QPixmap:
     return pm
 
 
-def pixmap(name: str, color: str = "TEXT", size: int = 16, stroke: float = 1.75) -> QPixmap:
+def pixmap(name: str, color: str = "TEXT", size: int = 16, stroke: float = 2.0) -> QPixmap:
     """A Lucide icon as a crisp pixmap (a fixed image: use icon() where it should follow
     theme changes)."""
     return _render(name, resolve(color), size, stroke)
+
+
+def img_src(name: str, color: str = "TEXT", size: int = 14) -> str:
+    """A Lucide icon as a small PNG file, for rich text: <img src="…" width=… height=…>
+    (Qt's rich text can't draw an SVG with a theme colour itself). Cached per colour."""
+    col = resolve(color)
+    d = os.path.join(tempfile.gettempdir(), "vnreader_img")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, f"{name}_{col.lstrip('#')}_{size}.png")
+    if not os.path.exists(path):
+        pm = _render(name, col, size, 2.0)
+        pm.save(path, "PNG")
+    return path.replace("\\", "/")
+
+
+def img_tag(name: str, color: str = "TEXT", size: int = 13) -> str:
+    return (f"<img src='{img_src(name, color, size)}' width='{size}' height='{size}' "
+            "style='vertical-align: middle'>")
 
 
 class _RoleIcon(QIconEngine):
@@ -370,7 +409,7 @@ class _RoleIcon(QIconEngine):
 
     def _pm(self, mode) -> QPixmap:
         return _render(self.name, resolve(self.cols.get(mode, self.cols[QIcon.Normal])),
-                       self.size, 1.75)
+                       self.size, 2.0)
 
     def paint(self, painter: QPainter, rect: QRect, mode, state):
         side = min(rect.width(), rect.height())     # a wide rect: the glyph sits left,
@@ -479,6 +518,8 @@ def build_qss() -> str:
     # Disabled text: clearly fainter than muted text (TEXT_3 alone looked enabled).
     # (WCAG exempts disabled controls from the contrast minimum.)
     dis = mix(TEXT_3, CARD, 0.45)
+    field_bg = CARD if light else BG_2        # fields: a quiet well, ringed (canvas)
+    acc_rgb = ", ".join(str(v) for v in _rgb(ACCENT))
     return f"""
 * {{ font-family: "{SANS}"; font-size: {FS_SM}px; color: {TEXT}; outline: none; }}
 QMainWindow, QDialog {{ background: {BG}; }}
@@ -513,12 +554,15 @@ QLabel#rowTitle {{ font-size: {FS_SM}px; font-weight: 500; color: {TEXT}; }}
 QLabel#rowWarn {{ font-size: {FS_XS}px; color: {WARN}; }}
 QLabel#rowWarn[tone="danger"] {{ color: {DANGER}; }}
 
-QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER_HOVER};
-            padding: 6px 8px; border-radius: 8px; font-size: {FS_XS}px; }}
+QToolTip {{ background: {ELEVATED}; color: {TEXT}; border: 1px solid {BORDER_HOVER};
+            padding: 6px 9px; border-radius: 8px; font-size: {FS_XS}px; }}
 
-/* ---- text: 12 / 13 / 14 / 16 / 20 / 24 px ---- */
+/* ---- text: 11 / 12 / 13 / 14 / 16 / 20 / 22 px ---- */
 QLabel#pageTitle {{ font-family: "{HEAD}"; font-size: {FS_XL}px; font-weight: 700; color: {TEXT}; letter-spacing: -0.2px; }}
 QLabel#pageSubtitle {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
+QLabel#soft {{ color: {TEXT_SOFT}; }}
+QLabel#accentText {{ color: {ACCENT_TEXT}; }}
+QLabel#cardTitle {{ font-family: "{HEAD}"; font-size: 17px; font-weight: 600; color: {TEXT}; }}
 QLabel#title {{ font-family: "{HEAD}"; font-size: {FS_MD}px; font-weight: 600; color: {TEXT}; letter-spacing: -0.1px; }}
 QLabel#section {{ font-family: "{HEAD}"; font-size: {FS_BASE}px; font-weight: 600; color: {TEXT}; }}
 QLabel#muted, QLabel#hint {{ color: {TEXT_2}; }}
@@ -528,7 +572,8 @@ QLabel#statusLine {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
 QLabel#statusLine[tone="ok"] {{ color: {OK}; }}
 QLabel#statusLine[tone="warn"] {{ color: {WARN}; }}
 QLabel#statusLine[tone="danger"] {{ color: {DANGER}; }}
-QLabel#mono {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
+QLabel#mono {{ font-family: "{MONO}"; font-size: 11.5px; color: {TEXT_2}; }}
+QLabel#soft {{ font-size: 11.5px; color: {TEXT_SOFT}; }}
 QLabel#path {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT_2}; }}
 QLabel#number {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
 QLabel#brand {{ font-family: "{HEAD}"; font-size: {FS_BASE}px; font-weight: 600; color: {TEXT}; }}
@@ -538,18 +583,24 @@ QLabel#transcript {{ color: {TEXT_2}; }}
 QLabel#kbd {{ font-size: {FS_XS}px; font-weight: 500; color: {TEXT};
               background: {ELEVATED}; border: 1px solid {BORDER}; border-bottom-width: 2px;
               border-radius: 5px; padding: 1px 6px; }}
-QLabel#badge, QLabel#pill {{ font-size: {FS_XS}px; font-weight: 500; color: {TEXT_2};
-                background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 8px;
-                padding: 1px 8px; min-height: 16px; max-height: 20px; }}
-QLabel#pill[tone="accent"] {{ color: {ACCENT}; background: {ACCENT_SOFT}; border-color: transparent; }}
+QLabel#badge, QLabel#pill {{ font-size: 11px; font-weight: 500; color: {TEXT_SOFT};
+                background: {CHIP}; border: 1px solid transparent; border-radius: 10px;
+                padding: 2px 9px; min-height: 16px; max-height: 22px; }}
+QLabel#pill[tone="accent"] {{ color: {ACCENT_TEXT}; background: {ACCENT_SOFT}; border-color: transparent; }}
 QLabel#badge[dim="true"] {{ color: {TEXT_3}; background: transparent; border: 1px dashed {BORDER_HOVER}; }}
 QListWidget#gameList {{ background: transparent; border: none; padding: 0; }}
 QListWidget#gameList::item {{ padding: 0; border: none; background: transparent; }}
 QListWidget#gameList::item:hover, QListWidget#gameList::item:selected {{
     background: transparent; border: none; }}
-QLabel#pill[tone="ok"] {{ color: {OK}; }}
-QLabel#pill[tone="warn"] {{ color: {WARN}; }}
-QLabel#pill[tone="danger"] {{ color: {DANGER}; background: {DANGER_SOFT}; border-color: transparent; }}
+QLabel#pill[tone="ok"] {{ color: {OK_TEXT}; background: {OK_SOFT}; }}
+QLabel#pill[tone="warn"] {{ color: {WARN_TEXT}; background: {WARN_SOFT}; }}
+QLabel#pill[tone="danger"] {{ color: {DANGER_TEXT}; background: {DANGER_SOFT}; border-color: transparent; }}
+QLabel#statusChip {{ font-size: {FS_XS}px; color: {TEXT_SOFT}; background: {CHIP};
+    border: 1px solid {BORDER}; border-radius: 13px; padding: 0 12px;
+    min-height: 26px; max-height: 26px; }}
+QLabel#statusChip[tone="ok"] {{ color: {OK_TEXT}; background: {OK_SOFT}; border-color: rgba(34, 197, 94, 0.35); }}
+QLabel#statusChip[tone="warn"] {{ color: {WARN_TEXT}; background: {WARN_SOFT}; border-color: rgba(245, 158, 11, 0.35); }}
+QLabel#statusChip[tone="danger"] {{ color: {DANGER_TEXT}; background: {DANGER_SOFT}; border-color: rgba(239, 68, 68, 0.35); }}
 QLabel#toast {{ background: {GLASS}; border: 1px solid {BORDER}; border-radius: 18px;
                 padding: 8px 16px; color: {TEXT}; }}
 QLabel#checklist {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
@@ -559,17 +610,17 @@ QFrame#banner[tone="danger"] {{ background: {DANGER_SOFT}; }}
 QFrame#banner[tone="warn"] {{ background: {ELEVATED}; }}
 
 /* ---- buttons: primary > secondary > ghost/link > icon; danger is red ---- */
-QPushButton, QToolButton {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER};
-    border-radius: {RADIUS}px; padding: {btn_pad}; min-height: 18px; font-weight: 500; }}
-QPushButton:hover, QToolButton:hover {{ background: {HOVER}; border-color: {BORDER_HOVER}; }}
+QPushButton, QToolButton {{ background: transparent; color: {TEXT}; border: 1px solid {BORDER_HOVER};
+    border-radius: 10px; padding: {btn_pad}; min-height: 20px; font-weight: 500; }}
+QPushButton:hover, QToolButton:hover {{ background: {HOVER}; border-color: {BORDER_STRONG}; }}
 QPushButton:pressed, QToolButton:pressed {{ background: {HOVER}; }}
-QPushButton:disabled, QToolButton:disabled {{ color: {dis}; background: {CARD};
+QPushButton:disabled, QToolButton:disabled {{ color: {dis}; background: transparent;
     border-color: {BORDER}; }}
 QPushButton:focus, QToolButton:focus {{ border: 1px solid {TEXT}; }}
 QPushButton:checked, QToolButton:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT};
-    color: {ACCENT}; }}
+    color: {ACCENT_TEXT}; }}
 QPushButton#primary {{ background: {ACCENT}; color: {ON_ACCENT}; border: 1px solid {ACCENT};
-    font-weight: 600; }}
+    font-weight: 700; }}
 QPushButton#primary:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT_HOVER}; }}
 QPushButton#primary:pressed {{ background: {ACCENT_PRESSED}; border-color: {ACCENT_PRESSED}; }}
 QPushButton#primary:disabled {{ background: {ELEVATED}; color: {dis}; border-color: {ELEVATED}; }}
@@ -579,11 +630,19 @@ QPushButton#primary[tone="danger"]:hover {{ background: {DANGER}; border-color: 
 QPushButton#danger {{ background: transparent; color: {DANGER}; border: 1px solid transparent; }}
 QPushButton#danger:hover {{ background: {DANGER_SOFT}; }}
 QPushButton#danger:focus {{ border: 1px solid {DANGER}; }}
-QPushButton#dangerSolid {{ background: {DANGER}; color: {WHITE}; border: 1px solid {DANGER};
-    font-weight: 600; }}
-QPushButton#dangerSolid:hover {{ border-color: {TEXT_3}; }}
+QPushButton#dangerSolid {{ background: {STOP}; color: {WHITE}; border: 1px solid {STOP};
+    font-weight: 600; border-radius: 12px; }}
+QPushButton#dangerSolid:hover {{ border-color: {DANGER_TEXT}; }}
 QPushButton#ghost, QToolButton#ghost {{ background: transparent; border: 1px solid transparent;
-    color: {ACCENT}; }}
+    color: {ACCENT_TEXT}; font-weight: 600; }}
+QPushButton#quiet {{ background: transparent; border: 1px solid transparent; color: {TEXT_SOFT};
+    padding: 0 10px; min-height: 32px; max-height: 32px; border-radius: 9px; font-size: {FS_XS}px; }}
+QPushButton#quiet:hover {{ background: {HOVER}; color: {TEXT}; }}
+QPushButton#warnSolid {{ background: {WARN}; color: #1A1206; border: 1px solid {WARN};
+    border-radius: 8px; font-weight: 600; padding: 2px 10px; }}
+QPushButton#softAccent {{ background: {ACCENT_SOFT}; color: {ACCENT_TEXT}; border: 1px solid transparent;
+    border-radius: 8px; font-weight: 600; padding: 2px 10px; }}
+QPushButton#softAccent:hover {{ border-color: {ACCENT}; }}
 QPushButton#ghost:hover, QToolButton#ghost:hover {{ background: {ACCENT_SOFT}; }}
 QPushButton#ghost:checked, QToolButton#ghost:checked {{ background: {ACCENT_SOFT}; }}
 QPushButton#ghost:focus {{ border: 1px solid {TEXT}; }}
@@ -597,12 +656,12 @@ QPushButton#iconDanger {{ background: transparent; border: 1px solid transparent
     min-width: 18px; border-radius: 8px; }}
 QPushButton#iconDanger:hover {{ background: {DANGER_SOFT}; }}
 QPushButton#iconDanger:focus {{ border: 1px solid {DANGER}; }}
-QPushButton#seg {{ background: transparent; border: 1px solid transparent; border-radius: 7px;
+QPushButton#seg {{ background: transparent; border: 1px solid transparent; border-radius: 8px;
     padding: 4px 12px; color: {TEXT_2}; font-weight: 500; }}
 QPushButton#seg:hover {{ color: {TEXT}; }}
-QPushButton#seg:checked {{ background: {seg_on}; color: {TEXT}; border: 1px solid {BORDER_STRONG};
+QPushButton#seg:checked {{ background: {seg_on}; color: {TEXT}; border: 1px solid {BORDER_HOVER};
     font-weight: 600; }}
-QWidget#segmented {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: {RADIUS}px; }}
+QWidget#segmented {{ background: {BG_2}; border: 1px solid {BORDER}; border-radius: 10px; }}
 QPushButton#nav {{ background: transparent; border: none; border-left: 3px solid transparent;
     border-radius: 8px; text-align: left; padding: {nav_pad}; color: {TEXT_2}; font-weight: 500; }}
 QPushButton#nav:hover {{ background: {HOVER}; color: {TEXT}; }}
@@ -628,10 +687,10 @@ QPushButton#dropzone:hover {{ border-color: {ACCENT}; color: {ACCENT}; }}
 QPushButton#link {{ background: transparent; border: none; color: {ACCENT}; padding: 0;
     font-weight: 500; text-align: left; }}
 QPushButton#link:hover {{ text-decoration: underline; }}
-QPushButton#chipBtn {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 13px;
-    padding: 3px 10px; font-size: {FS_XS}px; color: {TEXT_2}; min-height: 16px; }}
+QPushButton#chipBtn {{ background: {CHIP}; border: 1px solid transparent; border-radius: 14px;
+    padding: 4px 11px; font-size: {FS_XS}px; color: {TEXT_SOFT}; min-height: 18px; }}
 QPushButton#chipBtn:hover {{ color: {TEXT}; border-color: {BORDER_HOVER}; }}
-QPushButton#chipBtn:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT}; color: {ACCENT}; }}
+QPushButton#chipBtn:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT}; color: {ACCENT_TEXT}; }}
 QPushButton#chipBtn[dim="true"] {{ color: {TEXT_3}; border-style: dashed; }}
 QPushButton#statusPill {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 12px;
     padding: 4px 10px; font-size: {FS_XS}px; color: {TEXT_2}; text-align: left; }}
@@ -639,7 +698,7 @@ QPushButton#statusPill:hover {{ border-color: {BORDER_HOVER}; color: {TEXT}; }}
 
 /* ---- inputs ---- */
 QLineEdit, QComboBox, QKeySequenceEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
-    background: {CARD}; border: 1px solid {BORDER_STRONG}; border-radius: {RADIUS}px;
+    background: {field_bg}; border: 1px solid {BORDER_STRONG}; border-radius: 11px;
     padding: {in_pad}; selection-background-color: {SELECTION}; selection-color: {TEXT};
     min-height: 18px; }}
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QTextEdit:hover,
@@ -718,9 +777,10 @@ QMenu::indicator {{ width: 14px; height: 14px; left: 6px; }}
 QMenu::indicator:checked {{ image: url({im['check']}); }}
 
 /* ---- chrome ---- */
-QStatusBar {{ background: {PANEL}; color: {TEXT_2}; border-top: 1px solid {BORDER}; }}
+QStatusBar {{ background: {STATUS_BG}; color: {TEXT_SOFT}; border-top: 1px solid {BORDER};
+    min-height: {STATUS_H - 1}px; max-height: {STATUS_H}px; }}
 QStatusBar::item {{ border: none; }}
-QStatusBar QLabel {{ font-size: {FS_XS}px; color: {TEXT_2}; padding: 0 6px; }}
+QStatusBar QLabel {{ font-size: {FS_XS}px; color: {TEXT_SOFT}; padding: 0 6px; }}
 QSplitter::handle {{ background: {BORDER}; }}
 QSplitter::handle:horizontal {{ width: 1px; }}
 QSplitter::handle:vertical {{ height: 1px; }}
@@ -756,21 +816,31 @@ QFrame#nowCard QLabel#dialogue {{ font-size: {FS_READ}px; }}
 QWidget#stage, QWidget#stageLayer {{ background: transparent; }}
 QFrame#dialogueBox {{ background: transparent; border: none; }}
 QFrame#dialogueBox QLabel#dialogue {{ font-size: {FS_READ + 1}px; }}
-QWidget#voiceConsole {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 18px; }}
-QLabel#consoleKey {{ font-size: {FS_XS}px; color: {TEXT_2}; }}
-QLabel#consoleVal {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT}; }}
-QLabel#consoleVal[tone="ok"] {{ color: {OK}; }}
-QLabel#consoleVal[tone="warn"] {{ color: {WARN}; }}
-QLabel#consoleVal[tone="danger"] {{ color: {DANGER}; }}
+QWidget#voiceConsole {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: {RADIUS_LG}px; }}
+QWidget#voiceConsole QLabel {{ background: transparent; }}
+QLabel#consoleKey {{ font-size: 12.5px; color: {TEXT_SOFT}; }}
+QLabel#consoleVal {{ font-family: "{MONO}"; font-size: 12.5px; color: {TEXT}; }}
+QLabel#consoleVal[tone="ok"] {{ color: {OK_TEXT}; }}
+QLabel#consoleVal[tone="warn"] {{ color: {WARN_TEXT}; }}
+QLabel#consoleVal[tone="danger"] {{ color: {DANGER_TEXT}; }}
+QFrame#lateNote {{ background: {DANGER_SOFT}; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; }}
+QFrame#lateNote QLabel {{ font-size: 11.5px; color: {TEXT_SOFT}; }}
+QFrame#warnNote {{ background: {WARN_SOFT}; border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 8px; }}
+QFrame#warnNote QLabel {{ font-size: 11px; color: {WARN_TEXT}; }}
+QFrame#statTile {{ background: {ELEVATED}; border: none; border-radius: {RADIUS_SM}px; }}
+QFrame#statTile QLabel {{ background: transparent; }}
+QLabel#tileValue {{ font-family: "{HEAD}"; font-size: 17px; font-weight: 600; color: {TEXT}; }}
+QLabel#tileLabel {{ font-size: 10.5px; color: {TEXT_2}; }}
 QFrame#controlPill {{ background: {GLASS}; border: 1px solid {BORDER}; border-radius: 30px; }}
 QFrame#controlPill QPushButton#icon {{ min-width: 40px; max-width: 40px; min-height: 40px;
     max-height: 40px; border-radius: 20px; padding: 0; }}
 QPushButton#bigPlay {{ background: {TEXT}; border: none; border-radius: 24px; padding: 0;
     min-width: 48px; max-width: 48px; min-height: 48px; max-height: 48px; }}
 QPushButton#bigPlay:hover {{ background: {ACCENT_HOVER}; }}
-QPushButton#pillChip {{ background: {HOVER}; border: none; border-radius: 18px;
-    padding: 0 14px; min-height: 36px; max-height: 36px; color: {TEXT}; }}
-QPushButton#pillChip:checked {{ background: {ACCENT_SOFT}; color: {ACCENT}; }}
+QPushButton#pillChip {{ background: transparent; border: none; border-radius: 18px;
+    padding: 0 14px; min-height: 36px; max-height: 36px; color: {TEXT}; font-size: 12.5px; }}
+QPushButton#pillChip:hover {{ background: {HOVER}; }}
+QPushButton#pillChip:checked {{ background: {ACCENT_SOFT}; color: {ACCENT_TEXT}; font-weight: 600; }}
 QPushButton#pillChip[mono="true"] {{ font-family: "{MONO}"; background: transparent;
     color: {TEXT_2}; }}
 
@@ -810,7 +880,7 @@ QPushButton#roundLight {{ background: {TEXT}; border: none; border-radius: 20px;
 QPushButton#roundLight:hover {{ background: {TEXT_2}; }}
 QTableWidget#sessionsTable QHeaderView::section {{ font-family: "{MONO}";
     font-size: {FS_XS}px; letter-spacing: 1px; color: {TEXT_3}; }}
-QLabel#drawerName {{ font-family: "{HEAD}"; font-size: {FS_XL}px; font-weight: 700;
+QLabel#drawerName {{ font-family: "{HEAD}"; font-size: {FS_LG}px; font-weight: 700;
     color: {TEXT}; background: transparent; }}
 QFrame#voiceRow {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 14px; }}
 QFrame#voiceRow QLabel {{ background: transparent; }}
@@ -848,10 +918,130 @@ QLabel#emptyTitle {{ font-family: "{HEAD}"; font-size: {FS_LG}px; font-weight: 7
 QToolButton#faceChoice {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 14px;
     padding: 0 0 6px 0; }}
 QToolButton#faceChoice:hover {{ border: 2px solid {ACCENT}; background: {ACCENT_SOFT}; }}
-QPushButton#moodChip {{ background: {ACCENT_SOFT}; color: {ACCENT}; border: none;
-    border-radius: 11px; padding: 2px 10px; min-height: 0; font-size: {FS_XS}px; }}
-QPushButton#moodChip:hover {{ background: {ACCENT}; color: {ON_ACCENT}; }}
-QLabel#overline {{ font-size: 11px; font-weight: 600; color: {TEXT_2}; letter-spacing: 1.4px; }}
+QPushButton#moodChip, QPushButton#tagChip {{ background: {CHIP}; color: {TEXT_SOFT}; border: none;
+    border-radius: 12px; padding: 0 10px; min-height: 24px; max-height: 24px; font-size: 11px;
+    font-weight: 500; }}
+QPushButton#moodChip:hover, QPushButton#tagChip:hover {{ background: {HOVER}; color: {TEXT};
+    border: 1px solid {BORDER_HOVER}; }}
+QPushButton#lineAction {{ background: transparent; border: none; border-radius: 8px; padding: 0;
+    min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }}
+QPushButton#lineAction:hover, QPushButton#lineActionText:hover {{ background: {HOVER}; }}
+QPushButton#lineActionText {{ background: transparent; border: none; border-radius: 8px;
+    padding: 0 10px; min-height: 30px; max-height: 30px; font-size: 11px; color: {TEXT_2}; }}
+QLabel#prevLine {{ font-size: {FS_XS}px; color: {TEXT_3}; }}
+QFrame#lineMeta {{ background: transparent; border: none; border-top: 1px solid {BORDER}; }}
+QLabel#meta {{ font-size: 11.5px; color: {TEXT_2}; background: transparent; }}
+QLabel#meta[tone="ok"] {{ color: {OK_TEXT}; }}
+QLabel#meta[tone="warn"] {{ color: {WARN_TEXT}; }}
+QLabel#meta[tone="danger"] {{ color: {DANGER_TEXT}; }}
+QLabel#metaMono, QLabel#pillMono {{ font-family: "{MONO}"; font-size: 11.5px; color: {TEXT_2};
+    background: transparent; }}
+QLabel#pillMono {{ font-size: {FS_XS}px; color: {TEXT_SOFT}; }}
+QWidget#consoleSide {{ background: {BG}; }}
+/* ---- Voices (canvas "studio + match %") ---- */
+QListWidget#voiceList {{ background: transparent; border: none; padding: 0; }}
+QListWidget#voiceList::item {{ padding: 0; border: none; border-radius: 10px; }}
+QListWidget#voiceList::item:hover {{ background: transparent; }}
+QListWidget#voiceList::item:selected {{ background: transparent; }}
+QFrame#voiceItem {{ background: transparent; border: 1px solid transparent; border-radius: 10px; }}
+QFrame#voiceItem:hover {{ background: {HOVER}; }}
+QFrame#voiceItem[selected="true"] {{ background: {ACCENT_SOFT}; border-color: {ACCENT}; }}
+QFrame#voiceItem QLabel {{ background: transparent; }}
+QLabel#itemName {{ font-size: {FS_SM}px; font-weight: 600; color: {TEXT}; }}
+QLabel#fitTag {{ font-size: 11px; font-weight: 600; color: {ACCENT_TEXT}; }}
+QPushButton#roundSoftSm {{ background: {ACCENT_SOFT}; border: 1px solid transparent;
+    border-radius: 14px; padding: 0; }}
+QPushButton#roundSoftSm:hover {{ border-color: {ACCENT}; }}
+QScrollArea#studio, QScrollArea#studio > QWidget > QWidget {{ background: {BG}; }}
+QLineEdit#studioName {{ font-family: "{HEAD}"; font-size: {FS_XL}px; font-weight: 700;
+    background: transparent; border: 1px solid transparent; border-radius: 6px;
+    padding: 0 4px; min-height: 30px; }}
+QLineEdit#studioName:hover {{ background: {ELEVATED}; }}
+QLineEdit#studioName:focus {{ background: {PANEL}; border: 1px solid {ACCENT}; }}
+QFrame#studioCard {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 16px; }}
+QFrame#studioCard QLabel {{ background: transparent; }}
+QLineEdit#sampleEdit {{ background: transparent; border: none; font-size: 15px;
+    color: {TEXT}; padding: 0; }}
+QLabel#rowKey {{ font-size: 11.5px; color: {TEXT_2}; min-width: 48px; }}
+QPushButton#moodPill {{ background: {CHIP}; border: 1px solid transparent; border-radius: 13px;
+    padding: 0 10px; font-size: 11.5px; color: {TEXT_SOFT}; min-height: 0; }}
+QPushButton#moodPill:hover {{ border-color: {BORDER_HOVER}; color: {TEXT}; }}
+QPushButton#moodPill:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT};
+    color: {ACCENT_TEXT}; }}
+QFrame#stepper {{ background: transparent; border: 1px solid {BORDER_HOVER}; border-radius: 9px; }}
+QFrame#stepper QPushButton#icon {{ min-width: 26px; max-width: 26px; min-height: 26px;
+    max-height: 26px; padding: 0; border-radius: 7px; }}
+QFrame#fitCard, QFrame#closeCard {{ background: {CARD}; border: 1px solid {BORDER};
+    border-radius: 14px; }}
+QFrame#fitCard QLabel, QFrame#closeCard QLabel {{ background: transparent; }}
+QLabel#fitName {{ font-size: {FS_SM}px; font-weight: 600; color: {TEXT}; }}
+QLabel#fitPct {{ font-family: "{HEAD}"; font-size: 18px; font-weight: 700; color: {TEXT}; }}
+QLabel#fitPct[tone="ok"] {{ color: {OK_TEXT}; }}
+QLabel#fitPct[tone="warn"] {{ color: {WARN_TEXT}; }}
+QLabel#closePct {{ font-family: "{MONO}"; font-size: {FS_XS}px; color: {TEXT_SOFT}; }}
+QLabel#reasonChip {{ font-size: 10.5px; border-radius: 9px; padding: 1px 7px;
+    min-height: 16px; max-height: 18px; }}
+QLabel#reasonChip[tone="ok"] {{ color: {OK_TEXT}; background: {OK_SOFT}; }}
+QLabel#reasonChip[tone="no"] {{ color: {DANGER_TEXT}; background: {DANGER_SOFT}; }}
+QFrame#studioFoot {{ background: transparent; border: none; border-top: 1px solid {BORDER}; }}
+QFrame#studioFoot QLabel {{ background: transparent; }}
+QFrame#needCard {{ background: {WARN_SOFT}; border: 1px solid rgba(245, 158, 11, 0.3);
+    border-radius: 12px; }}
+QFrame#needCard QLabel {{ background: transparent; }}
+QPushButton#quiet[tone="danger"]:hover {{ color: {DANGER_TEXT}; background: {DANGER_SOFT}; }}
+/* ---- Games (canvas "Cover shelf + bento") ---- */
+QScrollArea#shelf, QScrollArea#shelf > QWidget > QWidget {{ background: {BG}; border: none; }}
+QPushButton#addTile {{ background: transparent; border: 1.5px dashed {BORDER_HOVER};
+    border-radius: 12px; color: {TEXT_2}; font-weight: 500; min-height: 104px; max-height: 108px; }}
+QPushButton#addTile:hover {{ border-color: {ACCENT}; color: {ACCENT_TEXT}; }}
+QLabel#heroTitle {{ font-family: "{HEAD}"; font-size: 26px; font-weight: 700; color: {TEXT};
+    background: transparent; letter-spacing: -0.3px; }}
+QFrame#heroStat {{ background: {ELEVATED}; border: none; border-radius: 12px; }}
+QFrame#heroStat QLabel {{ background: transparent; }}
+QFrame#heroStat QLabel#statValue {{ font-size: 20px; }}
+QFrame#heroStat QLabel#statLabel {{ font-size: 10.5px; }}
+QComboBox#dropChip {{ background: transparent; border: 1px solid {BORDER_HOVER}; border-radius: 9px;
+    padding: 0 8px 0 12px; min-height: 30px; max-height: 32px; font-size: {FS_XS}px;
+    color: {TEXT_SOFT}; }}
+QComboBox#dropChip:hover {{ border-color: {BORDER_STRONG}; color: {TEXT}; }}
+QLabel#heatKey {{ border-radius: 2px; background: {TRACK}; }}
+QLabel#heatKey[level="1"] {{ background: rgba({acc_rgb}, 0.3); }}
+QLabel#heatKey[level="2"] {{ background: rgba({acc_rgb}, 0.55); }}
+QLabel#heatKey[level="3"] {{ background: rgba({acc_rgb}, 0.8); }}
+QLabel#heatKey[level="4"] {{ background: {ACCENT}; }}
+QPlainTextEdit#notesEdit {{ background: {BG_2}; border: 1px solid {BORDER}; border-radius: 10px; }}
+/* ---- Cast (canvas "Portrait grid + character drawer") ---- */
+QFrame#attentionBar {{ background: {WARN_SOFT}; border: 1px solid rgba(245, 158, 11, 0.3);
+    border-radius: 12px; }}
+QFrame#attentionBar QLabel {{ background: transparent; }}
+QLabel#attTitle {{ font-size: 12.5px; font-weight: 600; color: {TEXT}; }}
+QFrame#suggestCard {{ background: {ACCENT_SOFT}; border: 1px solid {ACCENT}; border-radius: 12px; }}
+QFrame#warnCard {{ background: {WARN_SOFT}; border: 1px solid rgba(245, 158, 11, 0.35);
+    border-radius: 12px; }}
+QFrame#suggestCard QLabel, QFrame#warnCard QLabel {{ background: transparent; }}
+QLabel#noteText {{ font-size: {FS_XS}px; color: {TEXT}; }}
+QLabel#voiceName {{ font-size: {FS_BASE}px; font-weight: 600; color: {TEXT}; background: transparent; }}
+QLabel#voiceTags {{ font-size: 11.5px; color: {TEXT_2}; background: transparent; }}
+QPushButton#small {{ border-radius: 9px; padding: 0 12px; min-height: 30px; max-height: 30px;
+    font-size: {FS_XS}px; }}
+QPushButton#primary[small="true"] {{ border-radius: 8px; padding: 0 11px; min-height: 26px;
+    max-height: 28px; font-size: {FS_XS}px; font-weight: 600; }}
+QPushButton#softToggle {{ background: transparent; border: none; border-radius: 9px; padding: 0; }}
+QPushButton#softToggle:hover {{ background: {HOVER}; }}
+QPushButton#softToggle:checked {{ background: {ACCENT_SOFT}; }}
+QPushButton#tilePlay {{ background: {TEXT}; border: none; border-radius: 15px; padding: 0; }}
+QPushButton#tilePlay:hover {{ background: {TEXT_SOFT}; }}
+QWidget#sectionRows {{ background: transparent; border-top: 1px solid {BORDER}; }}
+QWidget#sectionRow {{ background: transparent; border: none; border-bottom: 1px solid {BORDER}; }}
+QWidget#sectionRow:hover {{ background: {HOVER}; }}
+QLabel#sectionSummary {{ font-size: {FS_XS}px; color: {TEXT_2}; background: transparent; }}
+QScrollArea#inspectorScroll, QScrollArea#inspectorScroll > QWidget > QWidget {{ background: {BG}; }}
+QSplitter#plainSplit::handle {{ background: transparent; }}
+QPushButton#pillChip[quiet="true"] {{ color: {TEXT_2}; padding: 0 10px; }}
+QLabel#overline {{ font-size: {FS_OVER}px; font-weight: 600; color: {TEXT_SOFT}; letter-spacing: 1.4px; }}
+QLabel#overline[tone="ok"] {{ color: {OK_TEXT}; }}
+QLabel#overline[tone="accent"] {{ color: {ACCENT_TEXT}; }}
+QLabel#overline[tone="warn"] {{ color: {WARN_TEXT}; }}
 QFrame#recordTile {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 10px; }}
 QFrame#setupCard {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 14px; }}
 QFrame#setupCard QLabel {{ background: transparent; }}
@@ -894,6 +1084,7 @@ QPushButton#roundSoft:focus {{ border-color: {TEXT}; }}
 QLabel#usedBy {{ font-size: {FS_XS}px; color: {OK}; }}
 QScrollArea#drawer {{ background: {PANEL}; border-left: 1px solid {BORDER}; }}
 QScrollArea#drawer > QWidget > QWidget {{ background: {PANEL}; }}
+QWidget#drawerCard {{ background: {PANEL}; }}
 QWidget#navPane QScrollArea, QWidget#navPane QScrollArea > QWidget > QWidget {{ background: {PANEL}; }}
 QLabel#stickyHead {{ background: {BG}; color: {TEXT_2}; font-size: {FS_XS}px; font-weight: 600;
     padding: 0 10px; border-bottom: 1px solid {BORDER}; }}
@@ -902,7 +1093,8 @@ QScrollArea#clear > QWidget > QLabel#stickyHead {{ background: {PANEL}; color: {
 QFrame#card[selected="true"] {{ border: 1.5px solid {ACCENT}; background: {ACCENT_SOFT}; }}
 QFrame#card[current="true"] {{ border: 1px solid {ACCENT}; }}
 QListWidget#paletteList {{ background: transparent; border: none; padding: 0; }}
-QListWidget#paletteList::item {{ min-height: 34px; }}
+QListWidget#paletteList::item {{ min-height: 30px; padding: 3px 10px; border-radius: 9px; }}
+QListWidget#paletteList::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; }}
 QListWidget#plainList, QListWidget#transcriptList {{ background: transparent; border: none;
     padding: 0; }}
 QListWidget#transcriptList {{ padding: 0 16px; }}

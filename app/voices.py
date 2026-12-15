@@ -218,6 +218,11 @@ def effective(rec: dict, presets: dict[str, dict], accent_override: str = "",
             d["speed"] = max(0.7, min(1.3, float(p["speed"])))
         except (TypeError, ValueError):
             pass
+    if p and p.get("volume"):              # the voice's own loudness (not part of its key
+        try:                               #  either: the same takes, played louder)
+            d["volume"] = max(0.3, min(2.0, float(p["volume"])))
+        except (TypeError, ValueError):
+            pass
     if rec.get("accent") and p:            # per-character accent on top of a preset
         d["accent"] = rec["accent"]
     if rec.get("age_override"):            # per-character age, preset or custom

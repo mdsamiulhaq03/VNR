@@ -17,7 +17,9 @@ hiddenimports += collect_submodules("comtypes", filter=lambda n: ".test" not in 
 datas += [("assets/vnr.ico", "assets"), ("assets/vnr.png", "assets")]
 datas += [("assets/fonts", "assets/fonts"), ("assets/icons", "assets/icons")]
 datas += [("assets/voices", "assets/voices")]      # bundled reference takes (FLAC)
-datas += [("assets/models", "assets/models")]      # face finder (portraits)
+# face finder (portraits); the optional cut-out model (~176 MB) is never bundled
+datas += [(f"assets/models/{f}", "assets/models") for f in
+          ("scrfd_2.5g.onnx", "anime_face_s.onnx", "LICENSES.txt")]
 
 # PaddleOCR (PP-OCRv6 small via RapidOCR + ONNX Runtime with DirectML for the GPU). Only the 3 models the app uses are
 # bundled (the package folder may hold other downloaded models).

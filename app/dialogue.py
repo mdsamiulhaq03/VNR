@@ -44,6 +44,7 @@ class DialogueEvent:
     sid: int = 0
     cmd: int = 0                   # the game's command port (to move it on)
     upcoming: tuple[Upcoming, ...] = ()
+    spr: dict | None = None        # hook v9+: the speaker's sprite (tag, attrs, bounds)
     # OCR-only facts
     confidence: float | None = None
     fixed: bool = False            # a misread was corrected by the script
@@ -63,7 +64,8 @@ class DialogueEvent:
                    odd=bool(e.get("odd")), dyn=bool(e.get("dyn")), seen=bool(e.get("seen")),
                    rollback=bool(e.get("rollback")), ital=bool(e.get("ital")),
                    seq=int(e.get("seq") or 0), sid=int(e.get("sid") or 0),
-                   cmd=int(e.get("cmd") or 0), upcoming=up)
+                   cmd=int(e.get("cmd") or 0), upcoming=up,
+                   spr=e.get("spr") if isinstance(e.get("spr"), dict) else None)
 
     @classmethod
     def from_ocr(cls, who: str, text: str, confidence: float | None = None,
@@ -90,7 +92,7 @@ class DialogueEvent:
         d = {"odd": self.odd, "how": self.how, "dyn": self.dyn, "game": self.game,
              "dir": self.dir, "ident": self.ident, "seen": self.seen,
              "rollback": self.rollback, "ital": self.ital, "seq": self.seq,
-             "sid": self.sid, "cmd": self.cmd,
+             "sid": self.sid, "cmd": self.cmd, "spr": self.spr,
              "next": [{"who": u.who, "what": u.text, "id": u.id} for u in self.upcoming]}
         return d
 

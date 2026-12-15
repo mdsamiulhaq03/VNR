@@ -177,32 +177,81 @@ def test_float_buttons_and_hotkey(win):
 
 
 def test_auto_fill(win, app, monkeypatch):
+    """Auto portraits go through the capture pipeline (app/character_capture) off the
+    UI thread; only a result good enough is saved, marked as automatic, and a portrait
+    the user chose is never replaced."""
+    import io
+    import types
+    from app.character_capture.capture_pipeline import Outcome
+    from app.character_capture.models import CaptureResult, QualityReport
     win.cfg.character(win.game, "Mila")
     win._cur_speaker = "Mila"
     win.cfg.settings.auto_portrait = False
     timers = []
-    monkeypatch.setattr("app.ui.window.voices.QTimer.singleShot",
-                        lambda ms, fn: timers.append(fn))
-    win._auto_face_soon("Mila")
+    monkeypatch.setattr("app.ui.window.voices.QTimer.singleShot",   # (ms, fn) only: the
+                        lambda ms, *a: len(a) == 1 and timers.append(a[0]))  # status bar's
+    win._auto_face_soon("Mila")                             # (ms, owner, fn) are ignored
     assert not timers                                       # setting off: never
     win.cfg.settings.auto_portrait = True
+    monkeypatch.setattr(win, "_resolve_hwnd", lambda: 1)
+    monkeypatch.setattr("app.ui.window.voices.winapi.client_rect_screen",
+                        lambda hwnd: (0, 0, 1280, 720))
+    outcomes, reqs = [], []
+
+    class FakePipe:
+        panels = types.SimpleNamespace(get=lambda exe: [])
+
+        def run(self, req, deps):
+            reqs.append((req, deps))
+            return outcomes.pop(0)
+    monkeypatch.setattr(win, "_portrait_pipeline", lambda: FakePipe())
+    done = threading.Event()
+    orig = win._on_portrait_ready
+    monkeypatch.setattr(win, "_on_portrait_ready", lambda *a: (orig(*a), done.set()))
+    win.bridge.portrait_ready.disconnect()
+    win.bridge.portrait_ready.connect(win._on_portrait_ready)
+
+    def wait():
+        done.clear()
+        for _ in range(150):
+            app.processEvents()
+            if done.wait(0.02):
+                break
+        app.processEvents()
     try:
-        # two faces: nothing saved, no picker
-        wait = _face_run(win, app, monkeypatch, [F1, F2])
+        # nothing good enough: nothing saved
+        outcomes.append(Outcome())
         win._auto_face_soon("Mila")
         assert len(timers) == 1
         timers.pop()()
         wait()
         assert not win.cfg.character(win.game, "Mila").get("portrait")
-        assert getattr(win, "_face_picker", None) is None
+        req, deps = reqs[-1]
+        assert req.name == "Mila" and not req.has_portrait and deps.grab_frames is not None
         win._auto_face_soon("Mila")
         assert not timers                                   # waits before trying again
-        # later, one face: saved
+        # later, a good one: saved, marked automatic with its score
         win._auto_face_tries[(win.game, "Mila")] = (1, 0.0)
-        wait = _face_run(win, app, monkeypatch, [F1])
+        good = CaptureResult(Image.new("RGB", (300, 300), (200, 150, 140)), "screen",
+                             QualityReport(score=92.0))
+        outcomes.append(Outcome(result=good))
         win._auto_face_soon("Mila")
         timers.pop()()
         wait()
-        assert win.cfg.character(win.game, "Mila").get("portrait")
+        rec = win.cfg.character(win.game, "Mila")
+        assert rec.get("portrait") and rec.get("portrait_src") == "auto-screen"
+        assert rec.get("portrait_score") == 92.0
+        # a portrait chosen by hand: never looked for again, never replaced
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), (10, 200, 10)).save(buf, "PNG")
+        win._char_portrait("Mila", "bytes", buf.getvalue())
+        rec = win.cfg.character(win.game, "Mila")
+        assert rec.get("portrait_src") == "manual"
+        win._auto_face_tries.clear()
+        win._auto_face_soon("Mila")
+        assert not timers
+        mine = rec["portrait"]
+        win._on_portrait_ready("Mila", Outcome(result=good), reqs[-1][0])
+        assert win.cfg.character(win.game, "Mila")["portrait"] == mine
     finally:
         win.cfg.settings.auto_portrait = False

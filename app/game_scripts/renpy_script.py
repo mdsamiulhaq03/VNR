@@ -43,12 +43,17 @@ class CharDef:
     tag: str
     name: str           # display name ("" = unknown / dynamic)
     colour: str = ""    # "#rrggbb" name colour from the script, if any
+    image: str = ""     # the image tag of Character(image="...") ("" = none given)
 
 
 @dataclass
 class Script:
     lines: list[ScriptLine] = field(default_factory=list)
     chars: dict[str, CharDef] = field(default_factory=dict)
+    # `image eileen happy = "eileen_happy.png"`: image name -> the files it names (in
+    # order; several for a Composite, none for an expression the parser can't read)
+    images: dict[str, list[str]] = field(default_factory=dict)
+    layered: set[str] = field(default_factory=set)     # `layeredimage eileen:` tags
 
     def speaker(self, tag: str) -> str:
         """Display name for a tag ("" for narration or a name the game sets later)."""
@@ -91,6 +96,10 @@ _NOT_SPEAKERS = frozenset("""
 """.split())
 _FIRST_ARG = re.compile(r"""^\s*(?:_{1,2}\(\s*)?(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|None)""")
 _COLOUR = re.compile(r"""\bcolor\s*=\s*["'](#[0-9a-fA-F]{3,8})["']""")
+_IMAGE_KW = re.compile(r"""\bimage\s*=\s*["']([^"']+)["']""")
+_IMAGE_DEF = re.compile(r"^\s*image\s+(\w[\w ]*?)\s*=\s*(.+)$")
+_LAYERED = re.compile(r"^\s*layeredimage\s+(\w+)\s*:")
+_IMG_FILE = re.compile(r"""["']([^"']+\.(?:png|jpe?g|webp))["']""", re.I)
 _SAY = re.compile(r'''^(?:(\w+)(?:\s+[\w-]+)*\s+)?"((?:[^"\\]|\\.)*)"(.*)$''')
 # Ren'Py also takes the speaker as a string: `"Sect Mate" "text"` (any attributes between).
 _SAY_NAMED = re.compile(r'''^"((?:[^"\\]|\\.)*)"(?:\s+[\w-]+)*\s+"((?:[^"\\]|\\.)*)"(.*)$''')
@@ -127,8 +136,24 @@ def parse(sources: dict[str, str]) -> Script:
                 name = strip_tags(_unescape(a.group(1) if a.group(1) is not None else a.group(2)))
                 if _VAR.search(name):                # e.g. "[MCName]": set by the player
                     name = ""
+            # DynamicCharacter("persistent.mc_name") / dynamic=True: the string is an
+            # expression the game evaluates (the player's chosen name), not the name.
+            # Left unknown, it is learned from the game's lines (hook) instead.
+            if re.search(r"\bDynamicCharacter\s*\(", raw) or \
+                    re.search(r"\bdynamic\s*=\s*True\b", rest):
+                name = ""
             c = _COLOUR.search(rest)
-            out.chars[tag] = CharDef(tag, name.strip(), c.group(1) if c else "")
+            im = _IMAGE_KW.search(rest)
+            out.chars[tag] = CharDef(tag, name.strip(), c.group(1) if c else "",
+                                     " ".join(im.group(1).split()) if im else "")
+        for raw in t.splitlines():                   # images the script defines
+            m = _IMAGE_DEF.match(raw)
+            if m:
+                out.images[" ".join(m.group(1).split())] = _IMG_FILE.findall(m.group(2))
+                continue
+            m = _LAYERED.match(raw)
+            if m:
+                out.layered.add(m.group(1))
     for fname, t in texts.items():
         in_python = 0                                # indentation of a python block
         in_screen = 0                                # ... of a screen block (+1)

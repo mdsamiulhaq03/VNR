@@ -32,5 +32,5 @@ def test_session_and_list_text(win):
     v = win.games_view
     win.tabs.setCurrentWidget(v)
     v.show_game(win.game)
-    assert not v.cb_sort.isVisibleTo(v)            # sort and filters: in the ⋯ menu
+    assert v.cb_sort.isVisibleTo(v)                # sort and filters: header dropdowns (canvas)
     assert v.sessions_table.horizontalHeaderItem(0).text() == "STARTED"

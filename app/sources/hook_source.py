@@ -61,6 +61,9 @@ class HookSource:
         self._sock: socket.socket | None = None
         self._stop = False
         self.error = ""
+        self._req = 0                        # sprite requests (hook v9+)
+        self._waiting: dict[int, list] = {}  # request id -> [Event, reply]
+        self._req_lock = threading.Lock()
 
     @property
     def live(self) -> bool:
@@ -112,6 +115,12 @@ class HookSource:
             self.game = str(msg.get("game") or self.game)
             self.dir = str(msg.get("dir") or "")
             self.ident = str(msg.get("ident") or self.ident)
+        elif msg.get("t") == "sprite":
+            with self._req_lock:
+                w = self._waiting.get(_int(msg.get("req")))
+            if w is not None:
+                w[1] = msg
+                w[0].set()
         elif msg.get("t") == "say":
             text = " ".join(str(msg.get("what") or "").split())
             lid = str(msg.get("id") or "")
@@ -144,6 +153,8 @@ class HookSource:
                 "seen": bool(msg.get("seen")),
                 "rollback": bool(msg.get("rollback")),
                 "next": _next_lines(msg.get("next")),   # hook v6+
+                # hook v9+: the speaker's sprite (tag, attributes, place on screen)
+                "spr": msg.get("spr") if isinstance(msg.get("spr"), dict) else None,
                 "game": str(msg.get("game") or self.game or ""),
                 "dir": str(msg.get("dir") or ("" if "game" in msg else self.dir))}
 
@@ -161,6 +172,33 @@ class HookSource:
             return True
         except OSError:
             return False
+
+    def request_sprite(self, cmd_port: int, tag: str, path: str,
+                       timeout: float = 1.5) -> tuple[bool, str]:
+        """Ask the game (hook v9+) to draw the image shown with `tag` into `path` (a PNG
+        in VN Reader's sprite folder). Returns (drawn, error). Waits for the answer, so
+        call it off the UI thread."""
+        if not cmd_port or not self.live:
+            return False, "the game hook isn't running"
+        with self._req_lock:
+            self._req += 1
+            rid = self._req
+            w = self._waiting[rid] = [threading.Event(), None]
+        try:
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    s.sendto(json.dumps({"t": "sprite", "req": rid, "tag": tag,
+                                         "path": str(path)}).encode("utf-8"),
+                             ("127.0.0.1", int(cmd_port)))
+            except OSError as e:
+                return False, str(e)
+            if not w[0].wait(timeout):
+                return False, "no answer (an older hook, or the game is busy)"
+            reply = w[1] or {}
+            return bool(reply.get("ok")), str(reply.get("err") or "")
+        finally:
+            with self._req_lock:
+                self._waiting.pop(rid, None)
 
     def _fresh(self, msg: dict) -> bool:
         """False for a packet that is older than, or the same as, one already handled

@@ -293,7 +293,8 @@ class VoicesMixin:
             return
         if action == "clear":
             old = self.cfg.character(self.game, name).get("portrait")
-            self.cfg.update_character(self.game, name, portrait="")
+            self.cfg.update_character(self.game, name, portrait="", portrait_src="",
+                                      portrait_score=None)
             if old:
                 portraits.delete(base, old)
             self._char_refresh(name, prewarm=False)
@@ -307,10 +308,14 @@ class VoicesMixin:
             return
         self._set_portrait(name, pid)
 
-    def _set_portrait(self, name: str, pid: str):
+    def _set_portrait(self, name: str, pid: str, src: str = "manual",
+                      score: float | None = None):
+        """src: "manual" (the user chose it: never replaced automatically) or
+        "auto-<source>" with its quality score."""
         from ... import portraits
         old = self.cfg.character(self.game, name).get("portrait")
-        self.cfg.update_character(self.game, name, portrait=pid)
+        self.cfg.update_character(self.game, name, portrait=pid, portrait_src=src,
+                                  portrait_score=None if score is None else round(score, 1))
         if old and old != pid:
             portraits.delete(self.cfg.path.parent, old)
         self._char_refresh(name, prewarm=False)
@@ -362,6 +367,10 @@ class VoicesMixin:
         speaking now. One face: used straight away. More: a quick picker (not in auto
         mode). None: the drag-a-box grab (not in auto mode)."""
         name = getattr(self, "_cur_speaker", None)
+        if auto:                                     # automatic: the portrait pipeline
+            if self.game and name and name != NARRATOR:
+                self._auto_portrait(name)
+            return
         if not self.game or not name or name == NARRATOR:
             if not auto:
                 self._toast("No one is speaking right now: wait for a character's line",
@@ -390,11 +399,14 @@ class VoicesMixin:
         self._face_busy = True
         if not auto:
             self._set_status(f"Looking for {name}'s face…")
+        regions, cached = self._portrait_regions(rect)
 
         def job():
             crops, err = [], None
             try:
                 from ... import faces
+                from ...character_capture import cropper
+                from ...character_capture.ui_detector import build_mask
                 from ...sources.capture import Capturer
                 cap = Capturer()
                 try:
@@ -402,11 +414,15 @@ class VoicesMixin:
                 finally:
                     cap.close()
                 found = faces.find(img)
-                if not auto or len(found) == 1:      # (bust portrait, face close-up)
-                    crops = [(faces.crop(img, f), faces.crop(img, f, faces.THUMB_SCALE, 0.25))
-                             for f in found[:9]]
-                else:
-                    crops = [None] * len(found)          # auto: only the count matters
+                mask = build_mask(img, regions, None, cached, detect=False)
+
+                def bust(f):                     # clear of the dialogue box when it can be
+                    cs = cropper.candidate_crops(f.box, img.width, img.height, mask)
+                    c = next((c for c in cs if c.overlap == 0), None)
+                    return cropper.cut(img, c.rect) if c else faces.crop(img, f)
+                # (bust portrait, face close-up)
+                crops = [(bust(f), faces.crop(img, f, faces.THUMB_SCALE, 0.25))
+                         for f in found[:9]]
             except Exception as e:
                 err = str(e) or type(e).__name__
             try:
@@ -418,10 +434,7 @@ class VoicesMixin:
     def _on_faces_found(self, name: str, crops, err, auto: bool):
         self._face_busy = False
         crops = list(crops or [])
-        if auto:
-            if len(crops) == 1 and crops[0] is not None and \
-                    not self.cfg.character(self.game, name).get("portrait"):
-                self._save_face(name, crops[0][0], quiet=True)
+        if auto:                                     # (automatic ones use the pipeline)
             return
         if err:
             self._toast(f"Couldn't look for faces: {err}", color=theme.WARN)
@@ -462,11 +475,12 @@ class VoicesMixin:
             applog.log("app", f"portrait for {name} from the face on screen (auto)")
 
     def _auto_face_soon(self, name: str):
-        """Settings → auto portraits: a character with no portrait just spoke; look for
-        exactly one face on screen a moment later (the scene has been drawn by then)."""
+        """Settings → auto portraits: a character with no portrait (or an automatic one
+        their sprite could beat) just spoke; try a moment later, when the scene has been
+        drawn."""
         if not getattr(self.cfg.settings, "auto_portrait", False) or name == NARRATOR:
             return
-        if self.cfg.character(self.game, name).get("portrait"):
+        if not self._portrait_wanted(name):
             return
         tries = self.__dict__.setdefault("_auto_face_tries", {})
         key = (self.game, name)
@@ -477,6 +491,235 @@ class VoicesMixin:
         tries[key] = (n + 1, now)
         QTimer.singleShot(400, lambda: getattr(self, "_cur_speaker", None) == name and
                           self._grab_speaker_face(auto=True))
+
+    # ---- automatic portraits (app/character_capture does the work, off this thread) ----
+    def _portrait_policy(self):
+        from ...character_capture.models import QualityPolicy
+        s = self.cfg.settings
+        return QualityPolicy(save_min=float(getattr(s, "portrait_min_score", 85) or 85))
+
+    def _portrait_pipeline(self):
+        from ...character_capture.capture_pipeline import Pipeline
+        pipe = self.__dict__.get("_portrait_pipe")
+        if pipe is None:
+            pipe = self._portrait_pipe = Pipeline(
+                self._portrait_policy(), self.cfg.path.parent / "portrait_cache")
+        pipe.policy = self._portrait_policy()          # Settings may have changed
+        return pipe
+
+    def _portrait_regions(self, rect) -> tuple[dict, list]:
+        """The OCR areas as fractions of the game window, and the panels remembered for
+        this game: what a portrait crop must stay out of."""
+        from ...sources.capture import rect_to_frac
+        s = self.cfg.settings
+        t = s.target_window or {}
+        exe = t.get("exe", "")
+        regions: dict = {}
+        if exe:
+            regions = dict(self.cfg.window_regions(exe) or {})
+        elif rect and rect[2] > 0 and rect[3] > 0:     # areas fixed on the screen
+            for key, r in (("text", s.ocr_text_region), ("name", s.ocr_name_region)):
+                if r:
+                    regions[key] = rect_to_frac(list(r), tuple(rect))
+        try:
+            cached = self._portrait_pipeline().panels.get(exe)
+        except Exception:
+            cached = []
+        return regions, cached
+
+    def _sprite_now(self, name: str):
+        """(SpriteInfo, command port) of the line on screen when it came from the hook
+        for `name`; (None, 0) otherwise."""
+        from ...character_capture.models import SpriteInfo
+        got = getattr(self, "_hook_spr", None)
+        if not got or getattr(self, "_line_source", "") != "hook":
+            return None, 0
+        who, raw, cmd, when = got
+        if who != name or time.monotonic() - when > 60:
+            return None, 0
+        return SpriteInfo.from_packet(raw), int(cmd or 0)
+
+    def _portrait_wanted(self, name: str) -> bool:
+        """No portrait yet, or an automatic one from a screenshot or a file that the
+        speaker's sprite (on screen now, hook v9+) could replace."""
+        rec = self.cfg.character(self.game, name)
+        if not rec.get("portrait"):
+            return True
+        src = str(rec.get("portrait_src") or "")
+        if not src.startswith("auto-") or src == "auto-renpy":
+            return False                                # the user's own, or the best kind
+        sprite, cmd = self._sprite_now(name)
+        return bool(sprite and sprite.tag and sprite.render and cmd)
+
+    def _image_tags(self, name: str) -> tuple:
+        """Image tags the game's script ties to this character (Character(image=...),
+        and its say tag when that is a real word)."""
+        m = getattr(self, "_matcher", None)
+        if m is None or getattr(self, "_matcher_game", "") != self.game:
+            return ()
+        out = []
+        for cd in m.script.chars.values():
+            if cd.name and cd.name.lower() == name.lower():
+                if cd.image:
+                    out.append(cd.image)
+                if len(cd.tag) >= 3 and cd.tag.isidentifier():
+                    out.append(cd.tag)
+        return tuple(dict.fromkeys(out))
+
+    def _auto_portrait(self, name: str):
+        """Look for a portrait of the speaker in the background; the result comes back
+        to _on_portrait_ready. One attempt at a time."""
+        if getattr(self, "_portrait_busy", False) or not self.game:
+            return
+        from ...character_capture.capture_pipeline import Deps
+        from ...character_capture.models import CaptureRequest
+        rec = self.cfg.character(self.game, name)
+        try:
+            hwnd = self._resolve_hwnd()
+            rect = winapi.client_rect_screen(hwnd) if hwnd else None
+        except Exception:
+            hwnd, rect = 0, None
+        if rect and (rect[2] < 64 or rect[3] < 64):
+            rect = None
+        regions, _cached = self._portrait_regions(rect)
+        info = self.cfg.game_info(self.game)
+        sprite, cmd = self._sprite_now(name)
+        t = self.cfg.settings.target_window or {}
+        req = CaptureRequest(
+            game=self.game, name=name,
+            folder=str(info.get("path") or "") if info.get("engine") == "renpy" else "",
+            exe=t.get("exe", ""), regions=regions, sprite=sprite,
+            tags=self._image_tags(name),
+            existing_src=str(rec.get("portrait_src") or ""),
+            existing_score=float(rec.get("portrait_score") or 0),
+            has_portrait=bool(rec.get("portrait")))
+        m = getattr(self, "_matcher", None)
+        deps = Deps(script=m.script if m is not None and
+                    getattr(self, "_matcher_game", "") == self.game else None,
+                    segment=bool(getattr(self.cfg.settings, "portrait_segment", False)))
+        if sprite is not None and sprite.tag and cmd:
+            deps.render_sprite = self._sprite_renderer(cmd)
+        if hwnd and rect:
+            deps.grab_frames = self._frame_grabber(hwnd,
+                                                   bool(self.cfg.settings.background_capture))
+        deps.ocr = self._portrait_ocr()
+        if deps.render_sprite is None and deps.grab_frames is None and not req.folder:
+            return
+        pipe = self._portrait_pipeline()
+        self._portrait_busy = True
+
+        def job():
+            out = None
+            try:
+                out = pipe.run(req, deps)
+            except Exception as e:                       # never let a portrait break reading
+                applog.warn("app", f"portrait for {name} failed: {e}")
+            try:
+                self.bridge.portrait_ready.emit(name, out, req)
+            except RuntimeError:                         # the window closed meanwhile
+                pass
+        threading.Thread(target=job, name="portrait", daemon=True).start()
+
+    def _sprite_renderer(self, cmd: int):
+        """sprite -> (PIL image | None, error): the game draws it into a temp PNG."""
+        hook = self.hook
+
+        def render(sprite):
+            from PIL import Image
+            from ...character_capture import renpy_extractor
+            renpy_extractor.cleanup()
+            path = renpy_extractor.new_sprite_path()
+            white = renpy_extractor.white_path(path)
+            ok, err = hook.request_sprite(cmd, sprite.tag, str(path))
+            try:
+                if not ok:
+                    return None, err
+                with Image.open(path) as b:
+                    b.load()
+                    black_img = b.copy()
+                try:
+                    with Image.open(white) as w:
+                        w.load()
+                        white_img = w.copy()
+                except OSError:
+                    white_img = None
+                return renpy_extractor.matte(black_img, white_img), ""
+            except OSError as e:
+                return None, str(e)
+            finally:
+                for f in (path, white):
+                    try:
+                        f.unlink()
+                    except OSError:
+                        pass
+        return render
+
+    @staticmethod
+    def _frame_grabber(hwnd: int, background: bool):
+        """() -> [frames]: a few pictures of the game window over half a second (the
+        window's size is read again each time: it may be resized or go fullscreen)."""
+        def grab():
+            from ...character_capture.screenshot_extractor import grab_frames
+            from ...sources.capture import Capturer
+            cap = Capturer()
+            try:
+                def one():
+                    if winapi.is_minimized(hwnd):
+                        return None
+                    if background:
+                        im = winapi.capture_window(hwnd)
+                        if im is not None:
+                            return im
+                    r = winapi.client_rect_screen(hwnd)
+                    if not r or r[2] < 64 or r[3] < 64:
+                        return None
+                    return cap._grab_screen(tuple(r))
+                return grab_frames(one)
+            finally:
+                cap.close()
+        return grab
+
+    @staticmethod
+    def _portrait_ocr():
+        """img -> text boxes (left, top, width, height), or None without OCR."""
+        try:
+            from ...sources import paddle_ocr
+            if not paddle_ocr.available():
+                return None
+        except Exception:
+            return None
+
+        def ocr(img):
+            from ...sources.paddle_ocr import PaddleOcr
+            eng = PaddleOcr(limit=1280 if max(img.size) > 1000 else 960)
+            return [(left, top, w, h) for _t, h, top, left, w in eng.lines(img)]
+        return ocr
+
+    def _on_portrait_ready(self, name: str, out, req):
+        self._portrait_busy = False
+        if out is None:
+            return
+        applog.log("app", f"portrait for {name}: {out.summary()}")
+        res = out.result
+        if res is None or req is None or req.game != self.game:
+            return
+        from ... import portraits
+        from ...character_capture.models import auto_src, should_replace
+        rec = self.cfg.character(self.game, name)     # as it is now: the user may have
+        if not should_replace(bool(rec.get("portrait")),  # set one meanwhile
+                              str(rec.get("portrait_src") or ""),
+                              float(rec.get("portrait_score") or 0), res,
+                              self._portrait_policy()):
+            return
+        try:
+            pid = portraits.save(self.cfg.path.parent, res.image)
+        except Exception as e:                           # PIL / disk
+            applog.warn("app", f"portrait for {name} not saved: {e}")
+            return
+        self._set_portrait(name, pid, auto_src(res.source), res.score)
+        self._update_chat_head()
+        applog.log("app", f"portrait for {name} from the {res.source} "
+                          f"(quality {res.score:.0f})")
 
     def _set_main(self, name: str, on: bool):
         """Main characters: only ever by hand. Out of Main is "automatic" again (None),
@@ -765,6 +1008,23 @@ class VoicesMixin:
         except Exception:
             return ""
 
+    def _mood_states(self, name: str) -> dict:
+        """{mood: True made / "making" / False} for the six card moods ({} for a voice
+        that has no moods: Windows or your own VoiceStudio voice)."""
+        from ..characters_view import CARD_MOODS
+        rec = self.cfg.characters(self.game).get(name) or {}
+        if rec.get("voice_override"):
+            return {}
+        design = self.cfg.design(self.game, name)
+        bank = self.cfg.settings.vs_voice_bank
+        making = getattr(self.bank, "_making", set())
+        states = {}
+        for m in CARD_MOODS:
+            key = self.bank._variant_key(design, m)
+            states[m] = True if (bank.get(key) or {}).get("id") else (
+                "making" if key in making else False)
+        return states
+
     def _card_status(self, name: str, busy: bool | None = None):
         st = self._voice_status(name)
         self.chars.set_tile_status(name, st)     # the Cast grid's chip
@@ -774,15 +1034,9 @@ class VoicesMixin:
         card.set_voice_status(st)
         card.avatar.set_busy(st == "making" if busy is None else busy)
         try:                                          # which mood voices are made
-            design = self.cfg.design(self.game, name)
-            bank = self.cfg.settings.vs_voice_bank
-            making = getattr(self.bank, "_making", set())
-            states = {}
-            for m in card.mood_chips:
-                key = self.bank._variant_key(design, m)
-                states[m] = True if (bank.get(key) or {}).get("id") else (
-                    "making" if key in making else False)
+            states = self._mood_states(name)
             card.set_mood_states(states)
+            self.chars.set_tile_moods(name, list(states.values()))
         except Exception:
             pass
         if hasattr(self, "history"):                  # their last line this session
@@ -818,7 +1072,7 @@ class VoicesMixin:
                 a.setCheckable(True)
                 a.setChecked(p["id"] == cur)
                 if p["id"] == cur:
-                    sub.setTitle("✓ " + c["title"])
+                    sub.setIcon(theme.icon("check", "ACCENT_TEXT"))
         m.addSeparator()
         m.addAction("More voices…", lambda: self._pick_voice(name))
         m.exec(pos)
@@ -861,6 +1115,57 @@ class VoicesMixin:
         m.exec(pos)
         self.presets_view.set_used(self._preset_users())
 
+    def _preset_assign(self, pid: str, name: str):
+        """Voices › Fits best › Use for X: give the voice to that character."""
+        self._char_voice(name, f"preset:{pid}")
+        self.presets_view.set_used(self._preset_users())
+        self._toast(f"{name} now speaks with {self.cfg.voice_name(self.game, pid)}")
+
+    def _preset_hear_for(self, pid: str, name: str):
+        """Voices › Fits best › ▶: this voice reading the character's own last line (a
+        sample line when they haven't spoken in this session)."""
+        line = ""
+        if hasattr(self, "history"):
+            for it in reversed(self.history.line_items()):
+                sp, text = it.data(0x0100)
+                if sp == name and text:
+                    line = text
+                    break
+        self._preset_preview(pid, line)
+
+    def _cast_the_needed(self):
+        """"N characters need a voice › Cast them": the Cast page, showing them."""
+        self.tabs.setCurrentWidget(self.chars)
+        self.chars.set_chosen("status", "unassigned", True)
+        need = self._need_voice(self.cfg.met_characters(self.game))
+        if need:
+            self.chars.select(need[0])
+
+    def _need_voice(self, chars: dict) -> list[str]:
+        """Characters without a voice of their own yet (no preset and none of your own
+        voices), or whose voice failed, most lines first."""
+        out = []
+        for n, r in chars.items():
+            if n == NARRATOR:
+                continue
+            if not r.get("preset") and not r.get("voice_override"):
+                out.append(n)
+            elif self._voice_status(n) == "failed":
+                out.append(n)
+        return sorted(out, key=lambda n: -int(chars[n].get("lines", 0) or 0))
+
+    def _preset_mood_states(self, pid: str) -> dict:
+        """{mood: True / "making" / False} for a voice's mood versions ("" = neutral)."""
+        design = self._preset_design(pid)
+        bank = self.cfg.settings.vs_voice_bank
+        making = getattr(self.bank, "_making", set())
+        out = {}
+        for mood in ("whisper", "happy", "sad", "angry", "seductive"):
+            key = self.bank._variant_key(design, mood)
+            out[mood] = True if (bank.get(key) or {}).get("id") else (
+                "making" if key in making else False)
+        return out
+
     def _preset_prepare(self, pid: str):
         design = self._preset_design(pid)
         self.bank.prewarm(design)
@@ -874,10 +1179,57 @@ class VoicesMixin:
     def _find_preset(self, pid: str) -> dict | None:
         return presets_mod.by_id(self.cfg.settings.presets).get(pid)
 
-    def _preset_changed(self, pid: str, changes: dict):
+    # what each setting is called in "Last change: Mira · speed 1.1×"
+    _CHANGE_NAMES = {"speed": "speed", "volume": "volume", "gender": "gender", "age": "age",
+                     "pitch": "pitch", "accent": "accent", "style": "style", "vibe": "vibe",
+                     "category": "group", "best_for": "best for", "seed": "a new person",
+                     "note": "description", "texture": "texture"}
+
+    def _remember_change(self, pid: str, p: dict, changes: dict):
+        """Keep what a change replaced, for the Voices header's Undo (the last one)."""
+        old = {k: p.get(k) for k in changes}
+        if all(old[k] == changes[k] for k in changes):
+            return
+        what = [self._CHANGE_NAMES.get(k, k) for k in changes]
+        val = ""
+        if list(changes) == ["speed"]:
+            val = f" {float(changes['speed'] or 1.0):g}×"
+        elif list(changes) == ["volume"]:
+            val = f" {round(float(changes['volume'] or 1.0) * 100)}%"
+        elif len(changes) == 1 and isinstance(next(iter(changes.values())), str):
+            val = f" {next(iter(changes.values()))}"
+        name = self.cfg.voice_name(self.game, pid) if self.game else p.get("name", "")
+        self._voice_undo = (pid, old, f"{name} · {', '.join(what)}{val}")
+        self.presets_view.set_last_change(self._voice_undo[2])
+
+    def _preset_undo(self):
+        """The header's Undo: the last change to a voice is put back."""
+        undo = getattr(self, "_voice_undo", None)
+        if not undo:
+            return
+        pid, old, text = undo
+        self._voice_undo = None
+        self.presets_view.set_last_change("")
         p = self._find_preset(pid)
         if not p:
             return
+        if "seed" in old:                        # "New person": back to the old voice
+            self.bank.forget(self._preset_design(pid))
+            p["seed"] = old["seed"]
+            self.cfg.save()
+            self._refresh_ready(force=pid)
+            self._reload_characters()
+            self.presets_view.update(p, bool(self.bank.cached(self._preset_design(pid))))
+        else:
+            self._preset_changed(pid, dict(old), record=False)
+        self._set_status(f"Undone: {text}")
+
+    def _preset_changed(self, pid: str, changes: dict, record: bool = True):
+        p = self._find_preset(pid)
+        if not p:
+            return
+        if record and set(changes) - {"name"}:
+            self._remember_change(pid, p, {k: v for k, v in changes.items() if k != "name"})
         if "name" in changes:               # a rename is for this game only
             changes = dict(changes)
             self._rename_voice_here(pid, changes.pop("name"))
@@ -917,6 +1269,7 @@ class VoicesMixin:
         p = self._find_preset(pid)
         if not p:
             return
+        self._remember_change(pid, p, {"seed": None})
         self.bank.forget(self._preset_design(pid))
         p["seed"] = voices.fresh_seed({x.get("seed") for x in self.cfg.settings.presets})
         self.cfg.save()

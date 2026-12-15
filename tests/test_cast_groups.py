@@ -57,7 +57,7 @@ def test_move_between_groups_keeps_the_character_and_persists(win, monkeypatch):
     assert "Orion" not in _shown(win)
     win.chars.set_filter("female")
     assert "Orion" in _shown(win)
-    assert "Female  " in win.chars.chips._btns["female"].text()    # counted
+    assert "Female: " in win.chars.chips._btns["female"].toolTip()    # counted (tooltip)
 
     voice = rec["preset"]
     assert win._move_character("Orion", "unassigned") is False     # voice kept
@@ -271,3 +271,23 @@ def test_script_cast_is_hidden_until_they_first_speak(win, monkeypatch):
     assert rec.get("seed") == seed                              # the voice made ahead
     assert "Orion" in win.chars.cards and "Orion" in win.cfg.met_characters(g)
     assert "Orion" in win._new_char_popup.names                 # announced as new
+
+
+def test_a_merge_stays_merged_for_hooked_games(win):
+    """Merging "Anya?" into "Anya" must hold when the game sends "Anya?" again (hook
+    names never pass through Fix-ups): the merged name becomes an alias. A name that
+    only differs by punctuation gets no text rule, which would eat the "?" from
+    "Anya? Is that you?"."""
+    cfg, g = win.cfg, win.game
+    cfg.count_line(g, "Anya")
+    cfg.count_line(g, "Anya?")
+    cfg.merge_character(g, "Anya?", "Anya")
+    assert "Anya?" not in cfg.characters(g)
+    assert "anya?" in cfg.alias_map(g)
+    assert win._speaker_tag("Anya?") == ("Anya", "")
+    assert not any(r.get("find") == "Anya?" for r in cfg.game_fixups(g))
+    # merged again later (an alias of the merged one too): still one character
+    cfg.count_line(g, "Anja")
+    cfg.merge_character(g, "Anja", "Anya")
+    assert win._speaker_tag("Anja") == ("Anya", "")
+    assert any(r.get("find") == "Anja" for r in cfg.game_fixups(g))   # a misread: fixed

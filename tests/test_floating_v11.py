@@ -13,12 +13,12 @@ def test_mini_player_hover_controls_and_menu(win):
     mp = _mini(win)
     try:
         mp.update_state(True, False, False, False)          # reading
-        for n in ("pause", "replay", "auto", "open"):
+        # the canvas mini player: every control in view while reading
+        for n in ("pause", "replay", "stop", "skip", "face", "auto", "mute", "open"):
             assert not mp.buttons[n].isHidden(), n
-        for n in mp.HOVER_ONLY:
+        for n in mp.HOVER_ONLY:                              # (start reading: not now)
             assert mp.buttons[n].isHidden(), n
         mp.enterEvent(QEnterEvent(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5)))
-        assert all(not mp.buttons[n].isHidden() for n in mp.HOVER_ONLY)
         mp.leaveEvent(QEvent(QEvent.Leave))
         mp.update_state(False, False, False, False)         # stopped: Start stays shown
         assert not mp.buttons["toggle"].isHidden()

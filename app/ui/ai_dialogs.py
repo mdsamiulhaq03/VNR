@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxL
                                QLineEdit, QPlainTextEdit, QVBoxLayout, QWidget)
 
 from .. import profiles, voices
+from . import theme
 from ..presets import CATEGORIES, default_category, fit_category
 from .components import Dialog, button, label, set_tone
 from .presets_view import combo, gender_toggle, nice
@@ -143,6 +144,7 @@ class ProfileDialog(Dialog):
             f.addRow(title, row)
         self.content.addLayout(f)
         self.lbl_status = label("", "footnote", wrap=True)
+        self.lbl_status.setTextFormat(Qt.RichText)
         self.content.addWidget(self.lbl_status)
         self.b_regen = button("Regenerate AI fields", "sparkles", "ghost",
                               tip="Ask the AI again. Only the fields marked AI change; "
@@ -196,7 +198,8 @@ class ProfileDialog(Dialog):
     def _finished(self, rec, error: str):
         self.b_regen.setEnabled(True)
         if error:
-            self.lbl_status.setText(f"✗ {error}")
+            import html as _h
+            self.lbl_status.setText(theme.img_tag("x", "DANGER") + "&nbsp; " + _h.escape(str(error)))
             return
         keep = self.changes()                # what was typed meanwhile stays
         self.set_profile(rec)
@@ -210,7 +213,7 @@ class ProfileDialog(Dialog):
                 w.setCurrentText(v)
             else:
                 w.setText(v)
-        self.lbl_status.setText("✓ AI fields updated")
+        self.lbl_status.setText(theme.img_tag("check", "OK") + "&nbsp; AI fields updated")
 
 
 class RecastDialog(Dialog):

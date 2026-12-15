@@ -124,58 +124,8 @@ def cached_logo(base: Path, game: str) -> Path | None:
 
 
 # ---------------------------------------------------------------- the game's files
-class _Source:
-    """The game's images: loose files under game/ (or the folder) and .rpa archives."""
-
-    def __init__(self, folder: str | Path):
-        root = Path(folder)
-        self.base = root / "game" if (root / "game").is_dir() else root
-        self.files: dict[str, Path] = {}
-        self.arcs: dict[str, tuple] = {}         # name -> (archive, length)
-        try:
-            for f in self.base.rglob("*"):
-                if f.suffix.lower() in _EXT and f.is_file():
-                    rel = f.relative_to(self.base).as_posix()
-                    self.files[rel] = f
-        except OSError:
-            pass
-        try:
-            arcs = sorted(self.base.glob("*.rpa"))
-        except OSError:
-            arcs = []
-        for arc in arcs:
-            from .game_scripts.rpa import RpaArchive
-            try:
-                a = RpaArchive(arc)
-            except Exception:
-                continue
-            for n, (_o, ln, _p) in a.index.items():
-                if Path(n).suffix.lower() in _EXT and n not in self.files:
-                    self.arcs[n] = (a, ln)
-
-    def names(self) -> list[str]:
-        return list(self.files) + [n for n in self.arcs if n not in self.files]
-
-    def size(self, name: str) -> int:
-        if name in self.files:
-            try:
-                return self.files[name].stat().st_size
-            except OSError:
-                return 0
-        return self.arcs.get(name, (None, 0))[1]
-
-    def open(self, name: str):
-        from PIL import Image
-        if name in self.files:
-            return Image.open(self.files[name])
-        a, _ln = self.arcs[name]
-        return Image.open(io.BytesIO(a.read(name)))
-
-    def ref(self, name: str):
-        """A file Path, or (archive Path, name inside it)."""
-        if name in self.files:
-            return self.files[name]
-        return self.arcs[name][0].path, name
+# The index of loose and archived images lives in game_scripts.game_images.
+from .game_scripts.game_images import GameImages as _Source  # noqa: E402
 
 
 def _art_candidates(src: _Source) -> list[str]:

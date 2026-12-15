@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QHBoxLay
 from . import theme
 from .components import Dot, ElidedLabel, IconLabel
 
-RAIL_W = 64                       # the icon rail (AB 1): pages are icons, names in tooltips
+RAIL_W = theme.RAIL_W            # the icon rail (56 px): pages are icons, names in tooltips
 
 
 class NavButton(QPushButton):
@@ -34,8 +34,8 @@ class NavButton(QPushButton):
         self.toggled.connect(lambda _on: self._update_icon())
 
     def _update_icon(self):
-        col = "ACCENT" if self.isChecked() else "TEXT_2"
-        self.setIcon(theme.icon(self._icon, col, 18, active="ACCENT" if self.isChecked()
+        col = "ACCENT_TEXT" if self.isChecked() else "TEXT_2"
+        self.setIcon(theme.icon(self._icon, col, 18, active="ACCENT_TEXT" if self.isChecked()
                                 else "TEXT"))
 
     def set_compact(self, _on: bool):
@@ -46,13 +46,13 @@ class GameTile(QAbstractButton):
     """The current game at the top of the rail: its cover (or initials), a ring in the
     accent and a status dot (green reading, amber paused). Click: the game switcher."""
 
-    W, H = 44, 58
+    W, H = 40, 52
 
     def __init__(self):
         super().__init__()
         self.setObjectName("gameTile")
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedSize(self.W + 8, self.H + 8)
+        self.setFixedSize(self.W + 8, self.H + 8)      # (room for the dot)
         self._name = ""
         self._cover: QPixmap | None = None
         self._dot = ""                    # "" / colour role
@@ -78,7 +78,7 @@ class GameTile(QAbstractButton):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(4, 4, self.W, self.H)
         path = QPainterPath()
-        path.addRoundedRect(r, 9, 9)
+        path.addRoundedRect(r, 8, 8)
         if self._cover is not None:
             p.save()
             p.setClipPath(path)
@@ -99,13 +99,13 @@ class GameTile(QAbstractButton):
             p.setFont(f)
             initials = "".join(w[0] for w in self._name.split()[:2]).upper() or "+"
             p.drawText(r, Qt.AlignCenter, initials)
-        ring = QColor(theme.ACCENT if (self.underMouse() or self.isDown()) else theme.BORDER_HOVER)
-        p.setPen(QPen(ring, 2))
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), 10, 10)
+        if self.underMouse() or self.isDown():      # (the canvas: no ring at rest)
+            p.setPen(QPen(QColor(theme.ACCENT), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), 9, 9)
         if self._dot:
             c = QColor(theme.resolve(self._dot))
-            d = QRectF(r.right() - 7, r.bottom() - 7, 12, 12)
+            d = QRectF(r.right() - 7, r.bottom() - 7, 10, 10)
             p.setPen(QPen(QColor(theme.SIDEBAR), 2))
             p.setBrush(c)
             p.drawEllipse(d)
@@ -174,7 +174,7 @@ class Sidebar(QWidget):
 
 
 class PageHeader(QWidget):
-    """Top bar of every page, 56 px: title (and a smaller subtitle under it) on the left,
+    """Top bar of every page, 64 px: title (and a smaller subtitle under it) on the left,
     actions on the right in a fixed order: the one primary button, then secondary
     buttons, then icon buttons (tooltips), destructive ones last."""
 
@@ -184,10 +184,10 @@ class PageHeader(QWidget):
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setFixedHeight(theme.HEADER_H)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(24, 0, 16, 0)
-        lay.setSpacing(8)
+        lay.setContentsMargins(24, 0, 18, 0)
+        lay.setSpacing(10)
         head = QVBoxLayout()
-        head.setSpacing(0)
+        head.setSpacing(1)
         head.addStretch(1)
         self.title = ElidedLabel(title, "pageTitle")
         self.title.setMinimumWidth(80)
@@ -376,14 +376,14 @@ class StatusSegment(QWidget):
     def __init__(self, icon: str = "", text: str = "", dot: bool = False):
         super().__init__()
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 0, 8, 0)
-        lay.setSpacing(6)
+        lay.setContentsMargins(0, 0, 14, 0)
+        lay.setSpacing(7)
         self.dot = Dot() if dot else None
         if self.dot:
             lay.addWidget(self.dot)
-        if icon:
+        if icon:                     # (the canvas status bar: text and dots, no icons)
             self.ic = IconLabel(icon, "TEXT_2", 12)
-            lay.addWidget(self.ic)
+            self.ic.hide()
         self.text = ElidedLabel(text)
         self.text.setMinimumWidth(30)
         lay.addWidget(self.text, 1)

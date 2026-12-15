@@ -99,6 +99,14 @@ def _char_volume(line: "Line") -> float:
         return 1.0
 
 
+def _voice_volume(line: "Line") -> float:
+    """The voice's own volume (Voices page: every character using it), 1.0 by default."""
+    try:
+        return max(0.3, min(2.0, float((line.design or {}).get("volume") or 1.0)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
 def _with_volume(fx, vol: float):
     """The sound effect (or none) followed by the character's volume."""
     if abs(vol - 1.0) < 1e-3:
@@ -124,6 +132,7 @@ class SpeechQueue:
         self.fallback = fallback
         self.player = player
         self.bank = bank
+        self.retakes = {}                  # (game, speaker, text) -> take number
         self.expression_tags: set[str] = set()       # filled from VoiceStudio at startup
         self.expressive: Callable[[], bool] = lambda: True
         # Emotion master switch (per game / character): off = neutral voice, and no
@@ -194,6 +203,33 @@ class SpeechQueue:
     def replay(self) -> None:
         if self.last:
             self.say(self.last)
+
+    # A new take of a line ("make this line again"): its clone requests get another seed,
+    # so the same voice says it differently; the line keeps that take for the session.
+    retakes: dict
+
+    def retake(self) -> int:
+        """Make the last line's voice again and play it. Returns its take number (0 =
+        there's no line)."""
+        line = self.last
+        if line is None:
+            return 0
+        key = (line.game, line.speaker, line.text)
+        n = self.retakes.get(key, 0) + 1
+        self.retakes[key] = n
+        while len(self.retakes) > 200:
+            self.retakes.pop(next(iter(self.retakes)))
+        self.say(line)
+        return n
+
+    def _with_take(self, line: Line, plan: list[Attempt]) -> list[Attempt]:
+        """The plan with this line's take seed on its clone requests (none: unchanged).
+        A designed voice ("default") keeps its seed: that seed is the voice itself."""
+        take = self.retakes.get((line.game, line.speaker, line.text), 0)
+        if not take:
+            return plan
+        return [(e, v, {**o, "seed": 1000 + take * 7919})
+                if e is self.primary and v != "default" else (e, v, o) for e, v, o in plan]
 
     def stop(self) -> None:
         with self._cond:
@@ -299,8 +335,8 @@ class SpeechQueue:
                     if not profile_id and self.bank.enabled() and r is not None:
                         self.on_status("Couldn't prepare a stable voice: using the designed "
                                        "voice (it may vary between sentences)")
-            plan = self.attempts(line, self._variant(line, d, profile_id), profile_id,
-                                 d.variant)
+            plan = self._with_take(line, self.attempts(
+                line, self._variant(line, d, profile_id), profile_id, d.variant))
             act = self.emotion_on(line)
 
             finished = True
@@ -319,7 +355,7 @@ class SpeechQueue:
             base = effects.get(line.effect)
             if line.inner and d.mood == "thought":       # an inner voice: softer, a light echo
                 base = effects.chain(effects.thought, base)
-            fx = _with_volume(base, _char_volume(line))
+            fx = _with_volume(base, min(2.0, _char_volume(line) * _voice_volume(line)))
             for c, idx in enumerate(chunks(parts)):
                 if gen != self._gen:
                     finished = False

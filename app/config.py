@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import threading
 from dataclasses import asdict, dataclass, field
@@ -53,6 +54,7 @@ class Settings:
     prepare_ahead: bool = True            # quiet time: next lines + main cast's voices made ahead
     accent_color: str = ""                # "" = the default blue; "#RRGGBB" = your own
     read_font_px: int = 21                # the line being read (Read page)
+    daily_goal_min: int = 60              # Games › Daily goal: minutes a day (0 = off)
     density: str = "comfortable"          # or "compact"
     ui_scale: float = 1.0                 # whole window (applies after a restart)
     reduce_motion: bool = False           # on: no animations (off: follow Windows)
@@ -115,6 +117,8 @@ class Settings:
     quiet_skip: bool = True               # don't speak (or prepare) lines while skipping
     new_character_popup: bool = True      # a card over the game when someone new speaks
     auto_portrait: bool = False           # no portrait yet + one face on screen: use it
+    portrait_min_score: int = 85          # auto portraits: quality (0-100) needed to keep one
+    portrait_segment: bool = False        # auto portraits: may cut a character out (model)
     skip_short: int = 0                   # don't read lines shorter than this (0 = all)
     disk_cache_mb: int = 1024             # voice takes kept on disk between sessions (0 = off)
     audio_cache_mb: int = 24              # voice audio kept in memory (replays, ahead)
@@ -575,7 +579,8 @@ class Config:
                 others = {k: v for k, v in chars.items() if k != key}
                 keep = {k: rec[k] for k in ("gender", "gender_auto", "voice_override")
                         if rec and k in rec and not rec.get("legacy")}
-                extra = {k: rec[k] for k in ("portrait", "main_cast", "unmet")
+                extra = {k: rec[k] for k in ("portrait", "portrait_src", "portrait_score",
+                                             "main_cast", "unmet")
                          if rec and rec.get(k) is not None}
                 if rec and rec.get("legacy"):
                     keep["voice_override"] = rec.get("voice_override", "")
@@ -936,20 +941,32 @@ class Config:
                 return
             b = self.character(game, dst)
             b["lines"] = int(b.get("lines", 0)) + int(a.get("lines", 0))
-            if a.get("aliases"):                 # names it was renamed from
-                b["aliases"] = list(dict.fromkeys(b.get("aliases", []) + a["aliases"]))
+            # src's own name and the names it was renamed from now mean dst, whatever
+            # the line comes from (game hook, OCR, script): without this a hooked game's
+            # next line from "Anya?" made her again
+            b["aliases"] = list(dict.fromkeys(list(b.get("aliases") or []) +
+                                              list(a.get("aliases") or []) + [src]))
             if a.get("portrait"):                # dst's own picture wins, else src's
                 if b.get("portrait"):
                     from . import portraits
                     portraits.delete(self.path.parent, a["portrait"])
                 else:
                     b["portrait"] = a["portrait"]
+                    for k in ("portrait_src", "portrait_score"):
+                        if k in a:
+                            b[k] = a[k]
+                        else:
+                            b.pop(k, None)
             if a.get("main_cast") is True and b.get("main_cast") is not True:
                 b["main_cast"] = True
             if a.get("profile") and not b.get("profile"):    # dst's own profile wins
                 b["profile"] = a["profile"]
             rules = self.game_fixups(game)
-            if not any(r.get("find", "").lower() == src.lower() for r in rules):
+            # A misread like "Sayorl" is also fixed in the dialogue; a name that differs
+            # by punctuation ("Anya?") isn't: the rule would eat the "?" from "Anya? Is
+            # that you?". The alias above covers the speaker either way.
+            plain = re.fullmatch(r"[\w' .-]+", src) is not None and src.strip(" .") == src
+            if plain and not any(r.get("find", "").lower() == src.lower() for r in rules):
                 rules.append({"find": src, "replace": dst, "whole_word": True,
                               "case_sensitive": False})
             self.save()

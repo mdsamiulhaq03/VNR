@@ -24,7 +24,7 @@ from .chat_head import _FLAGS, _overlay
 from .components import Avatar, button, icon_button, label
 from .dashboard import ProgressEdge
 
-W, H = 430, 148
+W, H = 430, 156
 RADIUS = 18
 SHADOW = 12          # room around the card for its shadow
 ART = 52             # the avatar ("artwork")
@@ -162,40 +162,46 @@ class MiniPlayer(QWidget):
         lay.addLayout(mid)
 
         row = QHBoxLayout()                      # the controls, always in reach
-        row.setSpacing(6)
+        row.setSpacing(2)
         row.addStretch(1)
         self.buttons: dict = {}
 
         def small(name: str, ic: str, checkable: bool = False):
-            b = icon_button(ic, checkable=checkable, size=16)
+            b = icon_button(ic, checkable=checkable, size=15)
             b.setFocusPolicy(Qt.NoFocus)
             b.clicked.connect(lambda _c=False, n=name: self._fire(n))
             self.buttons[name] = b
             row.addWidget(b)
             return b
-        small("toggle", "scan-text", checkable=True)   # lit while reading
-        small("auto", "arrow-right", checkable=True)
+        # the canvas row: replay, stop, (pause), skip | Fix text, camera | auto, sound, open
+        small("toggle", "power", checkable=True)       # lit while reading (on hover)
         small("replay", "rotate-ccw")
-        small("face", "scan-face")
+        small("stop", "square")
         self.primary = _Primary()
         self.primary.clicked.connect(lambda _c=False: self._fire("pause"))
         self.buttons["pause"] = self.primary
-        row.addSpacing(4)
+        row.addSpacing(2)
         row.addWidget(self.primary)
-        row.addSpacing(4)
-        small("stop", "square")
+        row.addSpacing(2)
+        small("skip", "skip-forward")
+        row.addSpacing(6)
+        self.b_fix = button("Fix text", "pencil", "quiet",
+                            tip="A word read wrong: add a pronunciation fix-up",
+                            slot=lambda: self._fire("fix"))
+        self.b_fix.setFocusPolicy(Qt.NoFocus)
+        row.addWidget(self.b_fix)
+        small("face", "camera")
+        row.addSpacing(6)
+        small("auto", "chevrons-right", checkable=True)
         small("mute", "volume-2", checkable=True)
-        small("open", "app-window")
+        small("open", "external-link")
         row.addStretch(1)
         lay.addLayout(row)
         # Always shown: pause/resume, replay, auto-advance, open. On hover: stop, mute and
         # the reading switch (kept in place, so nothing jumps). Every one is also in the
         # right-click menu, so nothing needs hover.
         self.hover = False
-        for name in self.HOVER_ONLY:
-            sp = self.buttons[name].sizePolicy()
-            sp.setRetainSizeWhenHidden(True)
-            self.buttons[name].setSizePolicy(sp)
+        # (the reading switch takes no room while hidden: the row is full when reading)
 
         self.progress = ProgressEdge(3)
         lay.addWidget(self.progress)
@@ -249,7 +255,9 @@ class MiniPlayer(QWidget):
         b["mute"].setToolTip("Unmute" if self.muted else "Mute")
         b["toggle"].setToolTip(tip("Stop reading" if self.reading else "Start reading",
                                    "toggle"))
-        b["face"].setToolTip(tip("Portrait from the speaker's face", "face"))
+        b["face"].setToolTip(tip("Screenshot: the speaker's face becomes their portrait",
+                                 "face"))
+        b["skip"].setToolTip("Skip this line: stop its voice and go to the next line")
         b["open"].setToolTip("Open VN Reader")
         self.setToolTip("Drag to move · Right-click for more")
 
@@ -326,11 +334,11 @@ class MiniPlayer(QWidget):
         if fn:
             fn()
 
-    HOVER_ONLY = ("toggle", "stop", "mute")
+    HOVER_ONLY = ("toggle",)              # (start reading: shown while stopped)
 
     def set_note(self, note: str):
         """Why reading is held ("Paused: the game isn't in front", "Skipping…")."""
-        self.note.setText(f"● {note}" if note else "")      # amber: reading is held
+        self.note.setText(note or "")                       # amber: reading is held
         self.note_row.setVisible(bool(note))
         self.text.setVisible(not note)
 
@@ -338,7 +346,7 @@ class MiniPlayer(QWidget):
         for name in self.HOVER_ONLY:
             # Not reading: the reading switch is the one thing to press, keep it shown.
             keep = name == "toggle" and not self.reading
-            self.buttons[name].setVisible(self.hover or keep)
+            self.buttons[name].setVisible(keep)
 
     def enterEvent(self, e):
         self.hover = True
@@ -390,8 +398,8 @@ class MiniPlayer(QWidget):
             path.addRoundedRect(r.adjusted(-grow / 2, -grow / 3, grow / 2, grow), RADIUS + grow,
                                 RADIUS + grow)
             p.fillPath(path, QColor(0, 0, 0, a))
-        bg = QColor(theme.PANEL if light else theme.ELEVATED)
-        bg.setAlphaF(0.96)
+        bg = QColor(theme.PANEL if light else theme.CARD)
+        bg.setAlphaF(0.97)
         path = QPainterPath()
         path.addRoundedRect(r, RADIUS, RADIUS)
         p.fillPath(path, bg)

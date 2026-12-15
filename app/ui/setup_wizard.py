@@ -55,7 +55,13 @@ class _StepRow(QWidget):
         self.sub.setVisible(bool(text))
 
     def set_state(self, current: bool, done: bool):
-        self.num.setText("✓" if done else str(self.n))
+        if done:
+            self.num.setText("")
+            self.num.setPixmap(theme.pixmap("check", "ACCENT_TEXT", 12, 2.5))
+        else:
+            from PySide6.QtGui import QPixmap
+            self.num.setPixmap(QPixmap())
+            self.num.setText(str(self.n))
         self.num.setProperty("state", "current" if current else ("done" if done else ""))
         self.title.setObjectName("strong" if current else ("" if done else "muted"))
         for w in (self.num, self.title):
@@ -374,7 +380,7 @@ class SetupWizard(QDialog):
             sg.setProperty("state", "done" if done[i] else ("current" if i == cur else ""))
             sg.style().unpolish(sg)
             sg.style().polish(sg)
-        ok = lambda t: f"<span style='color:{theme.OK}'>✓</span>&nbsp; {t}"      # noqa: E731
+        ok = lambda t: f"{theme.img_tag('check', 'OK')}&nbsp; {t}"      # noqa: E731
         todo = lambda t: f"<span style='color:{theme.TEXT_2}'>{t}</span>"       # noqa: E731
         t = self.main.cfg.settings.target_window or {}
         self.st_game.setText(ok(f"Following {t.get('title') or t.get('exe')}") if done[0]

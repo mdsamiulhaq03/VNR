@@ -86,7 +86,7 @@ def test_filters_combine_count_and_clear(cast):
     assert _shown(win) == {"Mira", "Lea"}
     v.set_chosen("heard", "heard", True)                        # AND across groups
     assert _shown(win) == {"Mira"}
-    assert v.lbl_count.text() == f"1 of {total}"
+    assert v.lbl_count.text() == f"1 of {total} shown"
     assert "Filters · 2" in v.b_filters.text()
     v.set_chosen("gender", "male", True)                        # OR within a group
     assert _shown(win) == {"Mira", "Orion"}

@@ -170,6 +170,7 @@ app/
   covers.py                 game cover art (menu background -> cached JPEG next to settings)
   portraits.py              optional character portraits (256 px PNG, random id in rec["portrait"])
   faces.py                  face finder for portraits: SCRFD-2.5g + anime YOLO (onnxruntime, CPU), bust crop
+  character_capture/        automatic portraits (no Qt): sprite / game files / screenshots, UI mask, quality score
   applog.py                 in-memory ring buffer + vnreader.log writer
   backup.py                 zip backup/restore of settings.json + playlog.json, auto-backups
   export.py                 History export as txt / md / srt
@@ -289,7 +290,7 @@ joins are bounded: closing never waits for VoiceStudio.
 **Thread to UI** always goes through `Bridge(QObject)` signals (queued connections):
 `lines`, `candidate`, `preview`, `status`, `tags`, `line_done`, `voices`, `health`,
 `voice_ready`, `shot`, `detected`, `moods_ready`, `latency`, `hook_line`, `hook_named`, `faces_found`,
-`hook_live`, `script_ready`, `prep_plan`, `vs_started`. Background code must never touch widgets
+`hook_live`, `script_ready`, `prep_plan`, `vs_started`, `portrait_ready`. Background code must never touch widgets
 directly. Emitting after the window closed raises `RuntimeError`; callers catch it.
 
 **The UI thread must never block on the network.** Use
@@ -719,10 +720,41 @@ the deepghs anime YOLO (anime / Koikatsu-style) and merges them (NMS), then
 `faces.crop` makes a square bust (hair to chest, `BUST_SCALE` face-heights wide). Back
 on the UI via `bridge.faces_found`: one face is saved for `_cur_speaker` (set in
 `_show_and_speak`); several open `FacePicker` (close-ups, click one; pressing the hotkey
-again cancels); none falls back to the drag-a-box grab. Setting `auto_portrait` (off):
-a speaker with no portrait gets one 400 ms after their line when exactly one face is on
-screen (one try per 10 s, 3 per session). Models live in `assets/models` (not in git:
-`python tools/get_face_models.py`) and are bundled into the exe.
+again cancels); none falls back to the drag-a-box grab. The bust is cut by
+`character_capture.cropper` clear of the dialogue/name areas when it can be.
+
+**Automatic portraits** (setting `auto_portrait`, off; `app/character_capture/`, no Qt).
+400 ms after a line from a speaker with no portrait (or an automatic one their sprite
+could beat), `_auto_portrait` (window/voices.py) gathers a `CaptureRequest` on the UI
+thread and runs `capture_pipeline.Pipeline.run` on a `portrait` thread; the outcome comes
+back via `bridge.portrait_ready` and `_on_portrait_ready` saves it. Sources, in order:
+1. *Sprite* (Ren'Py hook v9+): each `say` packet carries `spr` (image tag from
+   `renpy.get_say_image_tag()` / `Character(image=)`, attributes, `get_image_bounds`,
+   screen size). `HookSource.request_sprite` asks the game (command port) to draw that
+   tag's displayable from the master layer, at its current show/animation time, over
+   black and over white into `%TEMP%\VNReader\sprites` (no other folder is accepted);
+   `renpy_extractor.matte` recovers the transparency. Uses `renpy.display.render.render`
+   + `draw.screenshot` (what `render_to_surface` does in 8.5), so 8.1+ work.
+2. *Game files* (`asset_extractor.AssetIndex` over `game_scripts.game_images.GameImages`,
+   loose + .rpa): the exact image on screen, `image` statements of the character's tag,
+   `images/<tag> <attrs>.png`, then the name in the path; GUI/bg/CG/buttons left out;
+   neutral expressions preferred; results cached in `portrait_cache/assets/`.
+3. *Screenshots* (`screenshot_extractor`): 4 frames over 450 ms; `ui_detector.build_mask`
+   joins the OCR areas from Settings, OCR text boxes grown to their bordered panel, and
+   panels remembered per exe (`portrait_cache/panels.json`, fractions). The speaker is the
+   only face, or the face inside the sprite's bounds; otherwise nothing (never "the
+   biggest face"). `cropper.candidate_crops` moves/tightens the bust off the panels.
+4. *Cut-out* (optional, `portrait_segment` + `tools/get_face_models.py --seg`).
+Each candidate is scored 0-100 by `quality_validator.assess` (face 25, sharpness 20,
+UI 20, visibility 15, exposure 10, stability 10); mandatory fails (text or UI in the
+crop, two people, uncertain speaker, cut-off face, fade, black frame) reject it. Saved
+at >= `portrait_min_score` (85). `rec["portrait_src"]` is `manual` or `auto-<source>`
+(+ `portrait_score`); a portrait without it counts as manual and is never replaced; an
+automatic one is replaced only by a better source or +5 points. Failed attempts are not
+retried (session keys; rejected assets on disk). `tools/portrait_harness.py` shows the
+faces, mask, crop and score for a screenshot without starting the app. Models live in
+`assets/models` (not in git: `python tools/get_face_models.py`); the two face finders are
+bundled into the exe, the cut-out model never is.
 
 ### 8.4 `VoiceBank` (`app/voice_bank.py`)
 
@@ -1439,6 +1471,8 @@ which the feature arrived (`test_v5.py` … `test_v9_ui.py`, `test_*_v10.py`). N
 | `test_diagnostics.py` | report redaction, log statistics, resources never raise, a real report has no names/dialogue/key/folders |
 | `test_covers.py` | cover art: loose, menu folder, inside `.rpa`, survives folder deletion, follows rename/merge |
 | `test_cast_groups.py` | the five Cast groups, moves keep the character and own voices, Main by hand only, portraits (paste/drop/grab files, rename/merge/delete), voice clashes, new-character popup and skipping |
+| `test_character_capture.py` | automatic portraits without Qt or models: the UI mask (whole panel, OCR text, window sizes, cached panels), crops off the dialogue box, text in a crop, several faces / the sprite hint, blur, fades, dark frames, screen edges, sprites (transparency, matting, no face), unsupported sprites falling back to the screen, game-file ranking, protected portraits, no repeated attempts |
+| `test_hook_sprite.py` | hook v9 in-game code against a stand-in `renpy`: sprite info, the sprite-folder guard, unsupported / not shown, drawing over black and white; `HookSource` passing `spr` on and the sprite request over localhost UDP |
 
 | `test_voice_library.py` | the 47-voice set, scripts per tier, dialogue suite, bundled takes (exist, pass the clip check, exact transcript), v4 -> v5 and v3 migration, Voices page filters/details/scripts |
 | `test_voice_library_live.py` | needs VoiceStudio (skipped otherwise): every bundled take cloned and speaking through `/v1/audio/speech` (WAV, clip check, transcript), a character's preset and override through `SpeechQueue` |
