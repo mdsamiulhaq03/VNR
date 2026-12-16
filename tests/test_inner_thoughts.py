@@ -61,11 +61,11 @@ class _Player:
         pass
 
 
-def _speak(text, inner=True, mood_hint=""):
+def _speak(text, inner=True, effect=""):
     vs = FakeVoiceStudio()
     pl = _Player()
     q = SpeechQueue(vs, None, pl)
-    q.say(Line("G", "Mila", text, inner=inner, mood_hint=mood_hint))
+    q.say(Line("G", "Mila", text, inner=inner, effect=effect))
     end = time.time() + 5
     while not pl.got and time.time() < end:
         time.sleep(0.01)
@@ -78,7 +78,7 @@ def test_a_bracketed_thought_gets_the_effect():
 
 
 def test_a_name_tag_thought_gets_the_effect():
-    assert _speak("I wonder what she wants.", mood_hint="thought") is not None
+    assert _speak("I wonder what she wants.", effect="thought") is not None
 
 
 def test_spoken_dialogue_and_a_switched_off_game_get_none():

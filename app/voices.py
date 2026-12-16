@@ -333,8 +333,10 @@ def custom_design(name: str, gender: str, others: dict[str, dict]) -> dict:
 # Order in which new characters get voices: the leading voices first (the characters met
 # first are usually the main cast), then the supporting ones, then the background ones.
 # A role's own group always comes first. Narrator voices are only for the narrator.
-AUTO_ORDER = {"female": ["lead-f", "support-f", "extra-f"],
-              "male": ["lead-m", "support-m", "extra-m"]}
+# Voices made from the user's recordings ("created", either gender) come after the
+# supporting voices: matched on their own gender like any other.
+AUTO_ORDER = {"female": ["lead-f", "support-f", "created", "extra-f"],
+              "male": ["lead-m", "support-m", "created", "extra-m"]}
 
 
 def is_narrator_voice(p: dict) -> bool:

@@ -676,7 +676,7 @@ QPushButton#rail:focus {{ border: 1px solid {TEXT}; }}
 QPushButton#gameRow {{ background: transparent; border: none; border-radius: 10px;
     padding: 0; text-align: left; min-height: 40px; }}
 QPushButton#gameRow:hover, QPushButton#gameRow:focus {{ background: {HOVER}; }}
-QPushButton#seg:focus, QPushButton#chipBtn:focus, QPushButton#moodBox:focus,
+QPushButton#seg:focus, QPushButton#chipBtn:focus,
 QPushButton#pillChip:focus, QPushButton#link:focus {{ border: 1px solid {TEXT}; }}
 QPushButton#roundPrimary {{ background: {ACCENT}; border: none; border-radius: 18px; padding: 0;
     min-height: 36px; max-height: 36px; min-width: 36px; max-width: 36px; }}
@@ -884,13 +884,6 @@ QLabel#drawerName {{ font-family: "{HEAD}"; font-size: {FS_LG}px; font-weight: 7
     color: {TEXT}; background: transparent; }}
 QFrame#voiceRow {{ background: {ELEVATED}; border: 1px solid {BORDER}; border-radius: 14px; }}
 QFrame#voiceRow QLabel {{ background: transparent; }}
-QPushButton#moodBox {{ background: transparent; border: 1px solid {BORDER}; border-radius: 8px;
-    padding: 6px 4px; color: {TEXT_2}; min-height: 18px; }}
-QPushButton#moodBox:hover {{ border-color: {BORDER_HOVER}; color: {TEXT}; }}
-/* a made mood clip: a ✓ in its text and a tooltip, not a colour (green means status
-   elsewhere, and on the Voices page the mood grid's colour means "selected") */
-QPushButton#moodBox[state="ok"] {{ color: {TEXT}; }}
-QPushButton#moodBox[state="warn"] {{ border-color: {WARN}; color: {WARN}; }}
 QPushButton#valueLink {{ background: {CARD}; border: 1px solid {BORDER_STRONG};
     border-radius: 8px; padding: 4px 10px; color: {TEXT}; text-align: left; }}
 QPushButton#valueLink:hover {{ border-color: {TEXT_2}; }}
@@ -905,7 +898,6 @@ QWidget#segmented[pills="true"] QPushButton#seg:checked {{ background: {ACCENT_S
     border-color: {ACCENT}; color: {TEXT}; }}
 QWidget#segmented[pills="true"] QPushButton#seg[tone="warn"] {{ border-color: {WARN}; color: {WARN}; }}
 QPushButton#chipBtn[round="true"] {{ border-radius: 13px; padding: 4px 12px; }}
-QPushButton#moodBox:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT}; color: {TEXT}; }}
 QPushButton#chipBtn[tone="warn"] {{ color: {WARN}; }}
 QPushButton#lightButton {{ background: {TEXT}; color: {BG}; border: none; border-radius: 10px;
     padding: 7px 14px; font-weight: 600; }}
@@ -918,10 +910,10 @@ QLabel#emptyTitle {{ font-family: "{HEAD}"; font-size: {FS_LG}px; font-weight: 7
 QToolButton#faceChoice {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 14px;
     padding: 0 0 6px 0; }}
 QToolButton#faceChoice:hover {{ border: 2px solid {ACCENT}; background: {ACCENT_SOFT}; }}
-QPushButton#moodChip, QPushButton#tagChip {{ background: {CHIP}; color: {TEXT_SOFT}; border: none;
+QPushButton#tagChip {{ background: {CHIP}; color: {TEXT_SOFT}; border: none;
     border-radius: 12px; padding: 0 10px; min-height: 24px; max-height: 24px; font-size: 11px;
     font-weight: 500; }}
-QPushButton#moodChip:hover, QPushButton#tagChip:hover {{ background: {HOVER}; color: {TEXT};
+QPushButton#tagChip:hover {{ background: {HOVER}; color: {TEXT};
     border: 1px solid {BORDER_HOVER}; }}
 QPushButton#lineAction {{ background: transparent; border: none; border-radius: 8px; padding: 0;
     min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }}
@@ -963,11 +955,6 @@ QFrame#studioCard QLabel {{ background: transparent; }}
 QLineEdit#sampleEdit {{ background: transparent; border: none; font-size: 15px;
     color: {TEXT}; padding: 0; }}
 QLabel#rowKey {{ font-size: 11.5px; color: {TEXT_2}; min-width: 48px; }}
-QPushButton#moodPill {{ background: {CHIP}; border: 1px solid transparent; border-radius: 13px;
-    padding: 0 10px; font-size: 11.5px; color: {TEXT_SOFT}; min-height: 0; }}
-QPushButton#moodPill:hover {{ border-color: {BORDER_HOVER}; color: {TEXT}; }}
-QPushButton#moodPill:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT};
-    color: {ACCENT_TEXT}; }}
 QFrame#stepper {{ background: transparent; border: 1px solid {BORDER_HOVER}; border-radius: 9px; }}
 QFrame#stepper QPushButton#icon {{ min-width: 26px; max-width: 26px; min-height: 26px;
     max-height: 26px; padding: 0; border-radius: 7px; }}

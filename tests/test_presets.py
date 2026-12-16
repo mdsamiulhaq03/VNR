@@ -27,7 +27,7 @@ def test_default_set_is_47_voices_in_6_tier_groups():
         assert p["tier"] == presets.CATEGORY[p["category"]]["tier"]
         assert p["effort"] == presets.TIERS[p["tier"]]
         by_cat.setdefault(p["category"], []).append(p)
-    assert set(by_cat) == {c["key"] for c in presets.CATEGORIES}
+    assert set(by_cat) == {c["key"] for c in presets.CATEGORIES} - {presets.CREATED}
     assert presets.distinct_problems(ps) == []         # no two can sound the same
     for cat, items in by_cat.items():
         g = presets.CATEGORY[cat]["gender"]
@@ -39,7 +39,7 @@ def test_default_set_is_47_voices_in_6_tier_groups():
     assert {k: len(v) for k, v in by_cat.items()} == {
         "lead-f": 10, "support-f": 15, "extra-f": 10, "lead-m": 2, "support-m": 5,
         "extra-m": 5}
-    assert not any(p.get("style") == "whisper" for p in ps)   # whisper is a mood variant
+    assert not any(p.get("style") == "whisper" for p in ps)   # no built-in whisper voice
     main = [p for p in ps if p["tier"] == "main"]
     assert all(p["age"] != "elderly" for p in main)
 

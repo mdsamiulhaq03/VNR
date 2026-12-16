@@ -37,9 +37,7 @@ def _source(tmp_path):
     c.add_game_word("G", "Eldoria")
     info = c.game_info("G")
     info["heard_policy"] = "skip"
-    info["mood_fixes"] = {"abc123": "sad"}
     info["learn"] = {"counts": {}, "vetoed": [], "rules": [
-        {"id": "mood|Mila|angry|", "kind": "mood", "who": "Mila", "a": "angry", "b": ""},
         {"id": "speaker|Mlia|Mila", "kind": "speaker", "a": "Mlia", "b": "Mila"}]}
     c.save()
     return c, pid
@@ -62,8 +60,8 @@ def test_export_then_import_into_a_fresh_pc(tmp_path):
     assert mila["portrait"] != pid
     assert dst.game_fixups("Other name")[0]["find"] == "Eldoria"
     info = dst.game_info("Other name")
-    assert info["heard_policy"] == "skip" and info["mood_fixes"] == {"abc123": "sad"}
-    assert [r["id"] for r in info["learn"]["rules"]] == ["mood|Mila|angry|"]   # mood only
+    assert info["heard_policy"] == "skip"
+    assert not (info.get("learn") or {}).get("rules")         # learned rules stay behind
     assert dst.alias_map("Other name") == {"mlia": "Mila"}
 
 

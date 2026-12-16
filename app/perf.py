@@ -21,7 +21,7 @@ from . import applog
 
 _lock = threading.Lock()
 _open: "OrderedDict[int, dict]" = OrderedDict()
-counters = {"lines": 0, "spoken": 0, "skipped": 0, "stalls": 0, "emotion_runs": 0}
+counters = {"lines": 0, "spoken": 0, "skipped": 0, "stalls": 0}
 
 
 def _fmt(uid: int, d: dict) -> str:
@@ -32,8 +32,6 @@ def _fmt(uid: int, d: dict) -> str:
     for k in ("queue", "prefetch", "dropped"):
         if k in d:
             parts.append(f"{k} {d[k]}")
-    if d.get("emotion") is not None:
-        parts.append("emotion " + ("on" if d["emotion"] else "off"))
     return "  ".join(parts)
 
 

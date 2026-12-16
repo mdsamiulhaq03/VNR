@@ -342,7 +342,8 @@ class VoicePicker(Dialog):
                 continue
             shown += len(items)
             self._heading(v, f"{c['title']} ({len(items)})",
-                          f"{c['kind']}, best for {', '.join(c['best_for'])}")
+                          f"{c['kind']}, best for {', '.join(c['best_for'])}"
+                          if c["best_for"] else c["kind"])
             v.addWidget(self._grid(items))
         if not searching and self.others:
             self._heading(v, "Other voices")

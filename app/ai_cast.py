@@ -38,19 +38,13 @@ _EXPLICIT = re.compile(
     r"\b(?:fuck\w*|cock\w*|dick\w*|puss(?:y|ies)|cunt\w*|cum\w*|cumming|orgasm\w*|"
     r"clit\w*|nipple\w*|tits?|titties|boob\w*|breasts?|naked|nude|sex\w*|horny|aroused|"
     r"moan\w*|thrust\w*|lick\w*|suck\w*|spank\w*|wet|hard(?:er)?\s+for|inside\s+me|"
-    r"panties|bra|strip\w*|blowjob|handjob|anal|slut\w*|whore\w*|bitch\w*|rape\w*)\b",
+    r"panties|bra|strip\w*|blowjob|handjob|anal|slut\w*|whore\w*|bitch\w*|rape\w*|"
+    r"climax\w*|pant(?:s|ing)|whimper\w*|lust\w*|seduct\w*|sultr\w*)\b",
     re.I)
 
 
 def is_explicit(text: str) -> bool:
-    if _EXPLICIT.search(text or ""):
-        return True
-    try:
-        from . import emotion
-        d = emotion.parse(text)
-        return d.variant in ("aroused", "seductive") or d.mood in ("climax", "aroused")
-    except Exception:
-        return False
+    return bool(_EXPLICIT.search(text or ""))
 
 
 @dataclass
@@ -86,7 +80,7 @@ def collect(script, speaker_tag, read_narrator: bool, min_lines: int = MIN_LINES
             continue
         if len(items) < min_lines and not (only and name in only):
             continue
-        lines = [t for t in (_clean(x) for x, _h in items) if len(t) > 1]
+        lines = [t for t in (_clean(x) for x in items) if len(t) > 1]
         out.append(CharInfo(name, len(items), lines))
     out.sort(key=lambda c: (-c.lines, c.name))
     # Lines by others that mention a character: clues like "Mom" or "Your Majesty".
@@ -96,7 +90,7 @@ def collect(script, speaker_tag, read_narrator: bool, min_lines: int = MIN_LINES
                                           sorted(names, key=len, reverse=True)) + r")\b")
         by = {c.name: c for c in out}
         for speaker, items in texts.items():
-            for text, _h in items:
+            for text in items:
                 for m in set(rx.findall(text)):
                     c = by.get(m)
                     if c and m != speaker and len(c.mentions) < MENTIONS * 6:
@@ -145,7 +139,8 @@ FORMAT = {
         "gender": "female | male", "age": "young adult | middle-aged | elderly",
         "pitch": "|".join(voices.PITCHES), "accent": "one of the accents or empty",
         "style": "empty or whisper", "note": "personality in a few words",
-        "category": "|".join(c["key"] for c in presets_mod.CATEGORIES),
+        "category": "|".join(c["key"] for c in presets_mod.CATEGORIES
+                             if c["key"] != presets_mod.CREATED),
         "script": ["three takes of 25-45 words each, written as this character speaking, "
                    "in their own way of talking"],
     },
@@ -234,7 +229,8 @@ def validate_new_voice(v, gender: str) -> dict | None:
              if isinstance(t, str) and len(str(t).split()) >= 8]
     while takes and len(takes) < 3:
         takes.append(takes[-1])
-    cat = _one_of(v.get("category"), [c["key"] for c in presets_mod.CATEGORIES])
+    cat = _one_of(v.get("category"), [c["key"] for c in presets_mod.CATEGORIES
+                                      if c["key"] != presets_mod.CREATED])
     cat = presets_mod.fit_category(cat, g)
     return {"gender": g,
             "age": _one_of(v.get("age"), voices.ADULT_AGES, "young adult"),   # adults only

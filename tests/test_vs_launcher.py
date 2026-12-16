@@ -65,6 +65,78 @@ def test_ready_clears_starting(fake):
     assert not st.starting and not st.timed_out()
 
 
+# ---- VoiceStudio 0.6.1: a stuck job makes it ask for a restart ----------------------
+ABANDONED = ("An earlier generation ran past its time limit and could not be stopped, "
+             "so it is still running on the model and nothing else can use the model "
+             "until it finishes. Wait for it to finish, or restart the backend "
+             "(Settings → Logs → Restart backend), then try again.")
+LOAD_WEDGE = ("OpenAI TTS generate was abandoned after 300s while it was still loading "
+              "the model, and that load cannot be interrupted. Restart the backend "
+              "(Settings → Logs → Restart backend), then try again.")
+
+
+def test_restart_advice_reads_voicestudios_messages():
+    from app.tts.voicestudio import restart_advice
+    assert restart_advice(ABANDONED) == "wait"
+    assert restart_advice(LOAD_WEDGE) == "now"
+    assert restart_advice("Generation capacity is busy. Try again shortly.") == ""
+
+
+@pytest.fixture()
+def restarts(fake, monkeypatch):
+    state, clock, st = fake
+    state["running"] = True
+    state["killed"] = 0
+
+    def kill(name=""):
+        state["killed"] += 1
+        state["running"] = False
+        return True
+    monkeypatch.setattr(vs_launcher, "kill", kill)
+    return state, clock, st
+
+
+def test_stuck_render_gets_time_to_end_first(restarts):
+    state, _clock, st = restarts
+    url = "http://127.0.0.1:3900"
+    assert st.maybe_restart(url, stuck_for=10) == "wait" and state["killed"] == 0
+    assert st.maybe_restart(url, stuck_for=vs_launcher.STUCK_GRACE) == "restarted"
+    assert state["killed"] == 1 and state["launched"] == 1 and st.starting
+
+
+def test_a_wedged_load_restarts_at_once_but_never_in_a_loop(restarts):
+    state, clock, st = restarts
+    url = "http://127.0.0.1:3900"
+    assert st.maybe_restart(url, hard=True) == "restarted"
+    clock["t"] += 60
+    assert st.maybe_restart(url, hard=True) == "recent" and state["killed"] == 1
+    clock["t"] += vs_launcher.RESTART_GAP
+    assert st.maybe_restart(url, hard=True) == "restarted" and state["killed"] == 2
+
+
+def test_restart_only_here_and_when_wanted(restarts):
+    state, _clock, st = restarts
+    assert st.maybe_restart("http://192.168.1.20:3900", hard=True) == "not-local"
+    assert st.maybe_restart("http://127.0.0.1:3900", enabled=False, hard=True) == "off"
+    assert state["killed"] == 0
+
+
+def test_engine_notices_it_is_stuck_and_when_it_works_again():
+    s = FakeSession()
+    e = VoiceStudioEngine()
+    e._session = s
+    calls = []
+    e.on_stuck = lambda: calls.append(1)
+    s.codes = [503, 500]
+    s.texts = [ABANDONED, LOAD_WEDGE]
+    for _ in range(2):
+        with pytest.raises(TTSError):
+            e.synth("x", "v")
+    assert len(calls) == 2 and e.stuck_since and e.stuck_hard and e.stuck_for() >= 0
+    e.synth("x", "v")                                   # speech works again
+    assert not e.stuck_since and not e.stuck_hard and e.stuck_for() == 0
+
+
 def test_engine_reports_busy_queue_and_last_error():
     s = FakeSession(delay=0.15)
     e = VoiceStudioEngine()
@@ -93,6 +165,23 @@ def test_health_info_is_kept():
     e = VoiceStudioEngine()
     e._session = S()
     assert e.available() and e.info["device"] == "cuda (RTX)"
+
+
+def test_window_restarts_a_stuck_voicestudio_and_says_so(win, app, monkeypatch):
+    seen = []
+    monkeypatch.setattr(win.vs_starter, "maybe_restart",
+                        lambda url, exe="", enabled=True, stuck_for=0.0, hard=False:
+                        (seen.append(hard), "restarted")[1])
+    toasts = []
+    monkeypatch.setattr(win, "_toast", lambda m, *a, **k: toasts.append(m))
+    win.vs.stuck_since, win.vs.stuck_hard = time.monotonic(), True
+    win.vs.on_stuck()                               # as from a request's thread
+    end = time.time() + 3
+    while not toasts and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert seen == [True] and "restarted" in toasts[0]
+    assert not win.vs.stuck_since and not win._vs_restart_busy
 
 
 def test_starting_voicestudio_never_blocks_the_window(win, app, monkeypatch):

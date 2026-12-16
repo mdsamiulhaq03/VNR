@@ -13,7 +13,7 @@ def test_settings_search_finds_rows_and_sections(win):
     cur = sv.stack.currentIndex()
     assert sv._nav[cur].text().startswith("Auto-advance")     # (+ how many rows match)
     assert not sv._nav[0].isVisible() or sv._nav[0].isHidden()      # Appearance hidden
-    assert sv.search("emotion") >= 1
+    assert sv.search("stutters") >= 1
     assert sv._nav[sv.stack.currentIndex()].text().startswith("Voice")
     assert sv.search("zzzz nothing") == 0
     sv.search("")
@@ -55,7 +55,7 @@ def test_audio_cache_size_and_clear(win):
 def test_diagnostics_report(win):
     win.settings_view._diagnose()
     text = win.settings_view.lbl_diag.text()
-    assert "VoiceStudio:" in text and "Emotion:" in text and "dropped" in text
+    assert "VoiceStudio:" in text and "Emotion:" not in text and "dropped" in text
 
 
 def test_skip_settings_controls(win):

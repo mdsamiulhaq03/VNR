@@ -10,7 +10,7 @@ def test_prep_reports_progress_then_clears():
     bank = FakeBank()
     seen = []
     prep = voice_prep.VoicePrep(bank, on_progress=lambda d, t: seen.append((d, t)))
-    prep.start([(n, {"label": n, "seed": 1}, "") for n in ("A", "B", "C")])
+    prep.start([(n, {"label": n, "seed": 1}) for n in ("A", "B", "C")])
     assert _wait(lambda: seen and seen[-1] == (0, 0))
     assert seen[0] == (0, 3) and (3, 3) in seen
     assert [d for d, t in seen if t] == sorted(d for d, t in seen if t)   # only goes up

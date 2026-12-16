@@ -40,7 +40,6 @@ __all__ = ["Avatar", "CharactersView", "CharacterCard", "CUSTOM", "voice_value"]
 SPEEDS = (0.8, 0.9, 1.0, 1.1, 1.2, 1.3)
 FILTERS = [("all", "All"), ("main", "Main cast"), ("female", "Female"), ("male", "Male"),
            ("unassigned", "No gender"), ("attention", "Needs attention")]
-CARD_MOODS = ["whisper", "happy", "sad", "angry", "seductive", "aroused"]
 GENDER_GROUPS = ("male", "female", "unassigned")
 
 
@@ -197,6 +196,8 @@ def role_combo(current: str) -> QComboBox:
     c = shrinkable(QComboBox())
     c.addItem("Not set", "")
     for cat in CATEGORIES:
+        if not cat["best_for"]:                    # (recorded voices: no roles of their own)
+            continue
         c.addItem(f"— {cat['title']} —", None)
         c.model().item(c.count() - 1).setEnabled(False)
         for r in cat["best_for"]:
@@ -204,47 +205,6 @@ def role_combo(current: str) -> QComboBox:
     i = c.findData(current) if current else 0
     c.setCurrentIndex(max(0, i))
     return c
-
-
-class MoodTile(QPushButton):
-    """A mood in the drawer's 3 × 2 grid: the mood, and under it whether its voice is
-    made (green), being made (amber) or not yet. A click plays it."""
-
-    def __init__(self, mood: str):
-        super().__init__(mood)
-        self.setObjectName("moodTile")
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(44)
-        self.mood = mood
-        self.state = ""
-
-    def set_state(self, state: str):
-        if state != self.state:
-            self.state = state
-            self.update()
-
-    def paintEvent(self, _e):
-        from PySide6.QtCore import QRectF
-        from PySide6.QtGui import QPainter, QPen
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        hot = self.underMouse() or self.isDown()
-        p.setPen(QPen(QColor(theme.ACCENT if self.hasFocus() else
-                             theme.BORDER_HOVER if hot else theme.BORDER), 1))
-        p.setBrush(QColor(theme.HOVER if hot else theme.ELEVATED))
-        p.drawRoundedRect(r, 10, 10)
-        f = QFont(theme.SANS)
-        f.setPixelSize(12)
-        p.setFont(f)
-        p.setPen(QColor(theme.TEXT))
-        p.drawText(QRectF(r.x(), r.y() + 5, r.width(), 18), Qt.AlignCenter, self.mood)
-        text, role = {"ok": ("made", "OK_TEXT"), "warn": ("making…", "WARN_TEXT")}.get(
-            self.state, ("not yet", "TEXT_2"))
-        f.setPixelSize(10)
-        p.setFont(f)
-        p.setPen(QColor(theme.resolve(role)))
-        p.drawText(QRectF(r.x(), r.y() + 22, r.width(), 15), Qt.AlignCenter, text)
 
 
 class CharacterCard(QWidget):
@@ -256,7 +216,6 @@ class CharacterCard(QWidget):
     gender_changed = Signal(str, str)    # name, gender
     reroll = Signal(str)
     preview = Signal(str)
-    preview_moods = Signal(str)
     menu = Signal(str, object)           # name, global position
     retry = Signal(str)                  # name: try making the voice again
     main_toggled = Signal(str)           # name: into / out of the Main characters group
@@ -264,7 +223,6 @@ class CharacterCard(QWidget):
     # ("file", path) a chosen / dropped file, ("clear", None). Portraits are optional.
     portrait = Signal(str, str, object)
     recast_ai = Signal(str)              # name: Recast with AI (a proposal first)
-    preview_mood = Signal(str, str)      # name, mood
     edit_profile = Signal(str)           # name: open the profile editor
     use_suggestion = Signal(str)         # name: take the AI's suggested voice
     dismiss_suggestion = Signal(str)
@@ -314,15 +272,6 @@ class CharacterCard(QWidget):
         top.addLayout(info, 1)
         lay.addLayout(top)
         acts = top                                    # ★ and ⋯ at the right of the name
-        self.btn_moods = button("Moods", "audio-lines",
-                                tip="Hear this character in every mood: normal, seductive, "
-                                    "aroused, whisper, happy, sad, angry (the first time, the "
-                                    "mood voices are made first)",
-                                slot=lambda: self.preview_moods.emit(self.name))
-        self.btn_moods.setObjectName("link")       # (beside the MOODS heading)
-        self.btn_moods.setText("Hear all")
-        from PySide6.QtGui import QIcon as _QIcon
-        self.btn_moods.setIcon(_QIcon())
         self.btn_main = button("", "star", "icon", checkable=True,
                                slot=lambda: self.main_toggled.emit(self.name))
         self.btn_main.setObjectName("softToggle")
@@ -413,28 +362,6 @@ class CharacterCard(QWidget):
                                slot=lambda: self.recast_ai.emit(self.name))
         arow.addWidget(self.b_recast, 0, Qt.AlignTop)
         more_v.addLayout(arow)
-        # Moods: a 3 × 2 grid, coloured by state (made ✓ / being made … / not yet).
-        from PySide6.QtWidgets import QGridLayout
-        mgrid = QGridLayout()
-        mgrid.setContentsMargins(0, 0, 0, 0)
-        mgrid.setSpacing(6)
-        self.mood_chips = {}
-        for i, m in enumerate(CARD_MOODS):
-            c = MoodTile(m)
-            c.setCursor(Qt.PointingHandCursor)
-            c.setToolTip(f"Hear {name} {m}")
-            c.clicked.connect(lambda _=False, mm=m: self.preview_mood.emit(self.name, mm))
-            self.mood_chips[m] = c
-            mgrid.addWidget(c, i // 3, i % 3)
-        mbox = QWidget()
-        mbox.setObjectName("transparent")
-        mbox.setLayout(mgrid)
-        mhead = QHBoxLayout()
-        mhead.addWidget(label("MOODS", "overline"))
-        mhead.addStretch(1)
-        mhead.addWidget(self.btn_moods)
-        voice_v.addLayout(mhead)
-        voice_v.addWidget(mbox)
         self.lbl_last = label("", "footnote", wrap=True)     # their last line (bottom)
         self.lbl_last.hide()
         # An AI suggestion for a character already heard (never applied by itself).
@@ -569,7 +496,7 @@ class CharacterCard(QWidget):
             lambda _=0: self._field("pitch_override", self.cb_pitch_ov.currentData()))
         self.pitch_label = form_label("Pitch")
         f_voice.addRow(self.pitch_label, self.cb_pitch_ov)
-        # Volume, mute and emotion, per character.
+        # Volume and mute, per character.
         self.cb_volume = QComboBox()
         for v in VOLUMES:
             self.cb_volume.addItem("Normal" if v == 1.0 else f"{int(v * 100)}%", v)
@@ -580,7 +507,7 @@ class CharacterCard(QWidget):
         self.cb_volume.hide()
         self.sound_vals = {}
         # Speed / Volume / Effect: a dropdown-looking value (chevron, border) in the same
-        # form as Mute and Emotion, so labels line up and the values read as changeable.
+        # form as Mute, so labels line up and the values read as changeable.
         for title, cb in (("Speed", self.cb_speed), ("Volume", self.cb_volume),
                           ("Effect", self.cb_effect)):
             val = QPushButton("")
@@ -612,17 +539,6 @@ class CharacterCard(QWidget):
         self.cb_mute.setToolTip("Mute: this character's lines are shown, not read aloud")
         self.cb_mute.toggled.connect(lambda on: self._field("muted", on))
         f_sound.addRow(form_label("Mute"), self.cb_mute)
-        self.cb_emotion = QCheckBox("Act out moods")
-        self.cb_emotion.setToolTip("Angry, sad, whisper, excited… Off: this character always "
-                                   "uses the neutral voice")
-        self.cb_emotion.toggled.connect(lambda on: self._field("emotion", on))
-        self.emotion_note = label("Emotion is off in Settings", "footnote")
-        self.emotion_note.hide()
-        ecol = QVBoxLayout()
-        ecol.setSpacing(2)
-        ecol.addWidget(self.cb_emotion)
-        ecol.addWidget(self.emotion_note)
-        f_sound.addRow(form_label("Emotion"), ecol)
         more_v.addLayout(f_voice)
         sound_v.addLayout(f_sound)
         id_v.addLayout(f_id)
@@ -795,23 +711,6 @@ class CharacterCard(QWidget):
         if c.isValid():
             self._field("colour", c.name().upper())
 
-    def set_mood_states(self, ready: dict):
-        """ready: {mood: True when its voice is made, "making" while it's made}."""
-        for m, c in self.mood_chips.items():
-            st = ready.get(m)
-            state = "ok" if st is True else "warn" if st == "making" else ""
-            if isinstance(c, MoodTile):
-                c.set_state(state)
-            else:
-                c.setText(f"{m} ✓" if state == "ok" else f"{m}…" if state == "warn" else m)
-            c.setToolTip(f"Hear {self.name} {m}" + (" (clip ready)" if state == "ok" else
-                         " (being made now)" if state == "warn" else
-                         " (made the first time it's needed)"))
-            if c.property("state") != state:
-                c.setProperty("state", state)
-                c.style().unpolish(c)
-                c.style().polish(c)
-
     def _value_menu(self, cb, anchor):
         """Speed / Volume / Effect: the options in a small menu."""
         from PySide6.QtGui import QActionGroup
@@ -860,11 +759,6 @@ class CharacterCard(QWidget):
         self.voice_badge.setText(text)
         self.voice_badge.setToolTip(tip)
         set_tone(self.voice_badge, tone)
-
-    def set_emotion_master(self, on: bool):
-        """Settings > Voice > Emotion: off disables the per-character switch."""
-        self.cb_emotion.setEnabled(on)
-        self.emotion_note.setVisible(not on)
 
     def set_ai_busy(self, on: bool):
         self.b_recast.setEnabled(not on)
@@ -938,7 +832,6 @@ class CharacterCard(QWidget):
         self.cb_aloud.setChecked(not rec.get("muted"))
         self._rec = rec
         self.bt_colour_reset.setVisible(bool(rec.get("colour")))
-        self.cb_emotion.setChecked(rec.get("emotion", True) is not False)
         for cb, key in ((self.cb_accent, "accent"), (self.cb_age, "age_override"),
                         (self.cb_pitch, "pitch"), (self.cb_style, "style"),
                         (self.cb_pitch_ov, "pitch_override")):
@@ -954,7 +847,6 @@ class CharacterCard(QWidget):
         self.cb_pitch_ov.setEnabled(not override)
         self.cb_accent.setEnabled(not override)
         self.cb_age.setEnabled(not override)
-        self.btn_moods.setEnabled(not override)       # your own / Windows voice: no moods
         own = "" if rec.get("age_override") else (design or {}).get("age", "")
         self.cb_age.setItemText(0, f"Voice's own age ({own})" if own else "Voice's own age")
         self.cb_accent.setItemText(0, "Custom accent: none" if custom else "Voice's own accent")
@@ -963,7 +855,7 @@ class CharacterCard(QWidget):
         if override.startswith("sapi:"):
             self.lbl_voice.setText(override.split(":", 1)[1].replace("Microsoft ", "")
                                    .replace(" Desktop", ""))
-            self.lbl_kind.setText("Windows voice (no emotions)")
+            self.lbl_kind.setText("Windows voice")
             self.lbl_tags.setText("")
         elif override.startswith("vs:"):
             self.lbl_voice.setText("Your VoiceStudio voice")
@@ -1001,7 +893,7 @@ class CharacterCard(QWidget):
         eff = (self.cb_effect.currentText() or "None").lower()
         spd = float(self.cb_speed.currentData() or 1.0)
         self.sections["sound"].set_summary(
-            f"Act out moods {'on' if self.cb_emotion.isChecked() else 'off'} · effect {eff} · "
+            f"Effect {eff} · "
             f"speed {'normal' if spd == 1.0 else f'{spd:g}×'}")
         id_bits = [x for x in (role[:1].upper() + role[1:] if role else "Role not set",
                                gname.lower(), "own colour" if rec.get("colour") else "",
@@ -1091,8 +983,7 @@ class PortraitTile(QWidget):
     """A character in the Cast grid (the canvas tile): their portrait (or initials on
     their colour) with marks top left (main, AI, same voice as someone, a suggestion),
     the gender as a shape top right, the voice's state bottom left and ▶ bottom right;
-    under it the name with the line count, the voice and why, and a bar of the six
-    mood voices (made / being made / not yet)."""
+    under it the name with the line count, the voice and why."""
 
     def __init__(self, name: str, rec: dict, subtitle: str, lines: int,
                  marks: list[tuple], play):
@@ -1107,7 +998,6 @@ class PortraitTile(QWidget):
         self.subtitle, self.lines = subtitle, lines
         self.marks = marks                     # (icon, role, tooltip[, text])
         self.status: str | None = None
-        self.moods: list = []                  # True / "making" / False per mood
         from PySide6.QtGui import QPixmap
         img = portrait_file(rec)
         pm = QPixmap(str(img)) if img else QPixmap()
@@ -1126,15 +1016,6 @@ class PortraitTile(QWidget):
     def set_status(self, status: str | None):
         if status != self.status:
             self.status = status
-            self.update()
-
-    def set_moods(self, states: list):
-        if list(states) != self.moods:
-            self.moods = list(states)
-            made = sum(1 for s in self.moods if s is True)
-            self.setToolTip(self.toolTip().split("\n")[0] +
-                            f"\n{made} of {len(self.moods)} moods made" if self.moods else
-                            self.toolTip())
             self.update()
 
     def resizeEvent(self, e):
@@ -1258,7 +1139,7 @@ class PortraitTile(QWidget):
             p.setPen(tone)
             p.drawText(chip_r.adjusted(19, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, text)
 
-        # name + lines, the voice, the mood bar
+        # name + lines, the voice
         y = pic.bottom() + 6
         x0, x1 = r.x() + 7, r.right() - 7
         f = QFont(theme.MONO)
@@ -1282,15 +1163,6 @@ class PortraitTile(QWidget):
         p.setPen(QColor(theme.TEXT_SOFT))
         p.drawText(QRectF(x0, y + 21, x1 - x0, 16), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(self.subtitle, Qt.ElideRight, int(x1 - x0)))
-        if self.moods:
-            n = len(self.moods)
-            gap = 3
-            seg = (x1 - x0 - gap * (n - 1)) / n
-            p.setPen(Qt.NoPen)
-            for i, st in enumerate(self.moods):
-                p.setBrush(QColor(theme.OK if st is True else theme.WARN if st == "making"
-                                  else theme.BORDER_HOVER))
-                p.drawRoundedRect(QRectF(x0 + i * (seg + gap), y + 43, seg, 4), 2, 2)
 
 
 class CharactersView(QWidget):
@@ -1301,7 +1173,6 @@ class CharactersView(QWidget):
     gender_changed = Signal(str, str)
     reroll = Signal(str)
     preview = Signal(str)
-    preview_moods = Signal(str)
     reassign_all = Signal()
     refresh = Signal()
     menu = Signal(str, object)
@@ -1317,7 +1188,6 @@ class CharactersView(QWidget):
     dismiss_suggestion = Signal(str)
     voice_from_profile = Signal(str)
     recast_all = Signal()                # Recast with AI: the whole cast
-    preview_mood = Signal(str, str)      # name, mood: hear them in that mood
 
     def __init__(self, group: str = "voice"):
         super().__init__()
@@ -1418,9 +1288,8 @@ class CharactersView(QWidget):
             self.cb_group.addItem(text, key)
         self.cb_group.setCurrentIndex(max(0, self.cb_group.findData(self.group)))
         self.cb_group.currentIndexChanged.connect(self._group_chosen)
-        self.b_merge_tags = button("Merge mood duplicates", "merge", "ghost",
-                                   tip="Characters like “Zalton (thinking)” become Zalton, "
-                                       "said in that mood",
+        self.b_merge_tags = button("Merge tagged names", "merge", "ghost",
+                                   tip="Characters like “Zalton (thinking)” become Zalton",
                                    slot=self.merge_tagged.emit)
         self.b_merge_tags.hide()
         self._update_merge_button()
@@ -1687,9 +1556,9 @@ class CharactersView(QWidget):
     def _update_merge_button(self):
         if not hasattr(self, "b_merge_tags"):
             return
-        from ..emotion import split_speaker_tag
+        from ..directions import split_speaker_tag
         n = sum(1 for k in self._chars if k != NARRATOR and split_speaker_tag(k)[0] != k)
-        self.b_merge_tags.setText(f"Merge mood duplicates ({n})")
+        self.b_merge_tags.setText(f"Merge tagged names ({n})")
         self.b_merge_tags.setVisible(n > 0)
 
     def _group_chosen(self, _i):
@@ -1785,15 +1654,6 @@ class CharactersView(QWidget):
         return row
 
     status_of = None                 # fn(name) -> voice status (the window sets it)
-    moods_of = None                  # fn(name) -> the six mood voices' states (the window)
-
-    def set_tile_moods(self, name: str, states: list):
-        t = getattr(self, "_tiles", {}).get(name)
-        if t is not None:
-            try:
-                t.set_moods(states)
-            except RuntimeError:
-                pass
 
     def _tile(self, name: str, rec: dict, subtitle: str, n_lines: int) -> PortraitTile:
         marks = []
@@ -1815,11 +1675,6 @@ class CharactersView(QWidget):
         if self.status_of is not None:
             try:
                 t.set_status(self.status_of(name))
-            except Exception:
-                pass
-        if self.moods_of is not None:
-            try:
-                t.set_moods(self.moods_of(name))
             except Exception:
                 pass
         t.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -1892,7 +1747,6 @@ class CharactersView(QWidget):
         card.gender_changed.connect(self.gender_changed.emit)
         card.reroll.connect(self.reroll.emit)
         card.preview.connect(self.preview.emit)
-        card.preview_moods.connect(self.preview_moods.emit)
         card.menu.connect(self.menu.emit)
         card.retry.connect(self.retry.emit)
         card.main_toggled.connect(self.main_toggled.emit)
@@ -1902,18 +1756,9 @@ class CharactersView(QWidget):
         card.use_suggestion.connect(self.use_suggestion.emit)
         card.dismiss_suggestion.connect(self.dismiss_suggestion.emit)
         card.voice_from_profile.connect(self.voice_from_profile.emit)
-        card.preview_mood.connect(self.preview_mood.emit)
-        card.set_emotion_master(self.emotion_master)
         self.cards._store(name, card)
         self.card_built.emit(name)
         return card
-
-    emotion_master = True          # Settings > Voice > Emotion
-
-    def set_emotion_master(self, on: bool):
-        self.emotion_master = on
-        for card in self.cards.values():
-            card.set_emotion_master(on)
 
     def ensure(self, name: str, rec: dict, design: dict):
         self._chars[name] = rec                      # the latest (groups and counts use it)

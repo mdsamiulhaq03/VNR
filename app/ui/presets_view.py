@@ -471,15 +471,13 @@ class PresetCard(QWidget):
     favorite = Signal(str, bool)
     use_for = Signal(str, object)        # preset id, global position: pick a character
     prepare = Signal(str)                # make this voice now (quiet time)
-    preview_kind = Signal(str, str, str)  # preset id, "standard"/"sample", mood ("" = neutral)
+    preview_kind = Signal(str, str)      # preset id, "standard"/"sample"
     ref_script = Signal(str, object)     # preset id, 3 takes or None (= default script)
     ref_action = Signal(str, str, int)   # preset id, record/upload/play/use/remove, take
     assign = Signal(str, str)            # preset id, character: give them this voice
     hear_for = Signal(str, str)          # preset id, character: their own line in this voice
     preview_other = Signal(str)          # another voice (Sounds close): hear it
 
-    MOODS = [("Neutral", ""), ("Happy", "happy"), ("Sad", "sad"), ("Angry", "angry"),
-             ("Whisper", "whisper"), ("Seductive", "seductive"), ("Aroused", "aroused")]
     SPEEDS = [0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15]
 
     def __init__(self, p: dict):
@@ -579,14 +577,6 @@ class PresetCard(QWidget):
                              slot=lambda: self._preview_kind("standard")))
         cmp.addWidget(button("Character sample", "smile", tip="A line in this "
                              "character's own manner", slot=lambda: self._preview_kind("sample")))
-        self.cb_mood = shrinkable(QComboBox())
-        for text, m in self.MOODS:
-            self.cb_mood.addItem(text, m)
-        self.cb_mood.setToolTip("Hear the sample in a mood. Moods are real emotional versions of "
-                                "this voice; the first time, one is made in the background (the "
-                                "neutral voice plays until it's ready)")
-        self.cb_mood.setAccessibleName("Emotion")
-        self.cb_mood.setMaximumWidth(150)
         cmp.addStretch(1)
         lay.addLayout(cmp)
         act = QHBoxLayout()
@@ -602,7 +592,6 @@ class PresetCard(QWidget):
                                 slot=lambda: self.prepare.emit(self.pid))
         act.addWidget(self.b_prepare)
         act.addStretch(1)
-        act.addWidget(self.cb_mood)                   # the mood the samples are heard in
         lay.addLayout(act)
 
         # Personality: what she's like, how she sounds, what the engine can really do
@@ -620,7 +609,8 @@ class PresetCard(QWidget):
 
         self.ref = ReferencePanel()
         self.ref.save_script.connect(lambda t: self.ref_script.emit(self.pid, t))
-        self.ref.preview.connect(lambda: self.preview_kind.emit(self.pid, "sample", ""))
+        self.ref.preview.connect(lambda: self.preview_kind.emit(self.pid, "sample"))
+        self.ref.compare.connect(lambda: self.ref_action.emit(self.pid, "compare", 0))
         for sig, name in ((self.ref.record, "record"), (self.ref.upload, "upload"),
                           (self.ref.play, "play"), (self.ref.use, "use"),
                           (self.ref.remove, "remove")):
@@ -694,14 +684,10 @@ class PresetCard(QWidget):
         self._loading = False
         self.update_preset(p, "")
 
-    DRAWER_MOODS = [("normal", ""), ("whisper", "whisper"), ("happy", "happy"),
-                    ("sad", "sad"), ("angry", "angry"), ("seductive", "seductive")]
-
     def _casting_layout(self, lay, act):
-        """Design "Casting Gallery": who the voice is, its tags, a mood grid, the voices it
+        """Design "Casting Gallery": who the voice is, its tags, the voices it
         sounds close to and who uses it; Use for… at the bottom, and everything to edit
         folded under "Edit voice design"."""
-        from PySide6.QtWidgets import QGridLayout, QPushButton
         from .components import CollapsibleSection
         moved = []
         while lay.count() > 3:                      # keep: name row, renamed row, badge row
@@ -739,21 +725,6 @@ class PresetCard(QWidget):
         self.tag_box.setObjectName("transparent")
         self.tag_flow = FlowLayout(self.tag_box, spacing=6)
         lay.addWidget(self.tag_box)
-        lay.addWidget(label("HEAR IT IN A MOOD", "statLabel"))
-        grid = QGridLayout()
-        grid.setSpacing(6)
-        self.mood_btns = {}
-        for i, (text, mood) in enumerate(self.DRAWER_MOODS):
-            b = QPushButton(text)
-            b.setObjectName("moodBox")
-            b.setCheckable(True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setToolTip(f"Hear this voice {text}" if mood else "Hear this voice")
-            b.clicked.connect(lambda _=False, m=mood: self._hear_mood(m))
-            self.mood_btns[mood] = b
-            grid.addWidget(b, i // 3, i % 3)
-        self.mood_btns[""].setChecked(True)
-        lay.addLayout(grid)
         self.close_head = label("SOUNDS CLOSE TO", "statLabel")
         lay.addWidget(self.close_head)
         self.close_box = QWidget()
@@ -774,7 +745,7 @@ class PresetCard(QWidget):
 
     def _studio_layout(self, lay):
         """The canvas "Voices · studio + match %": the audition card (a line of your own,
-        the waveform, the mood voices, speed), the characters it fits best (match % and
+        the waveform, speed), the characters it fits best (match % and
         why), the voices it sounds close to, the design tags, and the footer actions."""
         from PySide6.QtWidgets import QGridLayout
         items = []
@@ -800,17 +771,6 @@ class PresetCard(QWidget):
         self.wave = _MiniWave(self.pid, "ACCENT")
         self.wave.setFixedHeight(40)
         sv.addWidget(self.wave)
-        r2 = QHBoxLayout()
-        r2.setSpacing(6)
-        r2.addWidget(label("Mood", "rowKey"))
-        for b in self.mood_btns.values():
-            b.setObjectName("moodPill")
-            b.setFixedHeight(26)
-            r2.addWidget(b)
-        r2.addStretch(1)
-        self.lbl_moods = label("", "footnote")
-        r2.addWidget(self.lbl_moods)
-        sv.addLayout(r2)
         r3 = QHBoxLayout()
         r3.setSpacing(8)
         r3.addWidget(label("Speed", "rowKey"))
@@ -934,11 +894,10 @@ class PresetCard(QWidget):
         self.tag_box.setParent(None)
         dr.insertWidget(2, self.tag_box, 1)
         self.tag_box.show()
-        # mood + compare rows in the fold are replaced by the card's own
+        # the compare row in the fold is replaced by the card's own
         for w in self.design_fold.body.findChildren(QPushButton):
             if w.text() in ("Standard line", "Character sample"):
                 w.hide()
-        self.cb_mood.hide()
         # ---- footer
         foot = QFrame()
         foot.setObjectName("studioFoot")
@@ -974,21 +933,6 @@ class PresetCard(QWidget):
         near = getattr(self, "_near", [])
         if near:
             self.preview_other.emit(near[0][0]["id"])
-
-    def set_mood_states(self, states: dict):
-        """{mood: True made / "making" / False}: a dot on each mood pill."""
-        made = 0
-        for mood, b in self.mood_btns.items():
-            st = states.get(mood) if mood else True
-            role = "OK" if st is True else "WARN" if st == "making" else "BORDER_HOVER"
-            from .components import dot_icon
-            b.setIcon(dot_icon(role, 8))
-            made += bool(mood) and st is True
-        n = sum(1 for m in self.mood_btns if m)
-        if states:
-            self.lbl_moods.setText(f"{made} of {n} made")
-            self.lbl_moods.setToolTip("Mood voices are made the first time they're needed "
-                                      "(or now, in quiet time: Prepare voice)")
 
     def _fit_card(self, name: str, rec: dict, pct: int, why: list, now: str) -> QFrame:
         card = QFrame()
@@ -1107,16 +1051,8 @@ class PresetCard(QWidget):
         self.close_head2.setVisible(bool(self._near))
         self.close_wrap.setVisible(bool(self._near))
 
-    def _hear_mood(self, mood: str):
-        for m, b in self.mood_btns.items():
-            b.setChecked(m == mood)
-        i = self.cb_mood.findData(mood)
-        if i >= 0:
-            self.cb_mood.setCurrentIndex(i)
-        self._preview_kind("sample")
-
     def _preview_kind(self, which: str):
-        self.preview_kind.emit(self.pid, which, self.cb_mood.currentData() or "")
+        self.preview_kind.emit(self.pid, which)
 
     def set_recording(self, n, seconds: float = 0.0):
         self.ref.set_recording(n, seconds)
@@ -1721,6 +1657,7 @@ class PresetsView(QWidget):
     duplicate = Signal(str)
     delete = Signal(str)
     add = Signal(str)              # gender
+    add_from_recording = Signal()  # a new voice cloned from an audio file
     reset = Signal()
     retry = Signal(str)
     open_character = Signal(str)
@@ -1728,7 +1665,7 @@ class PresetsView(QWidget):
     use_for = Signal(str, object)
     prepare = Signal(str)
 
-    preview_kind = Signal(str, str, str)
+    preview_kind = Signal(str, str)
     ref_script = Signal(str, object)
     ref_action = Signal(str, str, int)
     sort_changed = Signal(str)
@@ -1762,7 +1699,6 @@ class PresetsView(QWidget):
         # The canvas "Voices · studio + match %": a grouped list, the studio beside it.
         self.md.list_mode(340, VOICE_ROW_H)
         self.cast_info: dict[str, dict] = {}       # this game's characters (the window)
-        self.mood_states_of = None                 # fn(pid) -> {mood: state} (the window)
         self.needs: list[str] = []                 # characters with no voice yet
         # Library (the list + studio) or Cast a character (ranked voices for one of them)
         self.mode_stack = QStackedWidget()
@@ -1942,6 +1878,9 @@ class PresetsView(QWidget):
                                   lambda: self.add.emit("female"))
         self.b_new.menu.addAction(theme.icon("mars", "TEXT_2"), "New male voice",
                                   lambda: self.add.emit("male"))
+        self.b_new.menu.addSeparator()
+        self.b_new.menu.addAction(theme.icon("audio-lines", "TEXT_2"), "From a recording…",
+                                  self.add_from_recording.emit)
         self.b_new.main.setObjectName("primary")
         self.md.search.setPlaceholderText("Husky, british, tsundere…")   # (atop the list)
         b_more = icon_button("ellipsis", "Show a group, gender, sort, removed voices, reset")
@@ -2209,6 +2148,9 @@ class PresetsView(QWidget):
     def _make_menu(self, anchor):
         from PySide6.QtWidgets import QMenu
         m = QMenu(self)
+        m.addAction(theme.icon("audio-lines", "TEXT_2"), "From a recording…",
+                    self.add_from_recording.emit)
+        m.addSeparator()
         names = sorted(self.characters or [])
         for n in names:
             m.addAction(n, lambda n=n: self.make_from_character.emit(n))
@@ -2482,11 +2424,6 @@ class PresetsView(QWidget):
         card.ref_script.connect(self.ref_script.emit)
         card.ref_action.connect(self.ref_action.emit)
         card.update_preset(p, self._status_of(pid), self.used.get(pid, []))
-        if self.mood_states_of is not None:
-            try:
-                card.set_mood_states(self.mood_states_of(pid))
-            except Exception:
-                pass
         self.cards[pid] = card
         return card
 

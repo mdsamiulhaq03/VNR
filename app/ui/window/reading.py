@@ -1,4 +1,4 @@
-"""The line pipeline: OCR reads and hook lines -> speaker, text, mood -> speech, with look-ahead and skip detection.
+"""The line pipeline: OCR reads and hook lines -> speaker, text -> speech, with look-ahead and skip detection.
 
 Part of MainWindow (app/ui/main_window.py): methods use the window's services and widgets
 through self."""
@@ -7,7 +7,7 @@ from __future__ import annotations
 import threading
 from PySide6.QtCore import QTimer
 import time
-from ... import applog, emotion, latency, name_colour, perf, text_fixes, winapi
+from ... import applog, directions, latency, name_colour, perf, text_fixes, winapi
 from ...game_scripts.renpy_script import Learned, script_id
 from ...config import NARRATOR
 from ...name_split import split_name
@@ -626,7 +626,7 @@ class ReadingMixin:
 
     # ---- quiet time: voices made before they're needed ----
     def _start_voice_prep(self):
-        """Make the main cast's voices (and the moods their lines use) in quiet time,
+        """Make the main cast's voices in quiet time,
         from the game's script. Characters not met yet are added to the Cast now, so
         their voice is the one they'll speak with."""
         s = self.cfg.settings
@@ -744,22 +744,20 @@ class ReadingMixin:
     PREP_EVERY = 8         # lines between looks at who speaks soon (voice prep order)
 
     def _prep_jobs(self, game: str, found: list, ahead: dict) -> list:
-        """The voices to make as (name, design, mood) jobs, in the order voice_prep.order
-        gives: who speaks soonest first, then the main cast, then the moods."""
+        """The voices to make as (name, design) jobs, in the order voice_prep.order
+        gives: who speaks soonest first, then the main cast."""
         jobs = []
-        for name, mood, _score in voice_prep.order(found, ahead):
+        for name, _score in voice_prep.order(found, ahead):
             rec = self.cfg.characters(game).get(name)
             if rec is None or rec.get("voice_override"):
                 continue                                   # their own / a Windows voice
-            if mood and not self.cfg.emotion_on(game, name):
-                continue                                   # Emotion off: no mood voices
-            jobs.append((name, self.cfg.design(game, name), mood))
+            jobs.append((name, self.cfg.design(game, name)))
         return jobs
 
     def _prep_upcoming(self, lid: str):
         """While reading: every few lines, look at who speaks in the next 40 script lines
-        and make their voices first (a side character about to speak for the first time,
-        the moods the next lines use). Only restarts the run when something new is
+        and make their voices first (a side character about to speak for the first
+        time). Only restarts the run when something new is
         missing, so it never churns."""
         s = self.cfg.settings
         if not (s.prepare_ahead and self._matcher is not None
@@ -784,12 +782,12 @@ class ReadingMixin:
             if name not in chars:                       # someone new about to speak
                 self._meet_ahead(name, u.tag)
         jobs = self._prep_jobs(game, found, ahead)
-        todo = tuple((j[0], j[2]) for j in jobs if not self.prep._done(j))
+        todo = tuple(j[0] for j in jobs if not self.prep._done(j))
         if not todo or (self.prep.running and todo == self._prep_started):
             return
         self._prep_started = todo
         applog.log("app", f"voice prep: speaking soon -> "
-                          f"{', '.join(n for n, _ in todo[:4])}{'…' if len(todo) > 4 else ''}")
+                          f"{', '.join(todo[:4])}{'…' if len(todo) > 4 else ''}")
         self.prep.start(jobs, game)
 
     def _apply_pronoun_genders(self, game: str, guesses: dict) -> list[str]:
@@ -975,32 +973,30 @@ class ReadingMixin:
             self.prep.stop()
 
     def _speaker_tag(self, name: str) -> tuple[str, str]:
-        """A speaker name with a mood tag ("Zalton (thinking)", "Mika [whispering]") is
-        the base character, said in that mood. Names the user already has as a character
-        or alias stay as they are. Returns (speaker, mood hint)."""
+        """A speaker name with a tag ("Zalton (thinking)", "Mika [whispering]", "Mila (on
+        the phone)") is the base character, heard as a thought or through a phone / radio.
+        Names the user already has as a character or alias stay as they are. Returns
+        (speaker, effect)."""
         if not name or name == NARRATOR:
             return name, ""
         if self.cfg.is_group(self.game, name):   # "Everyone (shouting)": a group, no match
-            return emotion.split_speaker_tag(name)
+            return directions.split_speaker_tag(name)
         chars = self.cfg.characters(self.game)
         aliases = self.cfg.alias_map(self.game)          # old names of renamed characters
         if name in chars:
             return name, ""
         if name.lower() in aliases:
             return aliases[name.lower()], ""
-        base, hint = emotion.split_speaker_tag(name)
+        base, fx = directions.split_speaker_tag(name)
         if base == name:
             return name, ""
-        fx = emotion.tag_effect(name)                    # "(on the phone)" -> phone sound
-        if fx:
-            hint = f"{hint}+{fx}"
         if base.lower() in aliases:
             base = aliases[base.lower()]
         elif base not in chars:
             known = [k for k in chars if k != NARRATOR]
             base = text_fixes.match_speaker(base, known + list(aliases))
             base = aliases.get(base.lower(), base)
-        return base, hint
+        return base, fx
 
     NAME_OCR_DELAY = 0.12  # s: the hook can be quicker than the name box is drawn
 
@@ -1124,7 +1120,7 @@ class ReadingMixin:
                                  "now filtered out")
 
     def _show_and_speak(self, name: str, text: str, auto_advance: bool = True,
-                        mood_hint: str = ""):
+                        effect: str = ""):
         t0 = time.perf_counter()
         latency.mark("speaker")                       # who is speaking is settled now
         # Several people at once ("Everybody", "Mia & Leo"): shown and logged under that
@@ -1134,7 +1130,6 @@ class ReadingMixin:
         if group:
             name = NARRATOR
         self._line_source_was = self._line_source
-        self._mood_demo.clear()                       # a game line ends a mood demo
         self.history.stop_playing()                   # ...and History's Play all
         self._cur_speaker = name                      # the portrait hotkey's character
         prev = self.cfg.characters(self.game).get(name)
@@ -1151,16 +1146,16 @@ class ReadingMixin:
         speed_mult = self.HEARD_FAST if heard_how == "fast" else 1.0
         gap = self._line_gap_ms()
         # Lines from the game go through skip detection (screenshots never skip).
-        verdict = self._skip_verdict((name, text, mood_hint)) if auto_advance else "speak"
+        verdict = self._skip_verdict((name, text, effect)) if auto_advance else "speak"
         uid = 0
         spoken = verdict == "speak" and not skip
         if spoken:
             # first: the voice must not wait for the UI (a group: its name in the transcript)
             self._speak_ctx = (ctx.get("lid", ""), speed_mult)    # read by _speak
             if group:
-                self._speak(name, text, mood_hint, shown=shown)
+                self._speak(name, text, effect, shown=shown)
             else:
-                self._speak(name, text, mood_hint)
+                self._speak(name, text, effect)
             uid = getattr(self, "_speaking_uid", 0)
         how = "spoken" if spoken else ("skipped" if verdict != "speak" else
                                        ("heard before" if heard_how == "skip"
@@ -1188,16 +1183,12 @@ class ReadingMixin:
             self._reload_cast()
             self._update_stats()
         self.preview.set_name_on_top(shown != NARRATOR)
-        self._show_line(name, text, rec, design, mood_hint, label=shown if group else "")
+        self._show_line(name, text, rec, design, effect, label=shown if group else "")
         if auto_advance and not skipping:
             self._auto_face_soon(name)       # no portrait yet, or one the sprite can beat
-        mood = ""
-        if self.cfg.settings.expressive and not skipping and                 self.cfg.emotion_on(self.game, name):
-            mood = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
-                                 hint=mood_hint).mood
         col = "" if name == NARRATOR else theme.char_colour(rec)
         if not rolled:                       # History keeps each line once
-            self._log_line(shown, text, mood, theme.role_of(col) or col, skipping)
+            self._log_line(shown, text, theme.role_of(col) or col, skipping)
         if skip and not skipping:
             self._schedule_advance()         # not spoken: still move on
         if not skipping and auto_advance and not rolled:
@@ -1208,8 +1199,7 @@ class ReadingMixin:
             self._perf_uid = getattr(self, "_perf_uid", 0) - 1
         fields = {"how": how, "ui": (time.perf_counter() - t0) * 1000,
                   "queue": self.vs.queued, "prefetch": self.queue.prefetching,
-                  "dropped": self.queue.dropped,
-                  "emotion": self.cfg.emotion_on(self.game, name), "moods": emotion.runs}
+                  "dropped": self.queue.dropped}
         if gap is not None:
             fields["gap"] = gap
         ocr_ms = getattr(self, "_last_ocr_ms", None)
@@ -1297,8 +1287,7 @@ class ReadingMixin:
             return
         self._speak(name, text, hint)
         perf.line(self._speaking_uid, how="spoken", queue=self.vs.queued,
-                  prefetch=self.queue.prefetching, dropped=self.queue.dropped,
-                  emotion=self.cfg.emotion_on(self.game, name), moods=emotion.runs)
+                  prefetch=self.queue.prefetching, dropped=self.queue.dropped)
 
     def _set_skipping(self, on: bool):
         if hasattr(self, "skip_pill"):
@@ -1314,24 +1303,6 @@ class ReadingMixin:
         self._set_skipping(False)
         self._ui_refresh()
         self._flush_rows()
-
-    @staticmethod
-    def _mood_key(name: str, text: str) -> str:
-        import hashlib
-        return hashlib.sha1(f"{name}\n{text}".encode("utf-8")).hexdigest()[:16]
-
-    def _mood_fix(self, name: str, text: str) -> str | None:
-        """The mood the player chose for this exact line ("Wrong mood…"), or None."""
-        fixes = self.cfg.settings.games.get(self.game, {}).get("mood_fixes")
-        exact = fixes.get(self._mood_key(name, text)) if fixes else None
-        if exact is not None:
-            return exact
-        learned = self._corrections().mood_rules(name)     # habits learned from corrections
-        if learned:
-            detected = emotion.parse(text).mood
-            if detected in learned:
-                return learned[detected]
-        return None
 
     # ---- learning from the player's corrections (app/corrections.py) ----
     def _corrections(self):
@@ -1349,16 +1320,6 @@ class ReadingMixin:
             aliases = rec.setdefault("aliases", [])
             if old.lower() not in (a.lower() for a in aliases):
                 aliases.append(old)
-        self.cfg.save()
-        applog.log("app", f"learned from corrections: {self._corrections().describe(rule)}")
-        self._after_learned()
-        return f"Learned: {self._corrections().describe(rule)} from now on"
-
-    def _learn_mood(self, speaker: str, text: str, chosen: str) -> str:
-        detected = emotion.parse(text).mood
-        rule = self._corrections().record_mood(speaker, detected, chosen)
-        if rule is None:
-            return ""
         self.cfg.save()
         applog.log("app", f"learned from corrections: {self._corrections().describe(rule)}")
         self._after_learned()
@@ -1382,28 +1343,24 @@ class ReadingMixin:
         if hasattr(self, "_reload_cast"):
             self._reload_cast()
 
-    def _make_line(self, name: str, text: str, mood_hint: str = "") -> Line:
+    def _make_line(self, name: str, text: str, effect: str = "") -> Line:
         if self.cfg.is_group(self.game, name):    # History replay of "Everybody": narrator
             name = NARRATOR
-        fix = self._mood_fix(name, text)
-        if fix is not None:                       # the player's choice wins
-            mood_hint = "!" + fix + "+" + emotion.split_hint(mood_hint)[1]
         rec = self.cfg.character(self.game, name)
         if self.cfg.settings.read_names and name != NARRATOR:
             text = f"{name}. {text}"
-        mood, effect = emotion.split_hint(mood_hint)
         self._line_uid = getattr(self, "_line_uid", 0) + 1
         inner = bool(self.cfg.game_info(self.game).get("inner_effect", True))
         return Line(self.game, name, text, dict(rec), iso_lang(self.cfg.settings.ocr_language),
-                    self.cfg.design(self.game, name), mood,
+                    self.cfg.design(self.game, name),
                     effect or rec.get("effect", ""), self._line_uid, inner=inner)
 
-    def _speak(self, name: str, text: str, mood_hint: str = "", shown: str = ""):
+    def _speak(self, name: str, text: str, effect: str = "", shown: str = ""):
         lid, speed_mult = getattr(self, "_speak_ctx", None) or ("", 1.0)
         self._speak_ctx = None
         if hasattr(self, "transcript"):
             self.transcript.set_playing(shown or name, text)   # the line being spoken is highlighted
-        line = self._make_line(name, text, mood_hint)
+        line = self._make_line(name, text, effect)
         # marked heard by the queue once its audio actually starts playing
         line.heard = tuple(k for k in (lid, self.playlog.line_key(
             self.game, shown or name, text)) if k)

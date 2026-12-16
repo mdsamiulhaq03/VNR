@@ -3,7 +3,7 @@ from pathlib import Path
 
 from app import voices
 from app.config import NARRATOR, Config
-from app.emotion import add_tags, strip_tags
+from app.directions import add_tags, strip_tags
 from app.name_split import separated_top, split_name
 from app.voice_bank import VoiceBank
 
@@ -73,18 +73,24 @@ def test_prune_only_orphans():
     assert some_preset_key in c.settings.vs_voice_bank
 
 
-# ---------------------------------------------------------------- emotions
-def test_emotion_tags():
+# ---------------------------------------------------------------- sound tags
+def test_sound_tags():
     assert add_tags("Ahaha! So funny.", TAGS) == "[laughter] Ahaha! So funny."
-    from app.emotion import parse
-    assert parse("*laughs* You idiot.", tags=TAGS).spoken == "[laughter] You idiot."
-    assert parse("*sigh* Fine.", tags=TAGS).spoken == "[sigh] Fine."
     assert add_tags("Eh?! Really?", TAGS) == "[question-ei] Really?"
     assert add_tags("Ah! You scared me.", TAGS) == "[surprise-ah] You scared me."
     assert add_tags("Hmph. Whatever.", TAGS) == "[dissatisfaction-hnn] Whatever."
 
 
-def test_emotion_leaves_normal_text_alone():
+def test_hm_and_mm_hm_tags_when_the_engine_has_them():
+    tags = TAGS | {"[question-en]", "[confirmation-en]"}
+    assert add_tags("Hm? What was that?", tags) == "[question-en] What was that?"
+    assert add_tags("Mm-hm. I'll go.", tags) == "[confirmation-en] I'll go."
+    assert add_tags("Uh-huh? Sure.", tags) == "[confirmation-en] Sure."   # not a question
+    assert add_tags("Hmmm... let me think.", tags) == "Hmmm... let me think."
+    assert add_tags("Hm? Mm-hm.", TAGS) == "Hm? Mm-hm."          # an engine without them
+
+
+def test_tags_leave_normal_text_alone():
     for s in ("The heater was on. Oh, and the cat.", "He said ahead of time it was fine.",
               "I will wash the dishes.", "Ahead, the road split in two."):
         assert add_tags(s, TAGS) == s

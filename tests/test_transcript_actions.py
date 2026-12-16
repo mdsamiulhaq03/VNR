@@ -8,7 +8,7 @@ from app.ui.dashboard import _SPEAKER, fixup_from_edit
 
 def _rows(win, *lines):
     for name, text in lines:
-        win._log_line(name, text, "", "", True)
+        win._log_line(name, text, "", True)
     win._flush_rows()
     win.transcript.resize(600, 400)
     win.transcript.doItemsLayout()

@@ -1,8 +1,7 @@
 """Share one game's cast as a single .zip, or keep it as a backup of just that game.
 
-The file holds the game's characters (their voice designs, gender, aliases, volume, mood
-settings, profile), their portraits, the game's fix-up rules, word list, hand-picked
-moods and mood habits. It does NOT hold play time, line counts or history, and nothing
+The file holds the game's characters (their voice designs, gender, aliases, volume,
+profile), their portraits, the game's fix-up rules and word list. It does NOT hold play time, line counts or history, and nothing
 that only works on one PC: a voice clone made in VoiceStudio ("vs:<id>") is an id on
 that PC's server. The voice design (preset and seed) is kept instead, and the other
 PC makes the same designed voice itself.
@@ -36,7 +35,7 @@ _LOCAL = ("lines", "first_seen", "unmet", "main_auto", "vs_profile_id", "legacy"
 _DESIGN = ("preset", "preset_auto", "accent", "age", "age_override", "pitch", "style",
            "vibe", "seed", "variant_of")
 # Game settings that travel with the cast.
-_GAME_KEYS = ("heard_policy", "inner_effect", "emotion", "mood_fixes", "words")
+_GAME_KEYS = ("heard_policy", "inner_effect", "words")
 
 
 def _clean_record(rec: dict) -> dict:
@@ -54,14 +53,12 @@ def export_cast(cfg, game: str, dest: Path) -> dict:
     chars = {n: _clean_record(r) for n, r in cfg.characters(game).items()
              if isinstance(r, dict) and not r.get("unmet")}
     info = cfg.game_info(game)
-    learn = (info.get("learn") or {}).get("rules") or []
     doc = {
         "format": FORMAT, "version": VERSION, "game": game, "made": time.time(),
         "presets_version": cfg.settings.presets_version,
         "characters": chars,
         "game_settings": {k: info[k] for k in _GAME_KEYS if k in info},
         "fixups": list(cfg.game_fixups(game)),
-        "mood_rules": [r for r in learn if r.get("kind") == "mood"],
     }
     part = dest.with_name(dest.name + ".part")
     n_img = 0
@@ -197,10 +194,7 @@ def import_cast(cfg, game: str, src: Path, overwrite: bool = False) -> dict:
         for k in _GAME_KEYS:
             if k not in gs:
                 continue
-            if k == "mood_fixes" and isinstance(gs[k], dict):
-                info.setdefault("mood_fixes", {}).update(
-                    {a: b for a, b in gs[k].items() if overwrite or a not in info["mood_fixes"]})
-            elif k == "words" and isinstance(gs[k], list):
+            if k == "words" and isinstance(gs[k], list):
                 before = len(cfg.game_words(game))
                 for w in gs[k]:
                     if isinstance(w, str):
@@ -216,13 +210,5 @@ def import_cast(cfg, game: str, src: Path, overwrite: bool = False) -> dict:
                 rules.append({k: r[k] for k in ("find", "replace", "whole_word",
                                                 "case_sensitive", "regex") if k in r})
                 report["rules"] += 1
-        learn = info.setdefault("learn", {})
-        mine = learn.setdefault("rules", [])
-        ids = {r.get("id") for r in mine}
-        vetoed = set(learn.get("vetoed") or [])
-        for r in doc.get("mood_rules") or []:
-            if isinstance(r, dict) and r.get("kind") == "mood" and r.get("id") not in ids \
-                    and r.get("id") not in vetoed:
-                mine.append(r)
         cfg.save()
     return report

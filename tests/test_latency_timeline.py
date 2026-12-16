@@ -30,7 +30,7 @@ def test_each_trace_gets_the_next_number_and_it_is_in_the_log_line(monkeypatch):
     assert f"#{a} " in first and f"#{a + 1} " in second
 
 
-def test_the_queue_marks_queue_and_mood_between_speak_and_voice(monkeypatch):
+def test_the_queue_marks_queue_between_speak_and_voice(monkeypatch):
     _fresh(monkeypatch)
 
     class P:
@@ -50,7 +50,7 @@ def test_the_queue_marks_queue_and_mood_between_speak_and_voice(monkeypatch):
     q.shutdown()
     line = latency._out.get_nowait()
     order = [s for s, _t, _n in diagnostics.stages_of(line[line.index("s  ") + 3:])]
-    assert order == ["speaker", "speak", "queue", "mood", "voice", "audio"], line
+    assert order == ["speaker", "speak", "queue", "voice", "audio"], line
 
 
 # ---- the report -------------------------------------------------------------------------

@@ -127,10 +127,6 @@ class Settings:
     favorite_presets: list[str] = field(default_factory=list)   # ★ on the Voices page
     preset_sort: str = "category"         # Voices page: "category" (grouped) or "name"
     female_regroup_v1: int = 1            # 0 in older settings: 7 female groups -> 5
-    emotion: bool = True                  # master switch: Off = neutral voice, no moods
-    expressive: bool = True               # act out *stage directions*, laughs, sighs
-    emotion_voices: bool = True           # emotional clone variants (seductive, sad, …)
-    vocalize: bool = True                 # *moans* / *kisses* become sounds, not silence
     show_tray: bool = True                # tray icon next to the clock
     sidebar_collapsed: bool = False
     inspector_open: bool = True
@@ -152,11 +148,10 @@ class Settings:
     # a preset the user deleted is never brought back).
     preset_defaults_seen: list[str] = field(default_factory=lambda: [
         p["id"] for p in _default_presets()])
-    schema_version: int = 7               # see MIGRATIONS (SCHEMA); 0 in files from before it
+    schema_version: int = 8               # see MIGRATIONS (SCHEMA); 0 in files from before it
     presets_version: int = field(default_factory=lambda: _presets_version())
     whisper_fix: int = 1                  # 0 in older settings: see _whisper_fix()
     quality_v3: int = 1                   # 0 in older settings: their quality moves to Best
-    emotion_strength: str = "normal"      # subtle / normal / strong
     theme: str = "system"                 # system / light / dark
     # AI casting (app/ai_cast.py): off by default; nothing is sent anywhere while off.
     ai_cast: bool = False
@@ -333,7 +328,7 @@ def _whisper_fix(s: "Settings") -> None:
 # order; to change the stored shape, append a step (next number, flag None), bump SCHEMA
 # and add a test. Steps 1-6 were separate "_v1/_v3/…" flags before there was a number:
 # a file that still has the flag set counts as having had that step.
-SCHEMA = 7
+SCHEMA = 8
 
 
 def _m_quality(s: "Settings") -> None:         # 4-8 step voices crackled: default to Best
@@ -370,6 +365,26 @@ def _m_vs_fallback(s: "Settings") -> None:        # new: what to do when VoiceSt
         s.vs_fallback = "sapi"
 
 
+def _m_no_moods(s: "Settings") -> None:          # moods were removed: drop what they kept
+    for info in s.games.values():
+        if not isinstance(info, dict):
+            continue
+        info.pop("emotion", None)
+        info.pop("mood_fixes", None)
+        learn = info.get("learn")
+        if isinstance(learn, dict):
+            learn["rules"] = [r for r in learn.get("rules") or []
+                              if not (isinstance(r, dict) and r.get("kind") == "mood")]
+            learn["counts"] = {k: v for k, v in (learn.get("counts") or {}).items()
+                               if not str(k).startswith("mood|")}
+            learn["vetoed"] = [k for k in learn.get("vetoed") or []
+                               if not str(k).startswith("mood|")]
+    for chars in s.voices.values():
+        for rec in (chars or {}).values():
+            if isinstance(rec, dict):
+                rec.pop("emotion", None)
+
+
 # (step, the legacy flag it replaces or None, function)
 MIGRATIONS = [
     (1, "quality_v3", _m_quality),
@@ -379,6 +394,7 @@ MIGRATIONS = [
     (5, "face_v1", _m_face_hotkey),
     (6, "ocr_mode_v8", _m_ocr_mode),
     (7, None, _m_vs_fallback),
+    (8, None, _m_no_moods),
 ]
 
 
@@ -712,16 +728,6 @@ class Config:
         g["last_played"] = time.time()
         self.save()
 
-    def emotion_on(self, game: str, speaker: str | None = None) -> bool:
-        """Settings > Voice > Emotion, unless this game overrides it; then the
-        character's own switch (Cast), which only matters while emotion is on."""
-        g = (self.settings.games.get(game) or {}).get("emotion")
-        on = bool(self.settings.emotion) if g is None else bool(g)
-        if on and speaker:
-            rec = self.characters(game).get(speaker) or {}
-            on = rec.get("emotion", True) is not False
-        return on
-
     def count_line(self, game: str, speaker: str) -> None:
         import time
         with self._lock:
@@ -882,14 +888,14 @@ class Config:
         return rec is not None
 
     def tagged_pairs(self, game: str) -> list[tuple[str, str]]:
-        """Characters that are another character in a mood ("Zalton (thinking)" ->
+        """Characters that are another character with a name tag ("Zalton (thinking)" ->
         "Zalton"), from before tags were understood. [(tagged name, base name)]"""
-        from .emotion import split_speaker_tag
+        from .directions import split_speaker_tag
         out = []
         for name in self.characters(game):
             if name == NARRATOR:
                 continue
-            base, _mood = split_speaker_tag(name)
+            base, _fx = split_speaker_tag(name)
             if base != name and base:
                 out.append((name, base))
         return out
@@ -897,8 +903,8 @@ class Config:
     def fold_tagged(self, game: str) -> list[tuple[str, str]]:
         """Merge every "X (tag)" record into X (renamed to X if there's no X yet). Also
         drops aliases and fix-up rules that only stripped a tag (left by earlier manual
-        merges), so those lines get their mood again. Returns the pairs merged."""
-        from .emotion import split_speaker_tag
+        merges), so those lines get their sound again. Returns the pairs merged."""
+        from .directions import split_speaker_tag
         with self._lock:
             pairs = self.tagged_pairs(game)
             chars = self.characters(game)

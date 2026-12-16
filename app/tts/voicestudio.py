@@ -19,7 +19,7 @@ from .base import TTSCancelled, TTSEngine, TTSError
 
 # VoiceStudio makes one thing at a time and answers 429 ("busy") to anything sent
 # meanwhile. So requests are sent one at a time; the line being read goes first and
-# background work (new voices, mood voices) waits its turn.
+# background work (new voices) waits its turn.
 BUSY_WAIT_FG = 30.0        # how long a line keeps retrying a 429
 BUSY_WAIT_BG = 120.0       # how long background work keeps retrying a 429
 TEMPORARY = ("HTTP 429", "HTTP 503", "unreachable")   # errors worth retrying later
@@ -29,6 +29,21 @@ _RANK = {"line": 0, "bg": 1, "idle": 2}
 def is_temporary(err: Exception | str) -> bool:
     """VoiceStudio was busy or not reachable: try again later, not a real failure."""
     return any(t in str(err) for t in TEMPORARY)
+
+
+# Since VoiceStudio 0.6.1 a generate that overran its time limit no longer makes every
+# later request wait it out: they fail at once, and the message asks for a backend
+# restart ("... restart the backend (Settings → Logs → Restart backend) ...").
+#   "cannot be interrupted": a model *load* was abandoned. It never ends by itself.
+#   otherwise ("An earlier generation ran past its time limit"): the stuck render
+#   frees the model when it finishes, so it is worth waiting a little first.
+def restart_advice(text: str) -> str:
+    """'' if this error text doesn't ask for a restart, else 'now' (it never recovers by
+    itself) or 'wait' (it may recover once the stuck job ends)."""
+    low = (text or "").lower()
+    if "restart the backend" not in low:
+        return ""
+    return "now" if "cannot be interrupted" in low else "wait"
 
 
 # Engine ids as VoiceStudio names them -> what the status bar shows.
@@ -64,6 +79,12 @@ class VoiceStudioEngine(TTSEngine):
         self.working_engine = ""             # engine of the request in flight (status bar)
         self.last_engine = ""
         self.last_error_at = 0.0
+        # VoiceStudio said it needs a restart (see restart_advice): when it first said
+        # so (monotonic, 0 = it didn't / it works again) and whether it can't recover.
+        self.stuck_since = 0.0
+        self.stuck_hard = False
+        # Called (on the request's thread) each time VoiceStudio asks for a restart.
+        self.on_stuck: Callable[[], None] = lambda: None
 
     # ---- status (for the status light) ----
     @property
@@ -79,6 +100,29 @@ class VoiceStudioEngine(TTSEngine):
     def _error(self, text: str) -> TTSError:
         self.last_error, self.last_error_at = text, time.time()
         return TTSError(text)
+
+    def stuck_for(self) -> float:
+        """Seconds VoiceStudio has been asking for a restart (0 = it isn't)."""
+        return time.monotonic() - self.stuck_since if self.stuck_since else 0.0
+
+    def _note_answer(self, path: str, r: requests.Response) -> None:
+        """Track whether VoiceStudio is stuck and needs a restart. Only speech that
+        worked says it isn't any more."""
+        if r.status_code == 200:
+            if path == "/v1/audio/speech":
+                self.stuck_since, self.stuck_hard = 0.0, False
+            return
+        advice = restart_advice(r.text)
+        if not advice:
+            return
+        if not self.stuck_since:
+            self.stuck_since = time.monotonic()
+            applog.warn("voice", f"VoiceStudio asks for a restart ({advice})")
+        self.stuck_hard = self.stuck_hard or advice == "now"
+        try:
+            self.on_stuck()
+        except Exception as e:                   # never turn this into a second failure
+            applog.error("voice", f"stuck handler failed: {e}")
 
     # ---- one request at a time ----
     # Three tiers: "line" (the line being read) goes first, then "bg" (the next line,
@@ -205,6 +249,7 @@ class VoiceStudioEngine(TTSEngine):
                 applog.error("voice", f"unreachable: {e}  {desc}")
                 raise self._error(f"VoiceStudio unreachable: {e}") from e
             took, waited = time.monotonic() - sent, sent - start
+            self._note_answer(path, r)
             if r.status_code == 200:
                 applog.log("voice", f"{took:.2f}s{f' (waited {waited:.1f}s)' if waited > 0.05 else ''}"
                                     f"  {len(r.content) // 1024} KB  {desc}")

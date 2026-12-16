@@ -2,7 +2,7 @@
 
 A VoiceStudio clone is made from one clip plus its exact transcript. Measured on OmniVoice
 (RTX 3060 Ti): a 7-10 s reference makes a line in ~3.3 s, 15 s in ~4.3 s and 27 s in
-~4.7 s, so a reference is one take of 5-15 s, never a whole script.
+~4.7 s, so a reference is one take of 4-20 s, never a whole script.
 
 Every clip is checked before it is used: length, loudness, clipping, background noise,
 and the pitch/voicing check every reference already gets (audio_qa.reference_ok). A clip
@@ -19,7 +19,11 @@ import soundfile as sf
 
 from . import audio_qa
 
-MIN_S, MAX_S = 4.0, 10.0           # usable reference length after trimming silence (OmniVoice: 3-10 s)
+# Usable reference length after trimming silence. VoiceStudio takes up to 20 s for OmniVoice
+# (its engine list: max_ref_seconds 20, ref_strategy best_window); a longer recording is
+# cut to its cleanest 20 s here (best_window) rather than refused.
+MIN_S, MAX_S = 4.0, 20.0
+STEP_S = 0.5                       # best_window: how far the window moves each step
 CLIP_LEVEL = 0.999                 # a sample this loud counts as clipped
 MAX_CLIPPED = 0.001                # more than 0.1 % clipped samples: distorted
 MIN_DBFS = -38.0                   # quieter speech than this is too faint
@@ -64,6 +68,39 @@ def to_wav(x: np.ndarray, sr: int) -> bytes:
     return buf.getvalue()
 
 
+def best_window(x: np.ndarray, sr: int, length: float = MAX_S) -> tuple[int, int]:
+    """The cleanest `length` seconds of a longer clip, as (start, end) sample indexes:
+    the most voiced speech (frames well above the noise floor that aren't hiss: voiced
+    sound crosses zero far less often than noise), no clipping, and a start and end that
+    aren't in the middle of a word when that can be helped."""
+    n = int(length * sr)
+    if len(x) <= n:
+        return 0, len(x)
+    rms = _frame_rms(x, sr)
+    fn = max(1, len(x) // len(rms))                  # samples per frame
+    floor = float(np.percentile(rms, 10))
+    frames = x[:len(rms) * fn].reshape(len(rms), fn)
+    zcr = (np.diff(np.signbit(frames), axis=1) != 0).mean(axis=1)
+    speech = (rms > max(floor * 4, rms.max() * 0.05)) & (zcr < 0.25)
+    clipped = np.abs(x) >= CLIP_LEVEL
+    clip_f = np.add.reduceat(clipped[:len(rms) * fn].astype(np.int32),
+                             np.arange(0, len(rms) * fn, fn)) > 0
+    win, step = max(1, n // fn), max(1, int(STEP_S * sr) // fn)
+    best, best_score = 0, -1e9
+    cs = np.concatenate([[0], np.cumsum(speech)])
+    cc = np.concatenate([[0], np.cumsum(clip_f)])
+    for i in range(0, len(rms) - win + 1, step):
+        score = (cs[i + win] - cs[i]) - 20 * (cc[i + win] - cc[i])
+        if not speech[i]:
+            score += 2                                # starts in a pause
+        if not speech[min(i + win, len(rms)) - 1]:
+            score += 2                                # ends in a pause
+        if score > best_score:
+            best, best_score = i, score
+    a = best * fn
+    return a, min(len(x), a + n)
+
+
 def check(x: np.ndarray, sr: int, gender: str = "unknown") -> tuple[bool, str]:
     """(usable as a clone reference?, why). x is already trimmed."""
     dur = len(x) / sr
@@ -88,16 +125,33 @@ def check(x: np.ndarray, sr: int, gender: str = "unknown") -> tuple[bool, str]:
     return True, f"ok ({dur:.1f} s, {why[4:-1] if why.startswith('ok (') else why})"
 
 
-def prepare(data: bytes, gender: str = "unknown") -> tuple[bytes, bool, str]:
-    """Decode, make mono, trim silence and check a recording.
-    -> (wav bytes, usable, why). Raises ValueError for audio that can't be read."""
+def prepare_detail(data: bytes, gender: str = "unknown") -> dict:
+    """Decode, make mono, trim silence, keep the cleanest MAX_S seconds of a longer
+    recording, and check it. -> {"wav", "ok", "why", "dur", "total", "start"} (seconds:
+    the clip's length, the whole recording's, where the clip starts in it). Raises
+    ValueError for audio that can't be read."""
     try:
         x, sr = decode(data)
     except Exception as e:                       # noqa: BLE001 (any undecodable file)
         raise ValueError(f"couldn't read the audio ({e})") from e
+    if not len(x):
+        raise ValueError("the file has no audio in it")
+    total = len(x) / sr
     x = trim(x, sr)
+    lead = 0
+    if len(x) > MAX_S * sr:
+        a, b = best_window(x, sr, MAX_S)
+        lead, x = a, trim(x[a:b], sr)
+    start = lead / sr                                # (within the trimmed recording)
     ok, why = check(x, sr, gender)
-    return to_wav(x, sr), ok, why
+    return {"wav": to_wav(x, sr), "ok": ok, "why": why, "dur": round(len(x) / sr, 1),
+            "total": round(total, 1), "start": round(start, 1)}
+
+
+def prepare(data: bytes, gender: str = "unknown") -> tuple[bytes, bool, str]:
+    """prepare_detail() as (wav bytes, usable, why)."""
+    d = prepare_detail(data, gender)
+    return d["wav"], d["ok"], d["why"]
 
 
 def audio_hash(wav: bytes) -> str:
@@ -108,7 +162,8 @@ def save_take(base: Path, preset: dict, take: int, data: bytes, how: str) -> dic
     """Store a recorded / uploaded take for a voice and record its check result in the
     preset ("takes"). The first usable take becomes the one the voice is cloned from.
     Returns the take's entry."""
-    wav, ok, why = prepare(data, preset.get("gender", "unknown"))
+    d = prepare_detail(data, preset.get("gender", "unknown"))
+    wav, ok, why = d["wav"], d["ok"], d["why"]
     rel = f"{preset['id']}/take{take}.wav"
     path = base / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,6 +171,8 @@ def save_take(base: Path, preset: dict, take: int, data: bytes, how: str) -> dic
     info = sf.info(io.BytesIO(wav))
     entry = {"file": rel, "ok": ok, "why": why, "how": how, "audio_hash": audio_hash(wav),
              "dur": round(info.frames / info.samplerate, 1)}
+    if d["total"] > MAX_S + 1:                   # a longer recording: which part is used
+        entry["src_start"], entry["src_total"] = d["start"], d["total"]
     takes = preset.setdefault("takes", {})
     takes[str(take)] = entry
     if ok and not _usable(preset, str(preset.get("use_take") or "")):

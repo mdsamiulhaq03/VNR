@@ -18,6 +18,7 @@ class FakeSession:
     """Like VoiceStudio: 429 if a request arrives while another is running."""
     def __init__(self, delay=0.05, codes=None):
         self.delay, self.codes = delay, list(codes or [])
+        self.texts: list[str] = []          # body text of the coded answers, in order
         self.running, self.overlaps, self.order = 0, 0, []
         self._lock = threading.Lock()
 
@@ -31,7 +32,12 @@ class FakeSession:
                 return Resp(429)
             time.sleep(self.delay)
             self.order.append((json or {}).get("input"))
-            return Resp(self.codes.pop(0)) if self.codes else Resp(200)
+            if not self.codes:
+                return Resp(200)
+            r = Resp(self.codes.pop(0))
+            if self.texts:
+                r.text = self.texts.pop(0)
+            return r
         finally:
             with self._lock:
                 self.running -= 1
@@ -95,8 +101,31 @@ def test_busy_too_long_raises(monkeypatch):
 
 def test_busy_voicestudio_is_not_a_failed_voice():
     """A 429 while making a voice: tried again next time, not given up until restart."""
+    import tempfile
+    from pathlib import Path
+
     from app import presets, voices
-    from tests.test_emotion import BankVS, _bank
+    from app.config import Config
+    from app.voice_bank import VoiceBank
+
+    class BankVS:
+        def available(self):
+            return True
+
+        def synth(self, text, voice, speed=1.0, **o):
+            import io
+
+            import numpy as np
+            import soundfile as sf
+            sr = 16000
+            t = np.arange(int(sr * 4)) / sr
+            b = io.BytesIO()
+            sf.write(b, (0.3 * np.sin(2 * np.pi * 210 * t)).astype("float32"), sr,
+                     format="WAV")
+            return b.getvalue()
+
+        def create_clone_profile(self, name, wav, ref_text, language="English"):
+            return "id1"
 
     class BusyOnce(BankVS):
         busy = 1
@@ -107,8 +136,9 @@ def test_busy_voicestudio_is_not_a_failed_voice():
                 raise TTSError("VoiceStudio HTTP 429: still busy")
             return super().create_clone_profile(*a, **k)
 
-    c, _vs, bank, _ready = _bank()
-    bank.vs = BusyOnce()
+    c = Config(Path(tempfile.mkdtemp()) / "settings.json")
+    c.settings.save_vs_profiles = True
+    bank = VoiceBank(c, BusyOnce())
     design = voices.effective({"preset": "f-valentina"}, presets.by_id(c.settings.presets))
     assert bank.get_profile(design) == ""               # busy this time
     assert voices.voice_key(design) not in bank._failed

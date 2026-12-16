@@ -1,7 +1,7 @@
 """Phone / radio voice effects, and sentence tags from the player."""
 import numpy as np
 
-from app import emotion
+from app import directions
 from app.audio import effects
 
 
@@ -34,19 +34,14 @@ def test_effect_names():
 
 
 def test_tags_give_effects():
-    assert emotion.tag_effect("Mila (on the phone)") == "phone"
-    assert emotion.tag_effect("Mila (phone)") == "phone"
-    assert emotion.tag_effect("Ops (radio)") == "radio"
-    assert emotion.tag_effect("Captain [intercom]") == "radio"
-    assert emotion.tag_effect("Zalton (thinking)") == ""
-    assert emotion.tag_effect("Zalton") == ""
-    assert emotion.split_speaker_tag("Mila (on the phone)") == ("Mila", "")
-
-
-def test_hint_with_effect_keeps_the_mood():
-    assert emotion.split_hint("whisper+phone") == ("whisper", "phone")
-    assert emotion.split_hint("+radio") == ("", "radio")
-    assert emotion.parse("Hello.", hint="whisper+phone").mood == "whisper"
+    tag = directions.split_speaker_tag
+    assert tag("Mila (on the phone)") == ("Mila", "phone")
+    assert tag("Mila (phone)") == ("Mila", "phone")
+    assert tag("Ops (radio)") == ("Ops", "radio")
+    assert tag("Captain [intercom]") == ("Captain", "radio")
+    assert tag("Zalton (thinking)") == ("Zalton", "thought")
+    assert tag("Mika (whispering)") == ("Mika", "")             # the same voice, no sound
+    assert tag("Zalton") == ("Zalton", "")
 
 
 def test_player_reports_the_playing_sentence(monkeypatch):

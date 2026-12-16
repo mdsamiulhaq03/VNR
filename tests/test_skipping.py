@@ -104,7 +104,6 @@ class NullPlayer:
 def test_cancel_prefetch_drops_requests_not_sent_yet():
     eng = SlowEngine(0.05)
     q = SpeechQueue(eng, None, NullPlayer())
-    q.expressive = lambda: False
     try:
         for i in range(20):
             q.prefetch(Line("g", "A", f"Line number {i} here."))
@@ -123,7 +122,6 @@ def test_cancel_prefetch_drops_requests_not_sent_yet():
 def test_say_keeps_only_the_newest_line():
     eng = SlowEngine(0.2)
     q = SpeechQueue(eng, None, NullPlayer())
-    q.expressive = lambda: False
     try:
         for i in range(30):
             q.say(Line("g", "A", f"Old line {i}.", uid=i + 1))

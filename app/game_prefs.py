@@ -2,12 +2,12 @@
 
 A new game starts from the choices you made for the games most like it (same engine,
 read most recently) instead of from the bare defaults. Only preferences are copied: the
-text source, how heard lines are treated, emotion, inner-thought sound. Never the cast,
+text source, how heard lines are treated, inner-thought sound. Never the cast,
 history, folders, or anything that belongs to one game's files.
 """
 from __future__ import annotations
 
-COPY_KEYS = ("text_source", "heard_policy", "inner_effect", "emotion")
+COPY_KEYS = ("text_source", "heard_policy", "inner_effect")
 
 
 def has_prefs(info: dict) -> bool:
@@ -43,7 +43,7 @@ def copy_prefs(games: dict[str, dict], src: str, dst: str) -> list[str]:
 
 
 LABELS = {"text_source": "text source", "heard_policy": "lines heard before",
-          "inner_effect": "inner thoughts", "emotion": "emotion"}
+          "inner_effect": "inner thoughts"}
 
 
 def describe(keys: list[str]) -> str:

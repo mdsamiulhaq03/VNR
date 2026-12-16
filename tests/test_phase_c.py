@@ -67,11 +67,11 @@ def test_sentence_highlight_helpers():
     assert html.count("<span") == 3 and "notice" in html
 
 
-def test_now_playing_card_shows_mood_and_follows_the_player(win, app, monkeypatch):
+def test_now_playing_card_shows_the_effect_and_follows_the_player(win, app, monkeypatch):
     win.cfg.character(win.game, "Zalton")
     a, b = "I didn't think you would come back here.", "Why are you still standing there?"
-    win._show_and_speak("Zalton", f"{a} {b}", True, "whisper")
-    assert win.mood_btn.isVisible() and "whisper" in win.mood_btn.text()     # the mood chip
+    win._show_and_speak("Zalton", f"{a} {b}", True, "phone")
+    assert not win.effect_pill.isHidden() and win.effect_pill.text() == "on the phone"
     assert len(win._shown_parts) == 2
     uid = win._speaking_uid = 42
     win.queue.sentences[uid] = [a, b]
@@ -108,14 +108,7 @@ def test_mini_player_controls_follow_the_state(app):
     mp.deleteLater()
 
 
-def test_no_mood_label_when_emotion_is_off(win, app):
+def test_no_label_for_a_directed_line(win, app):
     win.cfg.character(win.game, "Zalton")
-    win.cfg.settings.emotion = False
-    try:
-        win._show_and_speak("Zalton", "*laughs* Don't worry about it.", True, "whisper")
-        assert win.mood_pill.isHidden()             # neutral voice: no mood shown either
-    finally:
-        win.cfg.settings.emotion = True
-    win.cfg.update_character(win.game, "Zalton", emotion=False)   # off for this character
-    win._show_and_speak("Zalton", "*laughs* Don't worry about it.", True, "whisper")
-    assert win.mood_pill.isHidden()
+    win._show_and_speak("Zalton", "*laughs* Don't worry about it.", True)
+    assert win.effect_pill.isHidden()               # no mood is read from the direction

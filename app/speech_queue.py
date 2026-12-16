@@ -5,8 +5,7 @@
 - The first sentence starts playing while later ones are still being synthesized.
 - A newer line always wins: it cuts off playback and stops waiting on older work.
 - If VoiceStudio fails, a Windows voice of the same gender is used.
-- *Stage directions* are never spoken; the mood they describe picks an emotional variant
-  of the voice, a speed and expression tags (app/emotion.py).
+- *Stage directions* are never spoken (app/directions.py).
 """
 from __future__ import annotations
 
@@ -17,7 +16,7 @@ from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 from typing import Callable
 
-from . import applog, emotion, latency, prosody, voices
+from . import applog, directions, latency, prosody, voices
 from .text_clean import split_sentences
 from .audio_cache import DiskCache
 from .tts.base import TTSCancelled, TTSEngine, TTSError
@@ -34,8 +33,7 @@ class Line:
     char: dict = field(default_factory=dict)     # character record (voice_override etc.)
     language: str = ""                           # ISO 639-1, e.g. "en"
     design: dict = field(default_factory=dict)   # effective voice design (app/voices.py)
-    mood_hint: str = ""                          # mood from the name tag ("X (whispering)")
-    effect: str = ""                             # "phone" / "radio" sound, "" = none
+    effect: str = ""                             # "phone" / "radio" / "thought" sound, "" = none
     uid: int = 0                                 # tells this line's sentences apart
     heard: tuple = ()                            # PlayLog ids marked heard once it plays
     speed_mult: float = 1.0                      # e.g. a line the player has heard before
@@ -134,13 +132,6 @@ class SpeechQueue:
         self.bank = bank
         self.retakes = {}                  # (game, speaker, text) -> take number
         self.expression_tags: set[str] = set()       # filled from VoiceStudio at startup
-        self.expressive: Callable[[], bool] = lambda: True
-        # Emotion master switch (per game / character): off = neutral voice, and no
-        # mood detection, expression tags or mood voices at all.
-        self.emotion_on: Callable[[Line], bool] = lambda line: True
-        self.emotion_voices: Callable[[], bool] = lambda: True   # emotional clone variants
-        self.vocalize: Callable[[], bool] = lambda: True         # *moans* -> "Mmmh…"
-        self.strength: Callable[[], str] = lambda: "normal"      # subtle / normal / strong
         self.on_done: Callable[[Line], None] = lambda line: None   # line fully played
         # What to do when VoiceStudio is slow or down: "sapi" (a Windows voice for the line,
         # then back when VoiceStudio is), "wait" (keep waiting) or "skip" (say nothing).
@@ -271,8 +262,7 @@ class SpeechQueue:
     # VoiceStudio is back. Lines then go straight to SAPI, no waiting on VoiceStudio.
     prefer_sapi = False
 
-    def attempts(self, line: Line, profile_id: str = "", base_id: str = "",
-                 mood: str = "") -> list[Attempt]:
+    def attempts(self, line: Line, profile_id: str = "") -> list[Attempt]:
         rec = line.char or {}
         d = line.design or rec
         override = rec.get("voice_override") or ""
@@ -313,11 +303,10 @@ class SpeechQueue:
             t_line = time.monotonic()
             latency.mark("queue")                  # the worker has taken the line up
             d = self.direct(line)
-            latency.mark("mood", d.mood or "")
             if not d.spoken:                 # only stage directions: nothing to say
                 self._wait_played(line, gen)
                 continue
-            speed = (self.speed_getter() * d.speed * _char_speed(line) * _voice_speed(line)
+            speed = (self.speed_getter() * _char_speed(line) * _voice_speed(line)
                      * (line.speed_mult or 1.0))
             override = (line.char or {}).get("voice_override") or ""
 
@@ -335,16 +324,13 @@ class SpeechQueue:
                     if not profile_id and self.bank.enabled() and r is not None:
                         self.on_status("Couldn't prepare a stable voice: using the designed "
                                        "voice (it may vary between sentences)")
-            plan = self._with_take(line, self.attempts(
-                line, self._variant(line, d, profile_id), profile_id, d.variant))
-            act = self.emotion_on(line)
+            plan = self._with_take(line, self.attempts(line, profile_id))
 
             finished = True
             started = False
             quick = self.quick_steps()
             parts = split_sentences(d.spoken)
-            applog.log("speech", f"line {line.uid} {line.speaker or 'narrator'}"
-                                 f"{f' ({d.mood})' if getattr(d, 'mood', '') else ''}: "
+            applog.log("speech", f"line {line.uid} {line.speaker or 'narrator'}: "
                                  f"{len(parts)} sentence(s) in {len(chunks(parts))} request(s), "
                                  f"voice {plan[0][1] if plan else '?'}  "
                                  f"{applog.short(d.spoken, 60)!r}")
@@ -352,8 +338,9 @@ class SpeechQueue:
             while len(self.sentences) > 20:
                 self.sentences.popitem(last=False)
             from .audio import effects
-            base = effects.get(line.effect)
-            if line.inner and d.mood == "thought":       # an inner voice: softer, a light echo
+            thought = d.thought or line.effect == "thought"
+            base = None if line.effect == "thought" else effects.get(line.effect)
+            if line.inner and thought:                   # an inner voice: softer, a light echo
                 base = effects.chain(effects.thought, base)
             fx = _with_volume(base, min(2.0, _char_volume(line) * _voice_volume(line)))
             for c, idx in enumerate(chunks(parts)):
@@ -363,7 +350,7 @@ class SpeechQueue:
                 steps = quick if c == 0 else None
                 how: list = []
                 text = _join(parts, idx)
-                audio = self._make(plan, text, speed, steps, how, act, gen)
+                audio = self._make(plan, text, speed, steps, how, gen)
                 if c == 0:
                     latency.mark("voice", how[0] if how else "")
                     if audio is not _ABANDONED and audio is not None:
@@ -408,27 +395,13 @@ class SpeechQueue:
         else:
             self.player.enqueue_bytes(audio, (uid, idx[0], n), fx)
 
-    # ---- emotion ----
-    def direct(self, line: Line) -> emotion.Directed:
-        """The line with stage directions removed, and the mood to perform it in."""
-        if not getattr(self, "emotion_on", lambda _l: True)(line):
-            d = emotion.plain(line.text)
-        else:
-            act = self.expressive()
-            d = emotion.parse(line.text, act=act, vocalize=self.vocalize(),
-                              tags=self.expression_tags if act else None,
-                              strength=self.strength(), hint=line.mood_hint)
+    # ---- stage directions ----
+    def direct(self, line: Line) -> directions.Cleaned:
+        """The line with stage directions removed."""
+        d = directions.clean(line.text)
         if d.spoken and getattr(self, "shape_text", lambda: True)():
             d.spoken = prosody.shape(d.spoken)     # how it is said; History keeps the text
         return d
-
-    def _variant(self, line: Line, d: emotion.Directed, profile_id: str) -> str:
-        """The emotional clone for this mood if it's ready, else the normal clone (the
-        variant is then made in the background for next time)."""
-        if not (profile_id and d.variant and line.design and self.bank is not None
-                and self.emotion_voices() and hasattr(self.bank, "variant")):
-            return profile_id
-        return self.bank.variant(line.design, d.variant) or profile_id
 
     def _breaker_changed(self, old: str, new: str) -> None:
         applog.log("speech", f"VoiceStudio breaker: {old} -> {new}")
@@ -440,7 +413,7 @@ class SpeechQueue:
             self.on_status("VoiceStudio is back")
 
     def _make(self, plan: list[Attempt], text: str, speed: float, steps: int | None,
-              how: list, act: bool, gen: int):
+              how: list, gen: int):
         """One request's audio, through the circuit breaker (app/tts/breaker.py): a
         VoiceStudio that misses its deadline or fails twice in a row stops holding the
         line up; a Windows voice speaks it (or nothing, per fallback_mode) until the
@@ -450,13 +423,13 @@ class SpeechQueue:
         mode = self.fallback_mode()
         if not prim or mode == "wait":
             return self._abandonable(
-                lambda: self._synth_any(plan, text, speed, steps, how, act), gen, cancel=True)
+                lambda: self._synth_any(plan, text, speed, steps, how), gen, cancel=True)
         down = not self.breaker.allow(self.primary.available)
         r = None
         if not down:
             deadline = self.breaker.deadline(len(text)) if mode == "sapi" and rest else None
             r = self._abandonable(
-                lambda: self._synth_any(prim, text, speed, steps, how, act, report=False),
+                lambda: self._synth_any(prim, text, speed, steps, how, report=False),
                 gen, cancel=True, deadline=deadline)
             if r is _ABANDONED:
                 return r
@@ -475,7 +448,7 @@ class SpeechQueue:
             return _ABANDONED
         if not down:
             self.on_status("VoiceStudio is slow: using a Windows voice for this line")
-        return self._synth_any(rest, text, speed, steps, how, act)
+        return self._synth_any(rest, text, speed, steps, how)
 
     def _wait_played(self, line: Line, gen: int) -> None:
         """Tell on_done once the line has fully played (used for auto-advance)."""
@@ -578,9 +551,7 @@ class SpeechQueue:
             if not profile_id and self.bank.enabled():
                 state("no voice")
                 return                               # its voice isn't made yet
-        base_id = profile_id
-        profile_id = self._variant(line, d, profile_id)
-        attempt = next((a for a in self.attempts(line, profile_id, base_id, d.variant)
+        attempt = next((a for a in self.attempts(line, profile_id)
                         if a[0] is self.primary), None)
         sentences = split_sentences(d.spoken) if d.spoken else []
         if attempt is None or not sentences:
@@ -590,11 +561,9 @@ class SpeechQueue:
         quick = self.quick_steps()
         # Exactly what _run sends: the first request at quick-start steps, the rest at
         # full quality, so say() finds each one ready.
-        act = self.emotion_on(line)
-        jobs = [self._prepared(engine, opts, _join(sentences, g), quick if c == 0 else None,
-                               act)
+        jobs = [self._prepared(engine, opts, _join(sentences, g), quick if c == 0 else None)
                 for c, g in enumerate(groups if whole else groups[:1])]
-        speed = self.speed_getter() * d.speed * _char_speed(line) * _voice_speed(line)
+        speed = self.speed_getter() * _char_speed(line) * _voice_speed(line)
 
         tier = tier or ("bg" if background else "")
         if tier != "idle":
@@ -652,28 +621,27 @@ class SpeechQueue:
         threading.Thread(target=job, name="prefetch", daemon=True).start()
 
     def _prepared(self, engine: TTSEngine, opts: dict, text: str,
-                  steps: int | None, act: bool = True) -> tuple[str, dict]:
-        """Text and options exactly as sent to the engine (so prefetch and say() match).
-        act: False when emotion is off for the line (no expression tags)."""
+                  steps: int | None) -> tuple[str, dict]:
+        """Text and options exactly as sent to the engine (so prefetch and say() match)."""
         say = text
         if engine is self.primary:
-            if act and self.expression_tags and self.expressive():
-                say = emotion.add_tags(text, self.expression_tags)
+            if self.expression_tags:
+                say = directions.add_tags(text, self.expression_tags)
             if steps:
                 opts = {**opts, "steps": steps}
         else:
-            say = emotion.strip_tags(text)           # a Windows voice would read "[sigh]"
+            say = directions.strip_tags(text)           # a Windows voice would read "[sigh]"
         return say, opts
 
     def _synth_any(self, plan: list[Attempt], text: str, speed: float,
                    steps: int | None = None, how: list | None = None,
-                   act: bool = True, report: bool = True) -> bytes | None:
+                   report: bool = True) -> bytes | None:
         last_err = None
         for i, (engine, voice, opts) in enumerate(plan):
             if engine is self.primary and not engine.available():
                 last_err = "VoiceStudio is offline"
                 continue
-            say, opts = self._prepared(engine, opts, text, steps, act)
+            say, opts = self._prepared(engine, opts, text, steps)
             try:
                 audio = self._synth(engine, voice, opts, say, speed, how)
                 if i > 0 and engine is self.fallback and engine is not plan[0][0]:

@@ -1,6 +1,6 @@
 """The Voices page's "Reference" section: a voice's reference script and its recordings.
 
-A clone copies the voice *and* delivery of one short recording (4-10 s). So each voice has
+A clone copies the voice *and* delivery of one short recording (4-20 s). So each voice has
 a script of short takes (3 to 8 passages) written as that character speaking; the user can
 read one take into the microphone (or upload a clip) and the voice is then cloned from it.
 A built-in voice comes with its own reference take (made from one of its passages by
@@ -52,12 +52,13 @@ class _Take(QWidget):
         row = QHBoxLayout()
         row.setSpacing(6)
         self.b_rec = button("Record", "mic", tip="Read this take aloud into your microphone "
-                            "(6-10 s, a quiet room, in the character's voice; it stops by "
-                            "itself at 10 s)",
+                            "(6-20 s, a quiet room, in the character's voice; it stops by "
+                            "itself at 20 s)",
                             slot=lambda: panel.record.emit(n))
         row.addWidget(self.b_rec)
         row.addWidget(button("Upload", "upload", "ghost", tip="Use an audio file of someone "
-                             "reading this take (wav, flac, ogg or mp3; 4-10 s)",
+                             "reading this take (wav, mp3, flac, ogg or aiff; 4-20 s, a longer "
+                             "file is cut to its cleanest 20 s)",
                              slot=lambda: panel.upload.emit(n)))
         self.b_play = button("", "play", "ghost", tip="Hear the recording",
                              slot=lambda: panel.play.emit(n))
@@ -92,6 +93,7 @@ class ReferencePanel(QWidget):
     use = Signal(int)
     remove = Signal(int)
     preview = Signal()                 # hear the voice as it is cloned now
+    compare = Signal()                 # the recording, then the cloned voice
 
     def __init__(self):
         super().__init__()
@@ -111,8 +113,12 @@ class ReferencePanel(QWidget):
                                     "recording, else the designed voice reading take 1)",
                                 slot=self.preview.emit)
         src.addWidget(self.b_preview, 0, Qt.AlignTop)
+        self.b_compare = button("Compare", "volume-2", "ghost",
+                                tip="Your recording, then the cloned voice, one after the other",
+                                slot=self.compare.emit)
+        src.addWidget(self.b_compare, 0, Qt.AlignTop)
         v.addLayout(src)
-        v.addWidget(label("Read a take aloud in the character's voice (6-10 s: two or three "
+        v.addWidget(label("Read a take aloud in the character's voice (6-20 s: two or three "
                           "sentences are enough, stop when you like), or upload a clip: the "
                           "voice is cloned from that recording and keeps its delivery on every "
                           "line. VoiceStudio writes down what was said. Text alone can't "
@@ -203,6 +209,7 @@ class ReferencePanel(QWidget):
                     t.text.setPlainText(x)
                 t.text.setReadOnly(True)
         ref = active_ref(p)
+        self.b_compare.setEnabled(bool(ref and str(ref.get("file", "")).startswith("rec:")))
         if ref and str(ref.get("file", "")).startswith("asset:"):
             self.lbl_source.setText(f"Cloned from its bundled reference take: {ref['source']}")
         elif ref:

@@ -1,6 +1,6 @@
 """History export: plain text, Markdown and SubRip subtitles (.srt).
 
-rows: [(time (epoch s), speaker, text, mood)] oldest first. The narrator is
+rows: [(time (epoch s), speaker, text)] oldest first. The narrator is
 config.NARRATOR. SRT times run from the first line; each caption lasts until the next
 line (at most MAX_CAPTION seconds, at least MIN_CAPTION).
 """
@@ -23,18 +23,17 @@ def _who(speaker: str) -> str:
 
 def as_txt(rows) -> str:
     out = []
-    for t, sp, text, mood in rows:
+    for t, sp, text, *_ in rows:
         stamp = time.strftime("%H:%M:%S", time.localtime(t or 0))
         who = _who(sp)
-        out.append(f"[{stamp}]  " + (f"{who}: {text}" if who else text) +
-                   (f"  ({mood})" if mood else ""))
+        out.append(f"[{stamp}]  " + (f"{who}: {text}" if who else text))
     return "\n".join(out) + ("\n" if out else "")
 
 
 def as_md(rows, title: str = "VN Reader history") -> str:
     out = [f"# {title}", ""]
     day = None
-    for t, sp, text, mood in rows:
+    for t, sp, text, *_ in rows:
         d = time.strftime("%A %d %B %Y", time.localtime(t or 0))
         if d != day:
             day = d
@@ -42,7 +41,7 @@ def as_md(rows, title: str = "VN Reader history") -> str:
         who = _who(sp)
         stamp = time.strftime("%H:%M", time.localtime(t or 0))
         line = f"**{who}:** {text}" if who else f"*{text}*"
-        out.append(f"- `{stamp}` {line}" + (f" _({mood})_" if mood else ""))
+        out.append(f"- `{stamp}` {line}")
     return "\n".join(out) + "\n"
 
 
@@ -60,7 +59,7 @@ def as_srt(rows) -> str:
         return ""
     t0 = rows[0][0] or 0
     out = []
-    for i, (t, sp, text, _mood) in enumerate(rows):
+    for i, (t, sp, text, *_) in enumerate(rows):
         start = (t or t0) - t0
         nxt = (rows[i + 1][0] or t0) - t0 if i + 1 < len(rows) else start + MAX_CAPTION
         end = start + max(MIN_CAPTION, min(MAX_CAPTION, nxt - start))

@@ -77,9 +77,9 @@ def selftest(out_path: str) -> int:
                              ("Back History Skip Auto Save", 30), ("l1 ~ ;:", 30)],
                             DEFAULT_IGNORE_WORDS).lines
         lines.append(f"ocr filter: {kept} -> {correct(' '.join(kept[1:]), ['Sayori'])[0]!r}")
-        from app.emotion import add_tags
-        lines.append("emotion: " + add_tags("Ahaha! Eh?! *sigh*", {"[laughter]", "[sigh]",
-                                                                  "[question-ei]"}))
+        from app.directions import add_tags, clean
+        lines.append("sound tags: " + add_tags(clean("Ahaha! Eh?! *sigh*").spoken,
+                                               {"[laughter]", "[sigh]", "[question-ei]"}))
         lines.append("adult words kept: " + correct("Nngh... Senpai, haaah, fuck!", [])[0])
         from app import winapi
         lines.append(f"advance keys: {sorted(winapi.ADVANCE_KEYS)}")

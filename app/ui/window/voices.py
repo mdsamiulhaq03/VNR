@@ -23,55 +23,6 @@ from .common import iso_lang
 
 
 class VoicesMixin:
-    def _preview_moods(self, name: str):
-        rec = self.cfg.character(self.game, name)
-        if rec.get("voice_override"):
-            self._set_status("Moods need a preset or custom voice (not your own or a "
-                             "Windows voice)")
-            return
-        if not self.cfg.emotion_on(self.game, name):
-            self._toast("Emotion is off in Settings (or for this character): "
-                        "every line uses the neutral voice", color=theme.WARN)
-            return
-        self._mood_demo.clear()
-        design = self.cfg.design(self.game, name)
-        moods = [m for _p, m in self.MOOD_DEMO if m != "normal"]
-        use_variants = self.cfg.settings.emotion_voices and \
-            self.cfg.settings.emotion_strength != "subtle"
-
-        def work():
-            try:
-                if use_variants and self.bank.enabled() and self.vs.available():
-                    self.bridge.status.emit(f"Preparing {name}'s voice…")
-                    self.bank.get_profile(design)
-                    for i, m in enumerate(moods, 1):
-                        self.bridge.status.emit(f"Preparing {name}'s moods {i}/{len(moods)} "
-                                                f"({m})…")
-                        self.bank.ensure_variant(design, m)
-            finally:
-                self.bridge.moods_ready.emit(name)
-        threading.Thread(target=work, name="moods", daemon=True).start()
-
-    def _start_mood_demo(self, name: str):
-        self._mood_demo[:] = [(name, prefix + self.MOOD_SAMPLE) for prefix, _m in self.MOOD_DEMO]
-        self._advance_ok = False                      # never moves the game on
-        self._set_status(f"Playing {name} in every mood")
-        self._play_next_mood()
-
-    def _next_mood(self):
-        if self._mood_demo:
-            QTimer.singleShot(450, self._play_next_mood)
-
-    def _play_next_mood(self):
-        if not self._mood_demo:
-            return
-        name, text = self._mood_demo.pop(0)
-        rec = self.cfg.character(self.game, name)
-        design = self.cfg.design(self.game, name)
-        self._show_line(name, text, rec, design)
-        self.queue.say(Line(self.game, name, text, dict(rec),
-                            iso_lang(self.cfg.settings.ocr_language), design))
-
     def _last_line_of(self, name: str) -> str:
         """The character's most recent line this session (History, else the transcript):
         a preview in the voice they'll really be heard saying."""
@@ -104,7 +55,6 @@ class VoicesMixin:
         """Say a sample line in the character's voice (game: another game's character,
         e.g. from the Games page; default the game being read)."""
         g = game or self.game
-        self._mood_demo.clear()
         line = self._sample_for(name, game=g)
         rec = self.cfg.character(g, name)
         self._show_line(name, line, rec, self.cfg.design(g, name))
@@ -190,10 +140,10 @@ class VoicesMixin:
             return
         listed = "\n".join(f"{a}  →  {b}" for a, b in pairs[:8]) + (
             f"\n…and {len(pairs) - 8} more" if len(pairs) > 8 else "")
-        if not confirm(self, "Merge mood duplicates",
-                       f"These are the same character in a mood. Merge them? Their lines "
-                       f"count for the main character, and later lines use its voice in that "
-                       f"mood.\n\n{listed}", "Merge", icon="merge"):
+        if not confirm(self, "Merge tagged names",
+                       f"These are the same character with a tag on the name. Merge them? "
+                       f"Their lines count for the main character, and later lines use its "
+                       f"voice.\n\n{listed}", "Merge", icon="merge"):
             return
         done = self.cfg.fold_tagged(self.game)
         self.bank.prune(self.cfg.used_voice_keys())
@@ -201,7 +151,7 @@ class VoicesMixin:
         self._reload_cast()
         self.fixups.reload()
         self._update_stats()
-        self._toast(f"Merged {len(done)} mood duplicate{'s' if len(done) != 1 else ''}")
+        self._toast(f"Merged {len(done)} tagged name{'s' if len(done) != 1 else ''}")
 
     # ========================================================== characters
     def _others(self, name: str) -> dict:
@@ -921,7 +871,6 @@ class VoicesMixin:
         """Hear one of your VoiceStudio voices (straight from its profile)."""
         name = self._vs_name(pid)
         line = f"Hi, I'm {name}. This is what my voice sounds like."
-        self._mood_demo.clear()
         self.lbl_speaker.setText(name)
         self.lbl_voice.setText("Your VoiceStudio voice")
         self.lbl_text.setText(line)
@@ -1008,23 +957,6 @@ class VoicesMixin:
         except Exception:
             return ""
 
-    def _mood_states(self, name: str) -> dict:
-        """{mood: True made / "making" / False} for the six card moods ({} for a voice
-        that has no moods: Windows or your own VoiceStudio voice)."""
-        from ..characters_view import CARD_MOODS
-        rec = self.cfg.characters(self.game).get(name) or {}
-        if rec.get("voice_override"):
-            return {}
-        design = self.cfg.design(self.game, name)
-        bank = self.cfg.settings.vs_voice_bank
-        making = getattr(self.bank, "_making", set())
-        states = {}
-        for m in CARD_MOODS:
-            key = self.bank._variant_key(design, m)
-            states[m] = True if (bank.get(key) or {}).get("id") else (
-                "making" if key in making else False)
-        return states
-
     def _card_status(self, name: str, busy: bool | None = None):
         st = self._voice_status(name)
         self.chars.set_tile_status(name, st)     # the Cast grid's chip
@@ -1033,23 +965,12 @@ class VoicesMixin:
             return
         card.set_voice_status(st)
         card.avatar.set_busy(st == "making" if busy is None else busy)
-        try:                                          # which mood voices are made
-            states = self._mood_states(name)
-            card.set_mood_states(states)
-            self.chars.set_tile_moods(name, list(states.values()))
-        except Exception:
-            pass
         if hasattr(self, "history"):                  # their last line this session
             for it in reversed(self.history.line_items()):
                 sp, text = it.data(0x0100)
                 if sp == name:
                     card.set_last_line(text)
                     break
-
-    def _preview_mood(self, name: str, mood: str):
-        """Cast card mood chip: the sample line in that mood."""
-        prefix = next((p for p, m in self.MOOD_DEMO if m == mood), "")
-        self._speak(name, prefix + self.MOOD_SAMPLE)
 
     def _cast_voice_menu(self, name: str, pos):
         """The Read panel's voice dropdown: every voice by category, the current one
@@ -1154,18 +1075,6 @@ class VoicesMixin:
                 out.append(n)
         return sorted(out, key=lambda n: -int(chars[n].get("lines", 0) or 0))
 
-    def _preset_mood_states(self, pid: str) -> dict:
-        """{mood: True / "making" / False} for a voice's mood versions ("" = neutral)."""
-        design = self._preset_design(pid)
-        bank = self.cfg.settings.vs_voice_bank
-        making = getattr(self.bank, "_making", set())
-        out = {}
-        for mood in ("whisper", "happy", "sad", "angry", "seductive"):
-            key = self.bank._variant_key(design, mood)
-            out[mood] = True if (bank.get(key) or {}).get("id") else (
-                "making" if key in making else False)
-        return out
-
     def _preset_prepare(self, pid: str):
         design = self._preset_design(pid)
         self.bank.prewarm(design)
@@ -1230,7 +1139,14 @@ class VoicesMixin:
             return
         if record and set(changes) - {"name"}:
             self._remember_change(pid, p, {k: v for k, v in changes.items() if k != "name"})
-        if "name" in changes:               # a rename is for this game only
+        if "name" in changes and pid.startswith("u-"):    # your own voice: renamed everywhere
+            changes = dict(changes)
+            name = (changes.pop("name") or "").strip()[:60]
+            if name and name != p.get("name"):
+                self._rename_own_voice(pid, name)
+            if not changes:
+                return
+        if "name" in changes:               # a built-in voice: renamed for this game only
             changes = dict(changes)
             self._rename_voice_here(pid, changes.pop("name"))
             if not changes:
@@ -1248,6 +1164,28 @@ class VoicesMixin:
         self._reload_characters()
         if "name" not in changes:
             self.bank.prewarm(self._preset_design(pid))
+
+    def _rename_own_voice(self, pid: str, name: str):
+        """A voice you made: its name changes in every game (any per-game name goes)."""
+        p = self._find_preset(pid)
+        if not p:
+            return
+        p["name"] = name
+        for info in self.cfg.settings.games.values():
+            names = info.get("voice_names") if isinstance(info, dict) else None
+            if names and pid in names:
+                names.pop(pid)
+                if not names:
+                    info.pop("voice_names")
+        self.cfg.save()
+        if self.game:
+            gone = self.cfg.removed_voices(self.game)
+            self.presets_view.set_game(self.game, self.cfg.voice_names(self.game),
+                                       [q for q in self.cfg.settings.presets if q["id"] in gone])
+        self.presets_view.update(p, self._preset_status().get(pid, ""))
+        self.chars.set_sources(self._shown_presets(), self._vs_profiles, self._sapi_voices)
+        self._reload_characters()
+        self._set_status(f"Voice renamed to {name} (in every game)")
 
     def _rename_voice_here(self, pid: str, name):
         """The voice's name in this game (None / '' = its own name again)."""
@@ -1288,19 +1226,19 @@ class VoicesMixin:
         self.lbl_text.setText(line)
         self.queue.say(Line(self.game, p["name"], line, {}, "en", design))
 
-    def _preset_preview_kind(self, pid: str, which: str, mood: str = ""):
-        """The voice says the standard comparison line or its character sample, in a mood
-        ('' = neutral). The previous preview stops (queue.say)."""
+    def _preset_preview_kind(self, pid: str, which: str):
+        """The voice says the standard comparison line or its character sample. The
+        previous preview stops (queue.say)."""
         p = self._find_preset(pid)
         if not p:
             return
         line = presets_mod.STANDARD_LINE if which == "standard" else \
             presets_mod.sample_line(p)
         design = self._preset_design(pid)
-        self.lbl_speaker.setText(p["name"] + (f" ({mood})" if mood else ""))
+        self.lbl_speaker.setText(p["name"])
         self.lbl_voice.setText(voices.instruct(design))
         self.lbl_text.setText(line)
-        self.queue.say(Line(self.game, p["name"], line, {}, "en", design, mood_hint=mood))
+        self.queue.say(Line(self.game, p["name"], line, {}, "en", design))
 
     # ---- reference scripts and recordings ----
     def _preset_ref_script(self, pid: str, takes):
@@ -1365,6 +1303,31 @@ class VoicesMixin:
         elif action == "remove":
             voice_refs.remove_take(base, p, take)
             self._preset_refs_changed(p)
+        elif action == "compare":
+            self._compare_voice(p)
+
+    def _compare_voice(self, p: dict):
+        """The recording the voice is cloned from, then the voice itself saying a line."""
+        ref = presets_mod.active_ref(p) or {}
+        f = str(ref.get("file") or "")
+        if not f.startswith("rec:"):
+            return
+        try:
+            wav = (self.bank.refs_dir() / f[4:]).read_bytes()
+        except OSError:
+            self._toast("That recording is missing", color=theme.DANGER)
+            return
+        import io
+
+        import soundfile as sf
+        info = sf.info(io.BytesIO(wav))
+        self.queue.stop()
+        self.player.play_bytes(wav)
+        self._compare_token = token = getattr(self, "_compare_token", 0) + 1
+        pid = p["id"]
+        self._set_status(f"Your recording, then {p.get('name')}'s cloned voice")
+        QTimer.singleShot(int(info.frames / info.samplerate * 1000) + 600,
+                          lambda: token == self._compare_token and self._preset_preview(pid))
 
     def _take_saved(self, p: dict, take: int, e: dict):
         self._preset_refs_changed(p)
@@ -1478,6 +1441,82 @@ class VoicesMixin:
         self.cfg.save()
         return np_
 
+    # ---- a new voice from a recording ----
+    def _play_clip(self, wav: bytes):
+        self.queue.stop()
+        self.player.play_bytes(wav)
+
+    def _preset_add_from_recording(self, spec: dict | None = None):
+        """New voice from an audio file: the dialog (file, name, gender, description,
+        language), then the voice is made from it and selected. spec: the dialog's
+        answers (tests pass them directly)."""
+        if spec is None:
+            from ..ai_dialogs import RecordingVoiceDialog
+            dlg = RecordingVoiceDialog(self, play=self._play_clip, stop=self.player.stop)
+            if not dlg.exec():
+                return None
+            spec = dlg.spec()
+        try:
+            p = self._new_voice_from_recording(spec)
+        except ValueError as e:
+            self._toast(f"Couldn't make a voice from that recording: {e}", color=theme.WARN)
+            return None
+        self._reload_presets()
+        self.presets_view.set_filter("all")
+        self.presets_view.set_used_mode("all")
+        self.presets_view.md.search.clear()
+        self.presets_view.md.select(p["id"])
+        it = self.presets_view.md._items.get(p["id"])
+        if it is not None:
+            self.presets_view.md.list.scrollToItem(it)
+        card = self.presets_view.md.detail(p["id"])
+        fold = getattr(card, "ref_fold", None)
+        if fold is not None:
+            fold.set_open(True)                   # the recording and Compare, right there
+        design = self._preset_design(p["id"])
+        if self.bank.enabled() and self.vs.available_nowait():
+            self._awaiting_voices[voices.voice_key(design)] = p["id"]
+            self._set_status(f"Making {p['name']}'s voice from your recording…")
+            self.bank.prewarm(design)
+        else:
+            self._set_status(f"{p['name']} is saved. Its voice is made when VoiceStudio is "
+                             "back")
+        return p
+
+    def _new_voice_from_recording(self, spec: dict) -> dict:
+        """Save a voice cloned from spec["data"] (the audio file's bytes) in "Created Voices
+        By VN". Raises ValueError (nothing is saved) when the recording can't be used."""
+        import shutil
+        from ... import voice_refs
+        gender = spec.get("gender") if spec.get("gender") in ("female", "male") else "female"
+        p = presets_mod.new_preset(gender)
+        p.update(name=(spec.get("name") or "New voice").strip()[:60] or "New voice",
+                 note=(spec.get("note") or "").strip(), category=presets_mod.CREATED,
+                 vibe="", best_for=[], language=spec.get("language") or "Auto")
+        p["seed"] = voices.fresh_seed({x.get("seed") for x in self.cfg.settings.presets})
+        base = self.bank.refs_dir()
+        try:
+            e = voice_refs.save_take(base, p, 1, spec.get("data") or b"", "upload")
+        except ValueError:
+            shutil.rmtree(base / p["id"], ignore_errors=True)
+            raise
+        if not e.get("ok"):
+            shutil.rmtree(base / p["id"], ignore_errors=True)
+            raise ValueError(e.get("why") or "the recording didn't pass the checks")
+        if spec.get("file"):
+            e["source_file"] = str(spec["file"]).replace("\\", "/").rsplit("/", 1)[-1]
+        self.cfg.settings.presets.append(p)
+        self.cfg.save()
+        return p
+
+    def _own_voice_ready(self, key: str):
+        """A voice made from a recording is cloned: say so, with a button to hear it."""
+        pid = self._awaiting_voices.pop(key, None)
+        p = self._find_preset(pid) if pid else None
+        if p:
+            self._toast(f"{p['name']} is ready", action=("Hear it",
+                                                          lambda: self._preset_preview(pid)))
+
     def _preset_remove(self, pid: str, confirmed: bool = False):
         """The trash button: take the voice out of this game only (other games keep it).
         This game's characters that used it get another voice."""
@@ -1587,7 +1626,14 @@ class VoicesMixin:
                 ok="Delete voice"):
             return
         s = self.cfg.settings
+        design = self._preset_design(pid) if p else None
         s.presets = [p for p in s.presets if p["id"] != pid]
+        if design:
+            self.bank.forget(design)                 # its clone in VoiceStudio goes too
+        import shutil
+        folder = self.bank.refs_dir() / pid          # and its recordings
+        if pid and folder.is_dir() and folder.parent == self.bank.refs_dir():
+            shutil.rmtree(folder, ignore_errors=True)
         for game, chars in s.voices.items():
             for name, rec in chars.items():
                 if rec.get("preset") == pid:

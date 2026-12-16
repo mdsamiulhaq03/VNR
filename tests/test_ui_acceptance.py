@@ -331,10 +331,10 @@ def test_history_sessions_filter_play_all_and_clear(win, app, monkeypatch):  # n
     h = win.history
     h._clear(confirmed=True)
     h.new_session()
-    h.add("Mila", "One.", "", "FEMALE")
+    h.add("Mila", "One.", "FEMALE")
     h.add("Aida", "Two.")
     h.new_session()
-    h.add("Mila", "Three.", "happy")
+    h.add("Mila", "Three.")
     from app.ui.dashboard import _HEADER
     heads = [h.list.item(i) for i in range(h.list.count()) if h.list.item(i).data(_HEADER)]
     assert len(heads) == 2 and h.count() == 3

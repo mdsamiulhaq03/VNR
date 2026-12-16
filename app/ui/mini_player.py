@@ -1,6 +1,6 @@
 """Mini-player: a compact card that floats over the game, like a music mini-player.
 
-The speaker's avatar is the "artwork"; next to it, who is speaking (with their mood) and
+The speaker's avatar is the "artwork"; next to it, who is speaking (and a phone / radio sound) and
 the line with the sentence being spoken highlighted. Below, the controls are always in
 reach, with pause / resume as the one big round button. A thin bar shows how far the
 line has played. Drag it by the grip (or anywhere); it never takes focus from the game
@@ -130,10 +130,10 @@ class MiniPlayer(QWidget):
         name_row.setSpacing(8)
         self.lbl_name = label("VN Reader", "strong")
         name_row.addWidget(self.lbl_name)
-        self.mood = label("", "pill")
-        self.mood.setProperty("tone", "accent")
-        self.mood.hide()
-        name_row.addWidget(self.mood, 0, Qt.AlignVCenter)
+        self.effect = label("", "pill")
+        self.effect.setProperty("tone", "accent")
+        self.effect.hide()
+        name_row.addWidget(self.effect, 0, Qt.AlignVCenter)
         name_row.addStretch(1)
         info.addLayout(name_row)
         self.text = QLabel("Start reading to see the lines here.")
@@ -265,13 +265,13 @@ class MiniPlayer(QWidget):
         """The speaker's portrait in the circle (None: their initials)."""
         self.av.set_image(image)
 
-    def set_line(self, html: str, mood: str = ""):
+    def set_line(self, html: str, effect: str = ""):
         self._line_html = html
         if getattr(self, "_making", False):
             return                                   # (shown once the voice is made)
         self.text.setText(html)
-        self.mood.setText(mood)
-        self.mood.setVisible(bool(mood))
+        self.effect.setText(effect)
+        self.effect.setVisible(bool(effect))
 
     def set_progress(self, v: float):
         self.progress.set_value(v)

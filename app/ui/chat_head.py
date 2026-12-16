@@ -46,7 +46,7 @@ class ControlPill(QWidget):
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(12, 4, 6, 4)
         lay.setSpacing(2)
-        # who is speaking and in what mood (the canvas pill: "Lora? · calm")
+        # who is speaking (the canvas pill: "Lora? · on the phone")
         self.who = QLabel("")
         self.who.setObjectName("pillWho")
         self.who.hide()
@@ -191,7 +191,7 @@ class ChatHead(QWidget):
         self._anim: QPropertyAnimation | None = None
         self.pill = ControlPill(actions, key_for)
         self._progress = 0.0
-        self._mood = ""
+        self._effect = ""
         self._top_timer = QTimer(self, interval=1500, timeout=self._stay_on_top)
         self._update_tip()
 
@@ -212,12 +212,12 @@ class ChatHead(QWidget):
         self.update()
 
     def _sync_who(self):
-        self.pill.set_who(" · ".join(x for x in (self.speaker, self._mood) if x))
+        self.pill.set_who(" · ".join(x for x in (self.speaker, self._effect) if x))
 
-    def set_line(self, _html: str, mood: str = ""):
-        """The line being read (the pill shows who and the mood)."""
-        if mood != self._mood:
-            self._mood = mood
+    def set_line(self, _html: str, effect: str = ""):
+        """The line being read (the pill shows who, and a phone / radio sound)."""
+        if effect != self._effect:
+            self._effect = effect
             self._sync_who()
 
     def set_progress(self, frac: float):

@@ -3,7 +3,7 @@
 A line made once is not made again: re-reading a game, replaying History, or coming back
 after a restart plays the saved take instantly instead of waiting for the voice server.
 Entries are named by a hash of everything that decides the audio (see
-SpeechQueue._key: engine and model, the voice's clone id, mood, speed, text), plus
+SpeechQueue._key: engine and model, the voice's clone id, speed, text), plus
 VERSION below. Bump VERSION whenever the text processing or the audio finishing changes,
 so old takes are never played for new settings.
 
@@ -22,7 +22,10 @@ from typing import Callable
 
 from . import applog, jsonfile
 
-VERSION = 1
+# 2: VoiceStudio 0.6.1 keeps a line's quiet last consonant or breath (it used to cut or
+#    fade it), so takes made before then are made again.
+VERSION = 2
+MARK = "version.txt"      # the VERSION the takes on disk were made for
 
 
 def wav_ok(data: bytes) -> bool:
@@ -45,6 +48,27 @@ class DiskCache:
         self._lock = threading.Lock()
         self._size: int | None = None            # bytes on disk (counted on first use)
         self.hits = self.misses = self.bad = self.evicted = 0
+        self._drop_old_versions()
+
+    def _drop_old_versions(self) -> None:
+        """Takes of an older VERSION are never played again (VERSION is in their name):
+        delete them once instead of letting them fill the size limit."""
+        mark = self.root / MARK
+        try:
+            if mark.read_text(encoding="utf-8").strip() == str(VERSION):
+                return
+        except (OSError, ValueError):
+            pass
+        old = self._files(False) + self._files(True)
+        if old:
+            self.clear()
+            applog.log("speech", f"removed {len(old)} saved take(s) made for an older "
+                                 f"version (now v{VERSION})")
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            jsonfile.write_bytes_atomic(mark, str(VERSION).encode("utf-8"))
+        except OSError as e:
+            applog.warn("speech", f"couldn't mark the saved takes' version: {e}")
 
     # ---- naming ----
     @staticmethod

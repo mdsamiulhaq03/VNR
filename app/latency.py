@@ -6,7 +6,7 @@ mark(), speak() arms the trace, and the player calls audio_started() when sound
 starts. One line per spoken line goes to latency.log next to settings.json, e.g.
 
     1.02s  #41  stable 0.09 | ocr1 0.27 | prefetch 0.27 | confirmed 0.41 | speaker 0.41 |
-           speak 0.42 | queue 0.43 | mood 0.44 (sad) | voice 0.86 (ready) | audio 1.02
+           speak 0.42 | queue 0.43 | voice 0.86 (ready) | audio 1.02
            "Hello there."
 
 (#41 is the line's correlation number; the stages say when each step was reached.)

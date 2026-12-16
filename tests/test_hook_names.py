@@ -38,14 +38,14 @@ def test_good_name_is_used(win, monkeypatch):
 
 
 def test_name_tag_goes_to_the_base_character(win, monkeypatch):
-    """"Zalton (thinking)" / "Zalton (whispering)" are Zalton, in that mood."""
+    """"Zalton (thinking)" / "Zalton (whispering)" are Zalton (a thought: the echo)."""
     said = _reading(win, monkeypatch)
     try:
         win._on_hook_line("Zalton (thinking)", "Hmm.", "game/a.rpy:1", {"how": "screen"})
         win._on_hook_line("Zalton (whispering)", "Shh.", "game/a.rpy:2", {"how": "screen"})
         win._on_hook_line("Bro (Mark)", "Yo.", "game/a.rpy:3", {"how": "screen"})
         assert said == [("Zalton", "Hmm."), ("Zalton", "Shh."), ("Bro (Mark)", "Yo.")]
-        assert win._test_hints == ["thought", "whisper", ""]
+        assert win._test_hints == ["thought", "", ""]
         chars = win.cfg.characters(win.game)
         assert "Zalton (thinking)" not in chars and "Zalton (whispering)" not in chars
     finally:

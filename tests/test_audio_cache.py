@@ -52,6 +52,17 @@ def test_version_is_part_of_the_name(tmp_path, monkeypatch):
     assert DiskCache.name(key()) != a                     # old takes are never reused
 
 
+def test_takes_of_an_older_version_are_deleted_once(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.audio_cache.VERSION", VERSION - 1)
+    DiskCache(tmp_path).put(key(1), wav())
+    DiskCache(tmp_path).put(key(2), wav(), pin=True)
+    monkeypatch.setattr("app.audio_cache.VERSION", VERSION)
+    c = DiskCache(tmp_path)                               # the new version starts
+    assert c.info() == (0, 0)
+    c.put(key(3), wav())
+    assert DiskCache(tmp_path).get(key(3)) == wav()       # its own takes stay
+
+
 def test_a_damaged_file_is_removed_and_counts_as_a_miss(tmp_path):
     c = DiskCache(tmp_path)
     c.put(key(), wav())

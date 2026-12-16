@@ -6,7 +6,7 @@ def _games():
         "Old Renpy": {"engine": "renpy", "last_played": 100, "heard_policy": "skip",
                       "text_source": "hook", "inner_effect": False, "path": "C:/a",
                       "lines": 900, "words": ["Eldoria"]},
-        "Newer Renpy": {"engine": "renpy", "last_played": 500, "emotion": False},
+        "Newer Renpy": {"engine": "renpy", "last_played": 500, "inner_effect": True},
         "Tyrano": {"engine": "tyrano", "last_played": 900, "heard_policy": "fast"},
         "Fresh": {"engine": "renpy"},
         "Untouched": {"engine": "renpy", "last_played": 999},
@@ -31,17 +31,18 @@ def test_only_preferences_are_copied_never_files_cast_or_history():
 
 def test_what_the_target_has_that_the_source_lacks_stays_and_copying_twice_is_quiet():
     g = _games()
-    g["Fresh"]["emotion"] = True
+    g["Fresh"]["path"] = "C:/fresh"
     assert gp.copy_prefs(g, "Old Renpy", "Fresh")                # copies three
-    assert g["Fresh"]["emotion"] is True
+    assert g["Fresh"]["path"] == "C:/fresh"
     assert gp.copy_prefs(g, "Old Renpy", "Fresh") == []
 
 
 def test_has_prefs_and_describe():
     assert not gp.has_prefs({"engine": "renpy"})
     assert not gp.has_prefs({"text_source": "auto"})
-    assert gp.has_prefs({"text_source": "hook"}) and gp.has_prefs({"emotion": False})
-    assert gp.describe(["text_source", "emotion"]) == "text source, emotion"
+    assert gp.has_prefs({"text_source": "hook"}) and gp.has_prefs({"inner_effect": False})
+    assert gp.describe(["text_source", "inner_effect"]) == "text source, inner thoughts"
+    assert not gp.has_prefs({"emotion": False})                  # moods are gone
     assert gp.describe([]) == "nothing new"
 
 

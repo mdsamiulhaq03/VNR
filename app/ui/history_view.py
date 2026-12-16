@@ -19,7 +19,7 @@ from ..config import NARRATOR
 from . import theme
 from .components import (EmptyState, SearchField, button, chip, confirm_destructive,
                          dot_icon, icon_button, label)
-from .dashboard import _COLOUR, _HEADER, _MOOD, _SPEAKER, _TIME, _LineDelegate, line_menu
+from .dashboard import _COLOUR, _HEADER, _SPEAKER, _TIME, _LineDelegate, line_menu
 
 MAX_ENTRIES = 2000
 SESSION_GAP = 10 * 60          # a new session heading after this long without a line
@@ -27,14 +27,14 @@ SESSION_GAP = 10 * 60          # a new session heading after this long without a
 
 class _ChatDelegate(_LineDelegate):
     """History as a chat log (design "Chat Log"): each line a bubble beside a dot in the
-    speaker's colour, the name (and mood) on top in their colour, the time on the right;
+    speaker's colour, the name on top in their colour, the time on the right;
     narration centred in italic; each session a centred heading between two rules; on
     hover a toolbar: hear it again, bookmark, copy, more."""
 
     DOT, BUBBLE_PAD = 26, 12
     TOOLS = (("replay", "play", "Hear it again"), ("bookmark", "star", "Bookmark (Quotes)"),
              ("copy", "copy", "Copy   Ctrl+C"), ("more", "ellipsis", "More: fix pronunciation, "
-                                                "wrong speaker, wrong mood…"))
+                                                "wrong speaker…"))
 
     def _bubble_w(self) -> int:
         vw = self.view.viewport().width()
@@ -64,10 +64,9 @@ class _ChatDelegate(_LineDelegate):
         """The bubble's width: its text's (and name's), up to the widest bubble."""
         speaker, text = index.data(_SPEAKER)
         body, name, _narr = self._fonts(option)
-        mood = index.data(_MOOD) or ""
         tw = QFontMetrics(body).boundingRect(QRect(0, 0, self._text_width(), 10000),
                                              Qt.TextWordWrap, text).width()
-        nw = QFontMetrics(name).horizontalAdvance(speaker + (f"  ·  {mood}" if mood else ""))
+        nw = QFontMetrics(name).horizontalAdvance(speaker)
         return min(self._bubble_w(), max(tw, nw + 56) + 2 * self.BUBBLE_PAD + 2)
 
     def _bubble(self, r: QRect, index, option) -> QRect:
@@ -147,10 +146,9 @@ class _ChatDelegate(_LineDelegate):
             x = int(b.left()) + self.BUBBLE_PAD
             y = int(b.top()) + 8
             nh = QFontMetrics(name).height()
-            mood = index.data(_MOOD) or ""
             p.setFont(name)
             p.setPen(col)
-            label_ = speaker + (f"  ·  {mood}" if mood else "")
+            label_ = speaker
             iw = int(b.width()) - 2 * self.BUBBLE_PAD
             p.drawText(QRect(x, y, iw, nh), Qt.AlignLeft | Qt.AlignVCenter, label_)
             if index.data(_TIME) and not hover:     # the time, beside the bubble
@@ -411,7 +409,7 @@ class HistoryView(QWidget):
         """Reading started: the next line opens a new session heading."""
         self._new_session = True
 
-    def add(self, speaker: str, text: str, mood: str = "", colour: str = "") -> None:
+    def add(self, speaker: str, text: str, colour: str = "") -> None:
         now = time.time()
         if self._new_session or now - self._last_t > SESSION_GAP:
             self._add_header(now)
@@ -427,7 +425,6 @@ class HistoryView(QWidget):
         it.setData(_SPEAKER, (speaker, text))
         it.setData(_COLOUR, colour)
         it.setData(_TIME, now)
-        it.setData(_MOOD, mood)
         it.setToolTip(time.strftime("%H:%M:%S", time.localtime(now)) +
                       "  ·  double-click to hear it again")
         self.list.addItem(it)
@@ -580,9 +577,7 @@ class HistoryView(QWidget):
     def _text_of(self, it) -> str:
         sp, text = it.data(_SPEAKER)
         stamp = time.strftime("%H:%M:%S", time.localtime(it.data(_TIME) or 0))
-        mood = it.data(_MOOD) or ""
-        return f"[{stamp}]  " + (text if sp == NARRATOR else f"{sp}: {text}") + \
-            (f"  ({mood})" if mood else "")
+        return f"[{stamp}]  " + (text if sp == NARRATOR else f"{sp}: {text}")
 
     def _text(self, i: int) -> str:
         """The i-th line (not counting headings) as text."""
@@ -624,11 +619,11 @@ class HistoryView(QWidget):
         QGuiApplication.clipboard().setText("\n".join(self._text_of(it) for it in self._chosen()))
 
     def rows(self, items=None) -> list[tuple]:
-        """[(time, speaker, text, mood)] of the chosen (or given) lines."""
+        """[(time, speaker, text)] of the chosen (or given) lines."""
         out = []
         for it in (items if items is not None else self._chosen()):
             sp, text = it.data(_SPEAKER)
-            out.append((it.data(_TIME) or 0, sp, text, it.data(_MOOD) or ""))
+            out.append((it.data(_TIME) or 0, sp, text))
         return out
 
     def _export(self):
@@ -657,9 +652,8 @@ class HistoryView(QWidget):
                 self, "Clear the history?", f"All {n} lines of this session are removed from "
                 "the list (nothing else is deleted).", ok="Clear history"):
             return
-        saved = [(it.data(_HEADER), it.data(_SPEAKER), it.data(_COLOUR), it.data(_TIME),
-                  it.data(_MOOD)) for it in (self.list.item(i)
-                                             for i in range(self.list.count()))]
+        saved = [(it.data(_HEADER), it.data(_SPEAKER), it.data(_COLOUR), it.data(_TIME))
+                 for it in (self.list.item(i) for i in range(self.list.count()))]
         self.list.clear()
         self._headers = 0
         self._new_session = True
@@ -672,7 +666,7 @@ class HistoryView(QWidget):
         """Undo Clear."""
         self.list.clear()
         self._headers = 0
-        for header, sp, colour, t, mood in saved:
+        for header, sp, colour, t in saved:
             it = QListWidgetItem()
             if header:
                 it.setData(_HEADER, header)
@@ -682,7 +676,6 @@ class HistoryView(QWidget):
                 it.setData(_SPEAKER, sp)
                 it.setData(_COLOUR, colour)
                 it.setData(_TIME, t)
-                it.setData(_MOOD, mood)
             self.list.addItem(it)
         self._new_session = False
         self.stack.setCurrentWidget(self.list if self.list.count() else self.empty)
@@ -712,7 +705,7 @@ class HistoryView(QWidget):
             if not d:
                 it.setHidden(bool(q or who))          # headings only when not filtering
                 continue
-            hay = f"{d[0]} {d[1]} {it.data(_MOOD) or ''}".lower()
+            hay = f"{d[0]} {d[1]}".lower()
             it.setHidden(bool(who and d[0] != who) or bool(q and q not in hay))
 
     def isRowHidden(self, r: int) -> bool:          # noqa: N802 (older callers)

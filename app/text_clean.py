@@ -9,7 +9,7 @@ _ELLIPSIS = re.compile(r"(?:\.{2,}|…+)")
 _DASHES = re.compile(r"[-–—]{2,}")
 _SPACE = re.compile(r"\s+")
 _SPEAKABLE = re.compile(r"\w", re.UNICODE)
-# Hearts are kept: they mark a flirty line and app/emotion.py removes them before speaking.
+# Hearts are kept: app/directions.py removes them before speaking.
 _HEARTS = re.compile(r"[♪♫☆★]")
 _LONG_RUN = re.compile(r"([A-Za-z])\1{3,}")
 
@@ -99,16 +99,16 @@ _GROUP_WORDS = {
     "everyone together", "the two", "the two of them", "the girls", "the boys",
 }
 _GROUP_ALL = re.compile(r"^(all|both|the)\s+(two|three|four|five|six|together)$")
-_MOOD_TAG = re.compile(r"\s*[\(\[][^()\[\]]*[\)\]]\s*$")
+_NAME_TAG = re.compile(r"\s*[\(\[][^()\[\]]*[\)\]]\s*$")
 _JOIN = re.compile(r"\s*(?:&|\+|/|,|\s(?:and|x)\s)\s*", re.IGNORECASE)
 
 
 def is_group_speaker(name: str) -> bool:
     """A speaker name that is several people at once: "Everybody", "All", "Both",
     "The others", "Mia & Leo", "Mia, Leo and Ken", "Mia/Leo". "???", single names
-    ("Alexandra", "Dr. Askarova") and names with a mood tag on one person
+    ("Alexandra", "Dr. Askarova") and names with a tag on one person
     ("Zalton (thinking)") are not groups."""
-    n = _MOOD_TAG.sub("", (name or "").strip()).strip()
+    n = _NAME_TAG.sub("", (name or "").strip()).strip()
     if not n or n.startswith("("):
         return False
     low = _SPACE.sub(" ", n.lower()).strip(" .!?:…")

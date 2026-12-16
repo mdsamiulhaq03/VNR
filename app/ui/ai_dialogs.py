@@ -80,6 +80,254 @@ class NewVoiceDialog(Dialog):
                 "script": [take, take, take] if len(take.split()) >= 8 else None}
 
 
+AUDIO_FILTER = "Audio (*.wav *.mp3 *.flac *.ogg *.aiff *.aif);;All files (*)"
+AUDIO_TYPES = (".wav", ".mp3", ".flac", ".ogg", ".oga", ".aiff", ".aif")
+# What soundfile can't read: say what to do instead of a decoder error.
+OTHER_AUDIO = (".m4a", ".aac", ".wma", ".opus", ".webm", ".mp4", ".amr", ".3gp")
+LANGUAGES = [("Automatic", "Auto"), ("English", "English"), ("Japanese", "Japanese"),
+             ("Chinese", "Chinese"), ("Korean", "Korean"), ("Spanish", "Spanish"),
+             ("French", "French"), ("German", "German"), ("Portuguese", "Portuguese"),
+             ("Russian", "Russian"), ("Italian", "Italian")]
+
+
+def _clock(s: float) -> str:
+    s = int(round(s))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def describe_clip(d: dict) -> str:
+    """What the dialog says about a checked recording (prepare_detail's result)."""
+    from ..voice_refs import MIN_S
+    if not d["ok"]:
+        why = d["why"]
+        if why.startswith("too short"):
+            return (f"Too short ({d['dur']:.1f} s of speech). Use at least {MIN_S:.0f} "
+                    "seconds of clear speech.")
+        return f"Can't use this recording: {why}."
+    if d["total"] > d["dur"] + 1:
+        return (f"Using {d['dur']:.0f} s from {_clock(d['start'])}–"
+                f"{_clock(d['start'] + d['dur'])} of your {d['total']:.0f} s recording "
+                "(its cleanest part). Clear recording.")
+    return f"{d['dur']:.1f} s of speech. Clear recording."
+
+
+class RecordingVoiceDialog(Dialog):
+    """A new voice cloned from a recording: the file (checked as soon as it's picked,
+    playable), a name, Male / Female, an optional description and the language. Create
+    stays off until there's a usable clip, a name and a gender.
+
+    play(wav) / stop(): the window's player (the dialog never plays audio itself)."""
+    _checked = Signal(object, object)      # (result dict or None, error text), from a thread
+
+    def __init__(self, parent, play=None, stop=None, gender: str = ""):
+        super().__init__(parent, "New voice from a recording",
+                         "Pick a short recording of one person talking (WAV or MP3, "
+                         "4–20 seconds of speech; a longer file is cut to its cleanest "
+                         "20 s). The voice is cloned from it and can speak any line.",
+                         "audio-lines", width=560)
+        self._play, self._stop = play, stop
+        self.path = ""
+        self.data: bytes | None = None
+        self.result: dict | None = None
+        self._token = 0
+        self._checked.connect(self._on_checked)
+        self.setAcceptDrops(True)
+
+        f = QFormLayout()
+        f.setHorizontalSpacing(14)
+        f.setVerticalSpacing(8)
+        # the recording
+        rec = QVBoxLayout()
+        rec.setSpacing(4)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.b_choose = button("Choose file…", "upload", slot=self.choose)
+        self.b_play = button("Play", "play", "ghost", tip="Hear the recording",
+                             slot=self.toggle_play)
+        self.b_remove = button("Remove", "x", "ghost", tip="Clear the recording",
+                               slot=self.clear)
+        for b in (self.b_choose, self.b_play, self.b_remove):
+            row.addWidget(b)
+        row.addStretch(1)
+        rec.addLayout(row)
+        self.lbl_file = label("No file yet. You can also drop one here.", "muted", wrap=True)
+        rec.addWidget(self.lbl_file)
+        self.lbl_check = label("", "statusLine", wrap=True)
+        self.lbl_check.hide()
+        rec.addWidget(self.lbl_check)
+        rbox = QWidget()
+        rbox.setObjectName("transparent")
+        rbox.setLayout(rec)
+        f.addRow("Recording", rbox)
+        # who it is
+        self.ed_name = QLineEdit()
+        self.ed_name.setPlaceholderText("e.g. Aunt Mei")
+        self.ed_name.setAccessibleName("Voice name")
+        self.ed_name.textChanged.connect(self._sync)
+        f.addRow("Name", self.ed_name)
+        g_lay, self.gbtn = gender_toggle(self, ("female", "male"),
+                                         on_click=lambda _g: self._sync())
+        if gender in self.gbtn:
+            self.gbtn[gender].setChecked(True)
+        box = QWidget()
+        box.setObjectName("transparent")
+        box.setLayout(g_lay)
+        f.addRow("Gender", box)
+        self.ed_note = QLineEdit()
+        self.ed_note.setPlaceholderText("Description or tags (optional), e.g. calm, older sister")
+        f.addRow("Description", self.ed_note)
+        self.cb_lang = QComboBox()
+        for text, key in LANGUAGES:
+            self.cb_lang.addItem(text, key)
+        self.cb_lang.setToolTip("The language spoken in the recording. Automatic works for "
+                                "most clips.")
+        f.addRow("Language", self.cb_lang)
+        self.content.addLayout(f)
+        self.add_button("Cancel", accept=False)
+        self.b_create = self.add_button("Create voice", "primary")
+        self.b_create.setDefault(True)
+        self._sync()
+
+    # ---- the file
+    def choose(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _f = QFileDialog.getOpenFileName(self, "A recording of the voice", "",
+                                               AUDIO_FILTER)
+        if path:
+            self.load(path)
+
+    def load(self, path: str, data: bytes | None = None):
+        """Read and check a file (the check runs on a thread; tests pass data)."""
+        import os
+        import threading
+        self.stop_playing()
+        self.path, self.data, self.result = path, None, None
+        self._token += 1
+        token = self._token
+        name = os.path.basename(path)
+        ext = os.path.splitext(path)[1].lower()
+        self.lbl_file.setText(name)
+        if ext in OTHER_AUDIO:
+            self._show_problem(f"{ext[1:].upper()} files can't be read. Save it as MP3 or WAV "
+                               "first.")
+            return
+        if data is None:
+            try:
+                with open(path, "rb") as fh:
+                    data = fh.read()
+            except OSError as e:
+                self._show_problem(f"Couldn't open the file ({e.strerror or e}).")
+                return
+        self.lbl_check.setText("Checking the recording…")
+        set_tone(self.lbl_check, "")
+        self.lbl_check.show()
+        self._sync()
+
+        def work(raw=data, g=self.gender() or "unknown"):
+            from ..voice_refs import prepare_detail
+            try:
+                res, err = prepare_detail(raw, g), ""
+            except ValueError as e:
+                res, err = None, str(e)
+            try:
+                self._checked.emit((token, raw, res), err)
+            except RuntimeError:               # the dialog closed meanwhile
+                pass
+        threading.Thread(target=work, name="voice-check", daemon=True).start()
+
+    def _on_checked(self, payload, err: str):
+        token, raw, res = payload
+        if token != self._token:
+            return                              # a newer file was picked
+        if res is None:
+            ext = (self.path.rsplit(".", 1)[-1] if "." in self.path else "").lower()
+            self._show_problem("That file couldn't be read as audio. Use a WAV or MP3." if
+                               ext not in ("wav", "mp3") else
+                               f"That file couldn't be read ({err}).")
+            return
+        self.data, self.result = raw, res
+        self.lbl_check.setText(describe_clip(res))
+        set_tone(self.lbl_check, "ok" if res["ok"] else "warn")
+        self.lbl_check.show()
+        self._sync()
+
+    def _show_problem(self, text: str):
+        self.data, self.result = None, None
+        self.lbl_check.setText(text)
+        set_tone(self.lbl_check, "warn")
+        self.lbl_check.show()
+        self._sync()
+
+    def clear(self):
+        self.stop_playing()
+        self._token += 1
+        self.path, self.data, self.result = "", None, None
+        self.lbl_file.setText("No file yet. You can also drop one here.")
+        self.lbl_check.hide()
+        self._sync()
+
+    def toggle_play(self):
+        if getattr(self, "_playing", False):
+            self.stop_playing()
+            return
+        if self.result and self._play:
+            self._play(self.result["wav"])         # what will be cloned (trimmed)
+            self._playing = True
+            self.b_play.setText("Stop")
+            self.b_play.setIcon(theme.icon("square", "TEXT_2", 14))
+
+    def stop_playing(self):
+        if getattr(self, "_playing", False) and self._stop:
+            self._stop()
+        self._playing = False
+        self.b_play.setText("Play")
+        self.b_play.setIcon(theme.icon("play", "TEXT_2", 14))
+
+    def dragEnterEvent(self, e):                # noqa: N802 (Qt)
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):                     # noqa: N802 (Qt)
+        urls = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if urls:
+            self.load(urls[0])
+
+    # ---- the answers
+    def gender(self) -> str:
+        return next((g for g, b in self.gbtn.items() if b.isChecked()), "")
+
+    def ready(self) -> bool:
+        return bool(self.result and self.result["ok"] and self.ed_name.text().strip()
+                    and self.gender())
+
+    def _sync(self):
+        has = self.result is not None
+        self.b_play.setEnabled(has and self._play is not None)
+        self.b_remove.setEnabled(bool(self.path))
+        self.b_choose.setText("Replace…" if self.path else "Choose file…")
+        self.b_create.setEnabled(self.ready())
+        missing = [w for w, ok in (("a usable recording", bool(has and self.result["ok"])),
+                                   ("a name", bool(self.ed_name.text().strip())),
+                                   ("Male or Female", bool(self.gender()))) if not ok]
+        self.b_create.setToolTip("Needs " + ", ".join(missing) if missing else "")
+
+    def accept(self):
+        if not self.ready():
+            return
+        self.stop_playing()
+        super().accept()
+
+    def reject(self):
+        self.stop_playing()
+        super().reject()
+
+    def spec(self) -> dict:
+        return {"name": self.ed_name.text().strip()[:60], "gender": self.gender(),
+                "note": self.ed_note.text().strip(),
+                "language": self.cb_lang.currentData() or "Auto",
+                "data": self.data, "file": self.path}
+
+
 class ProfileDialog(Dialog):
     """A character's profile. Fields the AI filled carry an "AI" mark; typing in one
     makes it yours (automatic analysis never overwrites it)."""

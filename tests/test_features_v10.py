@@ -11,10 +11,10 @@ from app.ui.command_palette import Command, ranked
 def test_palette_ranking():
     cmds = [Command("Go to Cast", "Page", lambda: None), Command("Mila", "Character",
                                                                  lambda: None),
-            Command("Turn emotion off", "Action", lambda: None, words="toggle emotion"),
+            Command("Stop the voice", "Action", lambda: None, words="silence"),
             Command("Settings: Voice", "Setting", lambda: None)]
     assert ranked(cmds, "")[0].title == "Go to Cast"            # everything, in order
-    assert [c.title for c in ranked(cmds, "toggle emo")] == ["Turn emotion off"]
+    assert [c.title for c in ranked(cmds, "silence")] == ["Stop the voice"]
     assert ranked(cmds, "mi")[0].title == "Mila"
     assert ranked(cmds, "zzz") == []
 
@@ -33,13 +33,8 @@ def test_palette_keyboard_only(win):
     assert win.tabs.currentWidget() is win.games_view and not pal.isVisible()
 
 
-def test_palette_toggle_emotion(win):
-    win.cfg.settings.emotion = True
-    cmd = next(c for c in win._commands() if c.title == "Turn emotion off")
-    cmd.run()
-    assert win.cfg.settings.emotion is False
-    assert any(c.title == "Turn emotion on" for c in win._commands())
-    win.settings_view.set_emotion(True)
+def test_palette_has_no_emotion_toggle(win):
+    assert not any("emotion" in c.title.lower() for c in win._commands())
 
 
 def test_focus_mode(win):
@@ -53,14 +48,14 @@ def test_focus_mode(win):
 
 
 def test_exports():
-    rows = [(1000.0, "Mila", "Hello.", ""), (1003.5, NARRATOR, "The door opens.", ""),
-            (1100.0, "Mila", "Bye.", "sad")]
+    rows = [(1000.0, "Mila", "Hello."), (1003.5, NARRATOR, "The door opens."),
+            (1100.0, "Mila", "Bye.")]
     srt = export.as_srt(rows)
     assert srt.startswith("1\n00:00:00,000 --> 00:00:03,500\nMila: Hello.\n")
     assert "00:00:03,500 --> 00:00:11,500\nThe door opens." in srt     # capped at 8 s
     md = export.as_md(rows)
-    assert "**Mila:** Hello." in md and "*The door opens.*" in md and "_(sad)_" in md
-    assert "Mila: Bye.  (sad)" in export.as_txt(rows)
+    assert "**Mila:** Hello." in md and "*The door opens.*" in md
+    assert export.as_txt(rows).splitlines()[-1].endswith("Mila: Bye.")
 
 
 def test_bookmark_quote_and_undo(win, monkeypatch):

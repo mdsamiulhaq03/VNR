@@ -220,8 +220,8 @@ def main(argv=None) -> int:
       "drift and near-duplicates, but can't judge charm, flirtatiousness or acting. The "
       "takes are in `build/voice_lab/` for anyone who wants to listen.")
     w("- OmniVoice has no emotion or personality controls. A voice's character comes from "
-      "its design, its take and its speed; moods at playback come from VN Reader's mood "
-      "variants (`voice_bank.MOOD_SCRIPTS`) and the reaction tags.")
+      "its design, its take and its speed; at playback only the reaction tags add "
+      "expression.")
     w("- OmniVoice follows the pitch tags loosely, so some voices sit outside the band their "
       "tag suggests (see the measured pitch).")
     w("- Playback quality follows the user's Quality setting, not the 32 steps used for "

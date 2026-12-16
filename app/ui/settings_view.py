@@ -528,7 +528,6 @@ class SettingsView(QWidget):
     subtitles_changed = Signal()         # shown / opacity changed
     prepare_ahead_changed = Signal(bool)
     appearance_changed = Signal()        # accent, reading size, density, motion
-    emotion_changed = Signal(bool)       # Voice > Emotion master switch
     ai_changed = Signal()                # AI casting settings
     start_vs_requested = Signal()        # Voice: Start VoiceStudio (status card)
     test_line_requested = Signal()       # Voice: hear a test line
@@ -794,7 +793,7 @@ class SettingsView(QWidget):
         vg = QGroupBox("Voices")
         vg.breaks = {"VoiceStudio address": "Connection",
                      "Pause when I switch": "Reading",
-                     "Act out emotions": "Emotion",
+                     "Smooth stutters": "Speech",
                      "Quick start": "Speed and quality"}
         vf = QFormLayout(vg)
         self.ed_url = QLineEdit(s.voicestudio_url)
@@ -841,37 +840,6 @@ class SettingsView(QWidget):
         self.cb_names = QCheckBox("Speak character names (off: only the dialogue is spoken)")
         self.cb_names.setChecked(s.read_names)
         self.cb_names.toggled.connect(self._names)
-        self.cb_emotion = QComboBox()
-        self.cb_emotion.addItem("On: moods change the voice", True)
-        self.cb_emotion.addItem("Off: always the neutral voice", False)
-        self.cb_emotion.setCurrentIndex(0 if s.emotion else 1)
-        self.cb_emotion.setAccessibleName("Emotion")
-        self.cb_emotion.setToolTip("Off: every line uses the neutral voice. No mood is "
-                                   "detected and no mood voice is made, so no CPU/GPU time "
-                                   "goes to emotion. Takes effect on the next line.")
-        self.cb_emotion.currentIndexChanged.connect(
-            lambda _=0: self.set_emotion(bool(self.cb_emotion.currentData())))
-        self.cb_emotion.hide()                  # the value; shown as the Emotion switch
-        self.cb_emotion.setParent(vg)
-        self.cb_expr = QCheckBox("Act out emotions: *stage directions*, hearts, laughs, sighs")
-        self.cb_expr.setToolTip("'*Seductively* Hello' is spoken as a seductive 'Hello'. "
-                                "Stage directions are never read aloud, even with this off.")
-        self.cb_expr.setChecked(s.expressive)
-        self.cb_expr.toggled.connect(self._expr)
-        vf.addRow("", self.cb_expr)
-        self.cb_moodv = QCheckBox("Emotional voice variants (seductive, aroused, whisper, "
-                                  "happy, sad, angry)")
-        self.cb_moodv.setToolTip("Each voice gets a version in that mood. The first time a "
-                                 "mood is needed it's made in the background (a few seconds)")
-        self.cb_moodv.setChecked(s.emotion_voices)
-        self.cb_moodv.toggled.connect(lambda on: self._flag("emotion_voices", on))
-        vf.addRow("", self.cb_moodv)
-        self.cb_vocal = QCheckBox("Voice action sounds (*moans*, *kisses*, *pants*, …)")
-        self.cb_vocal.setToolTip("An action that is a sound is performed ('Mmmh…', 'Mwah.') "
-                                 "instead of skipped")
-        self.cb_vocal.setChecked(s.vocalize)
-        self.cb_vocal.toggled.connect(lambda on: self._flag("vocalize", on))
-        vf.addRow("", self.cb_vocal)
         self.cb_prosody = QCheckBox("Smooth stutters, dashes and ellipses for the voice")
         self.cb_prosody.setChecked(bool(s.shape_prosody))
         self.cb_prosody.setToolTip("\u201cw-what\u201d is spoken as \u201cw\u2026 what\u201d, a "
@@ -880,18 +848,6 @@ class SettingsView(QWidget):
                                    "the game's text.")
         self.cb_prosody.toggled.connect(lambda on: self._flag("shape_prosody", on))
         vf.addRow("", self.cb_prosody)
-        self.cb_strength = QComboBox()
-        for key, text in (("subtle", "Subtle: sounds and pacing only"),
-                          ("normal", "Normal"),
-                          ("strong", "Strong: bigger changes in pace")):
-            self.cb_strength.addItem(text, key)
-        self.cb_strength.setCurrentIndex(max(0, self.cb_strength.findData(s.emotion_strength)))
-        self.cb_strength.currentIndexChanged.connect(
-            lambda _=0: self._value("emotion_strength", self.cb_strength.currentData()))
-        vf.addRow("Emotion strength:", self.cb_strength)
-        for cb in (self.cb_moodv, self.cb_vocal, self.cb_strength):
-            cb.setEnabled(s.expressive and s.emotion)
-        self.cb_expr.setEnabled(s.emotion)
         self.cb_quality = QComboBox()
         for key, label in QUALITY:
             self.cb_quality.addItem(label, key)
@@ -925,8 +881,8 @@ class SettingsView(QWidget):
         vf.addRow("If VoiceStudio is slow:", self.cb_fallback)
         self.cb_ahead = QCheckBox("Use quiet time to prepare voices and the next lines")
         self.cb_ahead.setToolTip("While you read, VoiceStudio makes the next few lines of the "
-                                 "game's script and the main characters' voices (and the "
-                                 "moods they use) ahead of time. The line you're hearing "
+                                 "game's script and the main characters' voices ahead of "
+                                 "time. The line you're hearing "
                                  "always goes first.")
         self.cb_ahead.setChecked(s.prepare_ahead)
         self.cb_ahead.toggled.connect(self._ahead)
@@ -1767,29 +1723,6 @@ class SettingsView(QWidget):
         self.cfg.save()
         self.names_changed.emit(on)
 
-    def _expr(self, on: bool):
-        self.cfg.settings.expressive = on
-        self.cfg.save()
-        for cb in (self.cb_moodv, self.cb_vocal, self.cb_strength):
-            cb.setEnabled(on and self.cfg.settings.emotion)
-
-    def set_emotion(self, on: bool):
-        """Voice > Emotion (also the command palette's "Toggle emotion")."""
-        if self.cfg.settings.emotion != on:
-            self.cfg.settings.emotion = on
-            self.cfg.save()
-        self.cb_emotion.blockSignals(True)
-        self.cb_emotion.setCurrentIndex(0 if on else 1)
-        self.cb_emotion.blockSignals(False)
-        if hasattr(self, "sw_emotion"):
-            self.sw_emotion.blockSignals(True)
-            self.sw_emotion.setChecked(on)
-            self.sw_emotion.blockSignals(False)
-        self.cb_expr.setEnabled(on)
-        for cb in (self.cb_moodv, self.cb_vocal, self.cb_strength):
-            cb.setEnabled(on and self.cfg.settings.expressive)
-        self.emotion_changed.emit(on)
-
     def _value(self, name: str, value):
         setattr(self.cfg.settings, name, value)
         self.cfg.save()
@@ -1945,14 +1878,9 @@ class SettingsView(QWidget):
         return c
 
     def _switch_card(self) -> QFrame:
-        """Voice: the four everyday switches, a short name and a line under it."""
-        from .components import toggle_switch
-        self.sw_emotion = toggle_switch("", self.cfg.settings.emotion,
-                                        slot=lambda on: self.set_emotion(on))
+        """Voice: the everyday switches, a short name and a line under it."""
         rows = [("Prepare ahead", "Make the next lines and the main cast's voices while "
                  "you read", self.cb_ahead),
-                ("Emotion", "Whisper, happy, sad and the rest, from the line's wording",
-                 self.sw_emotion),
                 ("Read the narrator", "Lines without a speaker", self.cb_narr),
                 ("Speak names", "Say \u201cMila.\u201d before her line", self.cb_names)]
         c = QFrame()
@@ -1993,13 +1921,15 @@ class SettingsView(QWidget):
         # status of the test line)
         return c
 
-    def set_test_example(self, name: str, colour: str, mood: str):
+    def set_test_example(self, name: str, colour: str, effect: str = ""):
         """Who the test line is spoken as (the last speaker, in their colour)."""
         text = "Hear a test line with these settings"
         if name:
             text += f": <span style='color:{colour or theme.ACCENT}'>{name}</span>"
-            if mood:
-                text += f", {mood}"
+            sound = {"phone": "on the phone", "radio": "over the radio",
+                     "thought": "a thought"}.get(effect, "")
+            if sound:
+                text += f", {sound}"
         self.lbl_test.setText(text)
 
     def set_vs_status(self, text: str, role: str, detail: str, offline: bool):

@@ -1,4 +1,4 @@
-from app.corrections import MOOD_AFTER, SPEAKER_AFTER, Corrections
+from app.corrections import SPEAKER_AFTER, Corrections
 
 
 def C(info=None, t=100.0):
@@ -36,25 +36,6 @@ def test_the_narrator_is_never_aliased_and_noops_are_ignored():
     assert c.rules() == []
 
 
-def test_mood_needs_three_and_applies_to_that_speaker_only():
-    c = C()
-    for _ in range(MOOD_AFTER - 1):
-        assert c.record_mood("Yuki", "angry", "") is None
-    r = c.record_mood("Yuki", "angry", "")
-    assert r and c.mood_for("Yuki", "angry") == ""             # neutral is a valid choice
-    assert c.mood_for("Mila", "angry") is None
-    assert c.mood_for("Yuki", "sad") is None
-    assert c.mood_rules("Yuki") == {"angry": ""}
-
-
-def test_mood_fixes_that_change_nothing_or_have_no_guess_are_ignored():
-    c = C()
-    for _ in range(6):
-        assert c.record_mood("Yuki", "angry", "angry") is None
-        assert c.record_mood("Yuki", "", "sad") is None         # nothing was guessed
-    assert c.rules() == []
-
-
 def test_undo_removes_the_rule_and_it_is_never_learned_again():
     c = C()
     c.record_speaker("Mlia", "Mila"), c.record_speaker("Mlia", "Mila")
@@ -78,10 +59,7 @@ def test_state_lives_in_the_games_record_and_survives_a_reload():
 def test_describe():
     c = C()
     c.record_speaker("Mlia", "Mila"), c.record_speaker("Mlia", "Mila")
-    for _ in range(3):
-        c.record_mood("Yuki", "angry", "")
-    assert [c.describe(r) for r in c.rules()] == ["“Mlia” is Mila",
-                                                    "Yuki: “angry” lines are neutral"]
+    assert [c.describe(r) for r in c.rules()] == ["“Mlia” is Mila"]
     assert SPEAKER_AFTER == 2
 
 
@@ -143,23 +121,3 @@ def test_the_fixups_page_lists_learned_rules_with_undo(win, app, monkeypatch):
     win._unlearn(win._corrections().rules()[0]["id"])
     assert fx.learn_row.isHidden()
 
-
-def test_a_mood_set_by_hand_three_times_becomes_the_speakers_habit(win, monkeypatch):
-    from app import emotion
-    toasts = _quiet(win, monkeypatch)
-    texts = ["*moans softly* Oh.", "*moans* Please.", "*moans loudly* Yes.",
-             "*moans* Never again."]
-    detected = {emotion.parse(t).mood for t in texts}
-    assert len(detected) == 1 and detected != {""}, detected      # all read the same way
-    mood = detected.pop()
-    win.cfg.character(win.game, "Yuki")
-    for t in texts[:2]:
-        win._set_mood_fix("Yuki", t, "")                       # "neutral", by hand
-    assert not toasts[-1].startswith("Learned")
-    win._set_mood_fix("Yuki", texts[2], "")
-    assert toasts[-1].startswith("Learned") and "Yuki" in toasts[-1]
-    assert win._mood_fix("Yuki", texts[3]) == ""              # a line never corrected
-    assert win._mood_fix("Mila", texts[3]) is None            # another speaker: untouched
-    win._unlearn(win._corrections().rules("mood")[0]["id"])
-    assert win._mood_fix("Yuki", texts[3]) is None
-    assert mood

@@ -229,8 +229,9 @@ def test_recordings_are_checked_before_they_are_used(tmp_path):
     p = presets.new_preset("female", presets.by_id(presets.defaults())["f-roxy"])  # no take
     short = voice_refs.save_take(tmp_path, p, 1, _speech(2.0), "upload")
     assert not short["ok"] and "too short" in short["why"] and "use_take" not in p
-    long = voice_refs.save_take(tmp_path, p, 1, _speech(12.0), "upload")   # > 10 s
-    assert not long["ok"] and "too long" in long["why"]
+    long = voice_refs.save_take(tmp_path, p, 1, _speech(30.0), "upload")   # > 20 s: cut
+    assert long["ok"] and long["dur"] <= voice_refs.MAX_S and long["src_total"] > 30
+    voice_refs.remove_take(tmp_path, p, 1)
     loud = voice_refs.save_take(tmp_path, p, 1, _speech(8.0, amp=1.4), "upload")
     assert not loud["ok"] and "clipped" in loud["why"]
     assert presets.active_ref(p) is None                     # nothing usable: designed
@@ -372,13 +373,13 @@ def test_edit_copy_and_reset_script(win, app):
     assert "script" not in win._find_preset("f-anya")
 
 
-def test_previews_standard_sample_and_mood(win, monkeypatch):
+def test_previews_standard_and_sample(win, monkeypatch):
     said = []
     monkeypatch.setattr(win.queue, "say", lambda line: said.append(line))
     win._preset_preview_kind("f-nadia", "standard")
-    win._preset_preview_kind("f-nadia", "sample", "angry")
+    win._preset_preview_kind("f-nadia", "sample")
     assert said[0].text == STANDARD_LINE and said[1].text == SAMPLES["f-nadia"]
-    assert said[1].mood_hint == "angry" and said[0].design["speed"] == 1.0
+    assert said[0].design["speed"] == 1.0
     assert said[0].design["vibe"] == "f-nadia"
 
 
@@ -446,7 +447,7 @@ def test_add_and_remove_characters_from_the_main_cast(win, monkeypatch):
     from app import voice_prep
     started = []
     monkeypatch.setattr(win.prep, "start", lambda jobs, game: started.append(
-        [n for n, _d, m in jobs if not m]))
+        [n for n, _d in jobs]))
     monkeypatch.setattr(win.bank, "prewarm", lambda d: None)
     g = win.game
     win.cfg.character(g, "Ravena").update(gender="female")
@@ -475,7 +476,7 @@ def test_add_and_remove_characters_from_the_main_cast(win, monkeypatch):
     assert "Shopgirl" in win.cfg.characters(g)         # never deleted
 
 
-def test_old_cosyvoice_mood_clones_are_pruned(tmp_path):
+def test_old_mood_clones_are_pruned(tmp_path):
     cfg = Config(tmp_path / "s.json")
     vs = FakeVS()
     bank = VoiceBank(cfg, vs)
@@ -487,25 +488,13 @@ def test_old_cosyvoice_mood_clones_are_pruned(tmp_path):
     cfg.settings.vs_voice_bank[f"{key}#angry"] = {"id": "omni-angry"}
     cfg.settings.vs_voice_bank[f"{key}#angry-cv"] = {"id": "cosy-angry"}
     gone = bank.prune({key})
-    assert gone == ["cosy-angry"]                       # the CosyVoice take is deleted
-    assert f"{key}#angry" in cfg.settings.vs_voice_bank  # OmniVoice's mood is kept
-
-
-def test_main_cast_moods_are_made_by_omnivoice(tmp_path):
-    cfg = Config(tmp_path / "s.json")
-    vs = FakeVS()
-    bank = VoiceBank(cfg, vs)
-    d = voices.effective({"preset": "f-roxy", "main_cast": True},
-                         presets.by_id(cfg.settings.presets))
-    assert bank.ensure_variant(d, "angry")
-    assert vs.synths                                     # OmniVoice read the mood take
-    assert f"{voices.voice_key(d)}#angry" in cfg.settings.vs_voice_bank
+    assert sorted(gone) == ["cosy-angry", "omni-angry"]  # every mood take is deleted
+    assert list(cfg.settings.vs_voice_bank) == [key]     # the voice itself is kept
 
 
 def test_prepare_voice_makes_only_the_voice(win, monkeypatch):
     asked = []
     monkeypatch.setattr(win.bank, "prewarm", lambda d: asked.append("voice"))
-    monkeypatch.setattr(win.bank, "variant", lambda d, m: asked.append(m) or "")
     win._preset_prepare("f-celeste")
     assert asked == ["voice"]
 

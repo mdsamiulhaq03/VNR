@@ -13,6 +13,14 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxL
                                QSizePolicy, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from ..config import NARRATOR
+
+
+def name_key(name: str) -> tuple:
+    """Alphabetical order that ignores case and accents ("Áine" sorts with "Aine")."""
+    import unicodedata
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name or "")
+                    if not unicodedata.combining(c))
+    return plain.casefold(), name
 from . import theme
 from .components import (Avatar, ElidedLabel, EmptyState, IconLabel, SearchField, fade_in,
                          icon_button, label)
@@ -50,8 +58,8 @@ def character_menu(parent: QWidget, name: str, others: list[str], on_edit=None,
         a = m.addAction(theme.icon("star", "TEXT_2", active="ON_ACCENT"),
                         "Remove from Main" if in_main_cast else "Add to Main",
                         lambda: on_main_cast(name))
-        a.setToolTip("Main characters' voices (and the moods their lines use) are made "
-                     "ahead in quiet time, so their lines never wait")
+        a.setToolTip("Main characters' voices are made ahead in quiet time, so their "
+                     "lines never wait")
     # "Remove from <the group on screen>": Male/Female go to Unassigned ("Remove from
     # Main" is above). The character itself stays.
     if on_move and current_filter in ("male", "female") and group == current_filter:
@@ -72,7 +80,7 @@ def character_menu(parent: QWidget, name: str, others: list[str], on_edit=None,
                     lambda: on_rename(name))
     if name != NARRATOR and on_merge:
         sub = m.addMenu(theme.icon("merge", "TEXT_2", active="ON_ACCENT"), "Merge into")
-        targets = [o for o in others if o not in (name, NARRATOR)]
+        targets = sorted((o for o in others if o not in (name, NARRATOR)), key=name_key)
         if not targets:
             sub.setEnabled(False)
         for o in targets:
@@ -467,7 +475,7 @@ class StartSteps(QWidget):
 
 # --------------------------------------------------------------- transcript
 _SPEAKER, _COLOUR, _TIME = Qt.UserRole, Qt.UserRole + 1, Qt.UserRole + 2
-_MOOD, _HEADER = Qt.UserRole + 3, Qt.UserRole + 4
+_HEADER = Qt.UserRole + 4
 
 
 class _LineDelegate(QStyledItemDelegate):
@@ -573,22 +581,6 @@ class _LineDelegate(QStyledItemDelegate):
             p.setPen(QColor(theme.resolve(index.data(_COLOUR) or "") or theme.TEXT))
             nh = QFontMetrics(name).height()
             p.drawText(QRect(x, y, w, nh), Qt.AlignLeft | Qt.AlignVCenter, speaker)
-            mood = index.data(_MOOD)
-            if mood:                                  # the mood: a small pill after the name
-                small = QFont(name)
-                small.setPixelSize(theme.FS_XS)
-                small.setWeight(QFont.Medium)
-                fm = QFontMetrics(small)
-                nx = x + QFontMetrics(name).horizontalAdvance(speaker) + 8
-                pill = QRectF(nx, y + (nh - fm.height() - 2) / 2, fm.horizontalAdvance(mood)
-                              + 12, fm.height() + 2)
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(theme.ELEVATED))
-                p.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2)
-                p.setFont(small)
-                p.setPen(QColor(theme.TEXT_2))
-                p.drawText(pill, Qt.AlignCenter, mood)
-                p.setFont(name)
             if hover and index.data(_TIME):           # the time, on hover
                 p.setPen(QColor(theme.TEXT_3))
                 p.drawText(QRect(x, y, w, nh), Qt.AlignRight | Qt.AlignVCenter,
@@ -625,8 +617,7 @@ class _LineDelegate(QStyledItemDelegate):
 LINE_ACTIONS = [("replay", "rotate-ccw", "Hear it again"), ("copy", "copy", "Copy"),
                 ("bookmark", "sparkles", "Bookmark ⭐ (History → Quotes)"),
                 ("fix", "replace", "Fix pronunciation…"),
-                ("speaker", "users", "Wrong speaker…"),
-                ("mood", "smile", "Wrong mood…")]
+                ("speaker", "users", "Wrong speaker…")]
 
 
 def line_menu(parent: QWidget, global_pos, speaker: str, text: str, emit,
@@ -847,14 +838,6 @@ class Transcript(QListWidget):
         else:
             self.jump.show()
             self._place_jump()
-
-    def set_mood(self, speaker: str, text: str, mood: str):
-        """The player corrected a line's mood: show it on that line's rows."""
-        for i in range(self.count()):
-            it = self.item(i)
-            if tuple(it.data(_SPEAKER) or ()) == (speaker, text):
-                it.setData(_MOOD, mood)
-        self.viewport().update()
 
     def set_playing(self, speaker: str, text: str):
         key = (speaker, text)

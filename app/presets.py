@@ -37,7 +37,10 @@ from .ref_scripts import REF_SCRIPTS, SAMPLES, STANDARD_LINE  # noqa: F401 (re-e
 PRESETS_VERSION = 5
 
 # key, title, gender, tier, kind of voice, best for (roles)
+CREATED = "created"            # voices made from the user's own recordings (either gender)
 CATEGORIES: list[dict] = [
+    {"key": CREATED, "title": "Created Voices By VN", "gender": "any", "tier": "side",
+     "kind": "Voices you made from your own recordings", "best_for": []},
     {"key": "lead-f", "title": "Leading Ladies", "gender": "female", "tier": "main",
      "kind": "Main love interests, full emotional range",
      "best_for": ["heroine", "girlfriend", "lover", "love interest", "wife", "onee-san",
@@ -562,6 +565,8 @@ def fit_category(cat: str | None, gender: str) -> str:
     """A group for a voice of this gender: the group itself when it fits, else the same
     tier for the other gender (lead-f <-> lead-m), else the gender's default."""
     cat = LEGACY_CATEGORY.get(cat or "", cat or "")
+    if cat == CREATED:                         # holds both genders
+        return cat
     if gender not in ("female", "male"):
         return cat if cat in CATEGORY else default_category("female")
     if cat in CATEGORY:
@@ -658,7 +663,10 @@ def best_for(p: dict) -> list[str]:
 
 
 def sample_line(p: dict) -> str:
-    """The voice's character sample (its own line, else its vibe's, else its note)."""
+    """The voice's character sample (its own line, else its vibe's, else its note). A
+    voice made from a recording has no character line: it reads the standard one."""
+    if p.get("category") == CREATED and not VIBE_SAMPLES.get(p.get("vibe") or ""):
+        return STANDARD_LINE
     return (VIBE_SAMPLES.get(p.get("id") or "") or VIBE_SAMPLES.get(p.get("vibe") or "")
             or (p.get("note") or "This is my voice") + ".")
 
@@ -702,12 +710,18 @@ def active_ref(p: dict) -> dict | None:
     n = str(p.get("use_take") or "")
     t = takes.get(n) if n else None
     script = script_takes(p)
-    if t and t.get("ok") and t.get("file") and n.isdigit() and 1 <= int(n) <= len(script):
+    if t and t.get("ok") and t.get("file") and n.isdigit() and             (not script or 1 <= int(n) <= len(script)):     # (a recorded voice: no script)
         # The transcript is left to VoiceStudio (it transcribes the clip itself when
-        # none is sent): a take may stop after a few sentences (references are <= 10 s).
-        return {"file": "rec:" + t["file"], "text": "",
-                "source": f"Your {t.get('how') or 'recording'} (take {n})",
-                "hash": text_hash(t.get("audio_hash", ""), "auto")}
+        # none is sent): a take may stop after a few sentences (references are <= 20 s).
+        ref = {"file": "rec:" + t["file"], "text": "",
+               "source": f"Your {t.get('how') or 'recording'} (take {n})",
+               "hash": text_hash(t.get("audio_hash", ""), "auto")}
+        lang = str(p.get("language") or "")
+        if lang:                                    # the clone's language ("Auto" too)
+            ref["language"] = lang
+        if lang and lang.lower() != "auto":        # (a new language is a new clone)
+            ref["hash"] = text_hash(t.get("audio_hash", ""), "auto", lang)
+        return ref
     s = p.get("sample")
     if isinstance(s, dict) and s.get("file") and s.get("text"):
         return {"file": s["file"], "text": s["text"], "source": s.get("source", "Real voice"),

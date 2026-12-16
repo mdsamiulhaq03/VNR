@@ -1,7 +1,7 @@
 """Records one reference take from the default microphone (sounddevice, no extra deps).
 
 start() opens the input and collects audio on sounddevice's thread; stop() returns the
-take as WAV bytes. It stops by itself after MAX_S (a reference is one 5-15 s take).
+take as WAV bytes. It stops by itself after MAX_S (a reference is one take of up to 20 s).
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import numpy as np
 import soundfile as sf
 
 RATE = 24000
-MAX_S = 10.5
+MAX_S = 20.5
 
 
 class Recorder:

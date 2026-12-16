@@ -13,9 +13,9 @@ def _click(view, pos):
 
 def test_chips_and_toolbar(win, app):
     h = win.history
-    h.add("Mila", "Hi there.", "", "#F472B6")
-    h.add("Aida", "Hello.", "", "")
-    h.add("Mila", "Again.", "", "#F472B6")
+    h.add("Mila", "Hi there.", "#F472B6")
+    h.add("Aida", "Hello.", "")
+    h.add("Mila", "Again.", "#F472B6")
     win.tabs.setCurrentWidget(h)
     app.processEvents()
     assert set(h._chips) == {"", "Mila", "Aida"}

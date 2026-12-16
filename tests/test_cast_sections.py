@@ -9,7 +9,7 @@ def test_editor_sections_hold_the_right_controls(win):
     voice, sound, ident = (card.sections[k].body for k in ("voice", "sound", "identity"))
     for w in (card.voice_box, card.cb_accent, card.cb_age, card.cb_pitch_ov):
         assert voice.isAncestorOf(w)
-    for w in (card.cb_effect, card.cb_speed, card.cb_volume, card.cb_mute, card.cb_emotion):
+    for w in (card.cb_effect, card.cb_speed, card.cb_volume, card.cb_mute):
         assert sound.isAncestorOf(w)
     for w in (card.cb_role, card.bt_colour):
         assert ident.isAncestorOf(w)

@@ -9,9 +9,7 @@ and every line is then spoken with that clone, which keeps the voice identical.
 
 A preset's *vibe* picks the reference script (a clone copies the delivery of its reference,
 so a sultry script gives a sultry voice). A voice with a real recording (the user's own take,
-or a bundled sample) is cloned straight from that recording instead. Emotional *variants* (seductive, aroused, whisper,
-happy, sad, angry) are clones made from the same voice reading a script in that mood; they
-are made in the background the first time a line needs them.
+or a bundled sample) is cloned straight from that recording instead.
 """
 from __future__ import annotations
 
@@ -45,26 +43,6 @@ def _design_ref(take: str) -> str:
 
 VIBE_SCRIPTS: dict[str, tuple[str, float]] = {"": (REF_TEXT, 1.0)} | {
     pid: (_design_ref(takes[0]), 1.0) for pid, takes in REF_SCRIPTS.items()}
-
-# mood variant -> (script, reference speed)
-MOOD_SCRIPTS: dict[str, tuple[str, float]] = {
-    "seductive": ("Mmm… there you are. Come a little closer… I've been waiting for you all "
-                  "night, you know.", 0.9),
-    "aroused": ("Haah… mmh… don't stop… please, I… I can't think straight anymore… ahh…",
-                0.85),
-    "whisper": ("Shh… keep your voice down. Just stay right here with me… and listen.", 0.9),
-    "happy": ("Oh wow, this is amazing! I'm so happy you're here, you just made my whole "
-              "day!", 1.05),
-    "sad": ("I'm sorry… I really thought things would be different this time. I just… "
-            "miss you.", 0.9),
-    "angry": ("Are you serious right now?! I told you a hundred times. Don't you dare walk "
-              "away from me!", 1.05),
-}
-_BREATHY = ("whisper",)                    # moods whose reference may sound whispery
-# Key suffix per mood; bump one to remake that mood's clones (aroused2: no longer whispery).
-MOOD_KEYS = {m: m for m in MOOD_SCRIPTS} | {"aroused": "aroused2"}
-
-VARIANT_TRIES = 3
 
 MAX_TRIES = 5
 GOOD_TAKES = 3
@@ -185,8 +163,8 @@ class VoiceBank:
             threading.Thread(target=work, daemon=True).start()
 
     def forget(self, design: dict) -> None:
-        """Drop (and delete) the clone for a design and its mood variants, e.g. after a
-        re-roll."""
+        """Drop (and delete) the clone for a design (and any old "<key>#…" entries left
+        from mood voices), e.g. after a re-roll."""
         key = voices.voice_key(design)
         bank = self.cfg.settings.vs_voice_bank
         ids = []
@@ -202,100 +180,6 @@ class VoiceBank:
                 self.vs.delete_profile(pid)
         if ids:
             threading.Thread(target=work, daemon=True).start()
-
-    # ---- emotional variants ----
-    def variant(self, design: dict, mood: str) -> str:
-        """Clone id of this voice in that mood; '' if it isn't made yet (it's then made in
-        the background, so the line itself never waits for it)."""
-        if not self.enabled() or mood not in MOOD_SCRIPTS:
-            return ""
-        key = self._variant_key(design, mood)
-        e = self.cfg.settings.vs_voice_bank.get(key)
-        if e and e.get("id"):
-            return e["id"]
-        with self._guard:
-            if key in self._failed or key in self._building:
-                return ""
-            self._building.add(key)
-        threading.Thread(target=self._make_variant, args=(dict(design), mood, key),
-                         daemon=True).start()
-        return ""
-
-    @staticmethod
-    def _variant_key(design: dict, mood: str) -> str:
-        return f"{voices.voice_key(design)}#{MOOD_KEYS[mood]}"
-
-    def _make_variant(self, design: dict, mood: str, key: str) -> None:
-        try:
-            with self._background(voices.voice_key(design)):
-                ok = self._build_variant(design, mood, key)
-            if ok:
-                self.on_status(f"{design.get('label')}'s {mood} voice is ready")
-        finally:
-            with self._guard:
-                self._building.discard(key)
-
-    def _build_variant(self, design: dict, mood: str, key: str) -> str:
-        """Make and save one mood variant (blocks a few seconds). '' if it failed."""
-        with self._lock(key):
-            e = self.cfg.settings.vs_voice_bank.get(key)
-            if e and e.get("id"):
-                return e["id"]
-            base = self.get_profile(design)
-            if not base or not self.vs.available():
-                return ""
-            try:
-                pid = self._create_variant(design, mood, base)
-            except TTSError as e:
-                if not is_temporary(e):          # busy / offline: try again next time
-                    self._failed.add(key)
-                self.on_status(f"Couldn't make {design.get('label')}'s {mood} voice: {e}")
-                return ""
-            with self.cfg._lock:
-                self.cfg.settings.vs_voice_bank[key] = {
-                    "id": pid, "label": f"{design.get('label')} ({mood})"}
-                self.cfg.save()
-        self.on_ready(key)
-        return pid
-
-    def ensure_variant(self, design: dict, mood: str) -> str:
-        """The mood variant's id, made now if needed (blocks). '' if it can't be made."""
-        if not self.enabled() or mood not in MOOD_SCRIPTS:
-            return ""
-        return self._build_variant(dict(design), mood, self._variant_key(design, mood))
-
-    def _create_variant(self, design: dict, mood: str, base: str) -> str:
-        """The same voice in a mood: its own clone reads the mood script (so the timbre is
-        kept) and that take becomes the variant's reference."""
-        script, speed = MOOD_SCRIPTS[mood]
-        gender, age = design.get("gender", "unknown"), design.get("age", "")
-        slack = 60 if mood in ("happy", "angry") else 0
-        seed = int(design.get("seed") or 42)
-        best = None
-        for attempt in range(VARIANT_TRIES):
-            if mood == "whisper" and not design.get("ref"):
-                # (A real recording has no design to whisper with: its own clone reads
-                # the whisper script, which keeps it that woman's voice.)
-                # Clones ignore "whisper" (tested on OmniVoice), so the same design (same
-                # seed) is asked for a whisper instead: a real, unvoiced whisper.
-                wav = self.vs.synth(script, "default", speed, language="en", steps=REF_STEPS,
-                                    seed=seed + attempt * 7919,
-                                    instruct=voices.instruct({**design, "style": "whisper"}))
-            else:
-                wav = self.vs.synth(script, base, speed, language="en", steps=REF_STEPS,
-                                    seed=seed + attempt * 7919)
-            ok, why = audio_qa.reference_ok(wav, gender, age, slack)
-            if not ok and mood in _BREATHY and why.startswith("whispery"):
-                ok = True
-            if ok:
-                best = wav
-                break
-            audio_qa.dump_rejected(wav, f"{design.get('label')} {mood}", why)
-            self.on_status(f"{design.get('label')} ({mood}): trying again ({why})")
-        if best is None:
-            raise TTSError("every take came out whispery or squeaky")
-        return self.vs.create_clone_profile(
-            f"{PREFIX}{design.get('label')} ~{mood} [{voices.voice_key(design)}]", best, script)
 
     def refs_dir(self) -> Path:
         """Where the user's own recordings live (next to the settings file)."""
@@ -330,9 +214,10 @@ class VoiceBank:
             # A real recording: clone it as it is, with its transcript ("" for the
             # user's own takes: VoiceStudio transcribes the clip itself).
             wav = self.read_ref(ref)
+            lang = {"language": ref["language"]} if ref.get("language") else {}
             return self.vs.create_clone_profile(
                 f"{PREFIX}{design.get('label')} [{ref.get('source', 'recording')} "
-                f"#{ref.get('hash', '')}]", wav, ref.get("text", ""))
+                f"#{ref.get('hash', '')}]", wav, ref.get("text", ""), **lang)
         ins = voices.instruct(design)
         seed = int(design.get("seed") or 42)
         whisper = design.get("style") == "whisper"
@@ -369,15 +254,14 @@ class VoiceBank:
 
     def prune(self, used_keys: set[str]) -> list[str]:
         """Delete clones no character or preset uses any more (after deletes / merges).
-        A mood variant ("<key>#<mood>") lives as long as its voice. Never after settings
+        Old mood voices ("<key>#<mood>") always go. Never after settings
         had to be restored or started fresh this run: the cast may be incomplete, and a
         voice deleted from VoiceStudio can't come back."""
         if getattr(self.cfg, "untrusted", False):
             return []
         bank = self.cfg.settings.vs_voice_bank
-        current = set(MOOD_KEYS.values())
         orphans = [k for k in list(bank) if k.split("#")[0] not in used_keys
-                   or ("#" in k and k.split("#", 1)[1] not in current)]   # an old mood version
+                   or "#" in k]                     # a mood voice (moods were removed)
         ids = []
         for k in orphans:
             e = bank.pop(k)

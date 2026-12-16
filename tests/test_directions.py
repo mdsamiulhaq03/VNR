@@ -1,109 +1,74 @@
-"""Stage directions, moods and emotional voice variants."""
+"""Stage directions (never read aloud), and the cleanup after moods were removed."""
 import json
 import tempfile
 import threading
 import time
 from pathlib import Path
 
-from app import emotion, presets, voices
+from app import directions, presets, voices
 from app.config import Config
 from app.speech_queue import Line, SpeechQueue
 from app.tts.base import TTSEngine
-from app.voice_bank import MOOD_SCRIPTS, VoiceBank
-
-TAGS = {"[laughter]", "[sigh]", "[surprise-ah]", "[question-ah]", "[dissatisfaction-hnn]"}
+from app.voice_bank import VoiceBank
 
 
-def p(text, **kw):
-    kw.setdefault("tags", TAGS)
-    return emotion.parse(text, **kw)
+def c(text):
+    return directions.clean(text)
 
 
-# ------------------------------------------------------------------ parser
+# ------------------------------------------------------------------ cleaning
 def test_the_natasha_line():
-    d = p("*Seductively* And this might end up being very fun.")
-    assert d.spoken == "And this might end up being very fun…"
-    assert (d.mood, d.variant) == ("seductive", "seductive") and d.speed < 1
+    assert c("*Seductively* And this might end up being very fun.").spoken == \
+        "And this might end up being very fun."
 
 
 def test_ocr_lost_an_asterisk():
-    assert p("Seductively* And this might end up being very fun.").mood == "seductive"
-    assert "Seductively" not in p("Seductively* And this might be fun.").spoken
-    d = p("That was fun. *winks")
-    assert d.spoken == "That was fun…" and d.mood == "seductive"
+    assert "Seductively" not in c("Seductively* And this might be fun.").spoken
+    assert c("That was fun. *winks").spoken == "That was fun."
 
 
 def test_direction_only_line_says_nothing():
-    assert p("*walks over*").spoken == ""
-    assert p("*sighs*").spoken == ""                  # a lone tag isn't worth a request
+    assert c("*walks over*").spoken == ""
+    assert c("*sighs*").spoken == ""
+    assert c("*kisses you*").spoken == ""                # no sound is made up for it
 
 
-def test_tag_goes_where_the_direction_was():
-    d = p("Hi! *giggles* You're cute.")
-    assert d.spoken == "Hi! [laughter] You're cute." and d.mood == "laugh"
-    assert p("(sighs) Fine.").spoken == "[sigh] Fine."
-    assert p("Hi! *giggles* You're cute.", tags=None).spoken == "Hi! You're cute."
+def test_directions_leave_no_tag_or_sound():
+    assert c("Hi! *giggles* You're cute.").spoken == "Hi! You're cute."
+    assert c("(sighs) Fine.").spoken == "Fine."
+    assert c("*moans softly* Don't stop, please.").spoken == "Don't stop, please."
+    assert c("*takes off her pants* There.").spoken == "There."
 
 
 def test_parentheses_and_emphasis_are_kept():
-    assert p("I think (I think) so.").spoken == "I think (I think) so."
-    assert p("I *really* like you.").spoken == "I really like you."
+    assert c("I think (I think) so.").spoken == "I think (I think) so."
+    assert c("I *really* like you.").spoken == "I really like you."
 
 
 def test_fullwidth_asterisks():
-    d = p("＊blushes＊ Th-thanks…")
-    assert d.spoken == "Th-thanks…" and d.mood == "shy" and d.variant == ""
+    assert c("＊blushes＊ Th-thanks…").spoken == "Th-thanks…"
 
 
-def test_vocalized_actions():
-    d = p("*moans softly* Don't stop, please.")
-    assert d.spoken.startswith("Mmmh… Don't stop") and d.mood == "aroused"
-    assert d.variant == "aroused" and d.speed < 0.9
-    assert p("*kisses you*").spoken == "Mwah."
-    assert p("*moans loudly* Yes.").spoken == "Ahhn! Yes!"
-    d = p("*moans softly* Ok.", vocalize=False)
-    assert d.spoken == "Ok…" and d.mood == "aroused"
-    # "pants" the clothing isn't panting
-    assert p("*takes off her pants* There.").spoken == "There."
-
-
-def test_highest_priority_mood_wins():
-    d = p("*bites her lip and smiles seductively* Come here.")
-    assert d.mood == "seductive" and d.spoken == "Come here…"
-
-
-def test_dialogue_cues():
-    d = p("Hey there~ ♥")
-    assert d.mood == "seductive" and "~" not in d.spoken and "♥" not in d.spoken
-    assert p("Hey~").mood == "playful"
-    d = p("Ahn… nngh… there…")
-    assert d.mood == "aroused" and d.spoken.startswith("Ahn… nngh")
-    assert p("I-I didn't mean it…").mood == "shy"
-    d = p("(She's so beautiful…)")
-    assert d.spoken == "She's so beautiful…" and d.mood == "thought" and d.variant == ""
-    d = p("WHAT ARE YOU DOING?!")
-    assert d.spoken == "What are you doing?!" and d.mood == "angry"
-
-
-def test_common_adverbs():
-    for adv, mood in [("Teasingly", "seductive"), ("Playfully", "playful"),
-                      ("Lovingly", "tender"), ("Nervously", "shy"), ("Sadly", "sad"),
-                      ("Angrily", "angry"), ("Coldly", "cold"), ("Whispering", "whisper"),
-                      ("Breathlessly", "aroused"), ("Happily", "happy"),
-                      ("Sternly", "dominant"), ("Pleadingly", "begging")]:
-        assert p(f"*{adv}* Okay.").mood == mood, adv
-    assert p("*Angrily* Get out.").spoken == "Get out!"
-
-
-def test_acting_off_still_strips():
-    d = emotion.parse("*Seductively* Ok.", act=False)
-    assert d.spoken == "Ok." and d.variant == "" and d.speed == 1.0
+def test_dialogue_cues_are_removed_not_acted():
+    d = c("Hey there~ ♥")
+    assert d.spoken == "Hey there"
+    assert c("*Angrily* Get out.").spoken == "Get out."          # no "!" added
+    d = c("(She's so beautiful…)")
+    assert d.spoken == "She's so beautiful…" and d.thought
+    assert c("WHAT ARE YOU DOING?!").spoken == "What are you doing?!"
 
 
 def test_plain_lines_untouched():
     for s in ("Good morning to you.", "first line here", "The heater was on."):
-        d = p(s)
-        assert d.spoken == s and d.mood == "" and d.speed == 1.0
+        d = c(s)
+        assert d.spoken == s and not d.thought and d.directions == ()
+
+
+def test_sounds_in_the_dialogue_are_still_tagged():
+    tags = {"[laughter]", "[confirmation-en]"}
+    assert directions.add_tags("Ahaha, you're funny.", tags).startswith("[laughter] Ahaha")
+    assert directions.add_tags("Mm-hm.", tags) == "[confirmation-en]"
+    assert directions.add_tags("Ahaha.", None) == "Ahaha."
 
 
 # ------------------------------------------------------------ speech queue
@@ -130,26 +95,16 @@ class Player:
 
 
 class FakeBank:
-    def __init__(self, variants):
-        self.variants = variants
-        self.asked = []
-
     def cached(self, design):
         return "neutral"
 
     def enabled(self):
         return True
 
-    def variant(self, design, mood):
-        self.asked.append(mood)
-        return self.variants.get(mood, "")
 
-
-def _say(bank, text, **hooks):
+def _say(text):
     vs, pl = RecVS(), Player()
-    q = SpeechQueue(vs, None, pl, bank=bank)
-    for k, v in hooks.items():
-        setattr(q, k, v)
+    q = SpeechQueue(vs, None, pl, bank=FakeBank())
     design = voices.effective({"preset": "f-seoyeon"}, presets.by_id(presets.defaults()))
     q.say(Line("g", "Natasha", text, {}, "en", design))
     assert pl.ev.wait(3)
@@ -157,24 +112,14 @@ def _say(bank, text, **hooks):
     return vs.calls
 
 
-def test_queue_uses_the_mood_variant():
-    bank = FakeBank({"seductive": "sexy-clone"})
-    calls = _say(bank, "*Seductively* And this might end up being very fun.")
-    voice, text, speed = calls[0]
-    assert voice == "sexy-clone" and "Seductively" not in text and speed < 1
-    assert bank.asked == ["seductive"]
+def test_queue_reads_directed_lines_in_the_normal_voice():
+    voice, text, speed = _say("*Seductively* And this might end up being very fun.")[0]
+    assert voice == "neutral" and text == "And this might end up being very fun."
+    plain = _say("And this might end up being very fun.")[0]
+    assert speed == plain[2]                                  # the voice's own speed only
 
 
-def test_queue_falls_back_to_the_normal_clone():
-    bank = FakeBank({})                                      # variant not made yet
-    calls = _say(bank, "*Seductively* And this might end up being very fun.")
-    assert calls[0][0] == "neutral" and bank.asked == ["seductive"]
-    calls = _say(FakeBank({"seductive": "x"}), "*Seductively* Hi there you.",
-                 emotion_voices=lambda: False)
-    assert calls[0][0] == "neutral"
-
-
-# ---------------------------------------------------------------- variants
+# ---------------------------------------------------------------- old mood voices
 class BankVS:
     def __init__(self):
         self.made = []
@@ -182,18 +127,6 @@ class BankVS:
 
     def available(self):
         return True
-
-    def synth(self, text, voice, speed=1.0, **o):
-        import io
-
-        import numpy as np
-        import soundfile as sf
-        sr = 16000
-        t = np.arange(int(sr * 4)) / sr
-        x = 0.3 * np.sin(2 * np.pi * 210 * t).astype("float32")
-        b = io.BytesIO()
-        sf.write(b, x, sr, format="WAV")
-        return b.getvalue()
 
     def create_clone_profile(self, name, wav, ref_text, language="English"):
         self.made.append((name, ref_text))
@@ -204,38 +137,42 @@ class BankVS:
         return True
 
 
-def _bank():
-    c = Config(Path(tempfile.mkdtemp()) / "settings.json")
-    c.settings.save_vs_profiles = True
+def test_old_mood_voices_are_pruned_and_forgotten():
+    cfg = Config(Path(tempfile.mkdtemp()) / "settings.json")
     vs = BankVS()
-    ready = threading.Event()
-    return c, vs, VoiceBank(c, vs, on_ready=lambda k: "#" in k and ready.set()), ready
-
-
-def test_variant_is_made_in_the_background_from_the_same_voice():
-    c, vs, bank, ready = _bank()
-    design = voices.effective({"preset": "f-seoyeon"}, presets.by_id(c.settings.presets))
-    assert bank.variant(design, "seductive") == ""          # not yet: never blocks
-    assert ready.wait(5)
-    vid = bank.variant(design, "seductive")
-    assert vid and vid != bank.cached(design)
-    assert vs.made[0][1] == design["ref"]["text"]       # base clone: its bundled take
-    assert vs.made[1][1] == MOOD_SCRIPTS["seductive"][0]
-    assert bank.variant(design, "nope") == ""
-
-
-def test_variants_go_with_their_voice():
-    c, vs, bank, ready = _bank()
-    design = voices.effective({"preset": "f-seoyeon"}, presets.by_id(c.settings.presets))
-    bank.variant(design, "sad")
-    assert ready.wait(5)
+    bank = VoiceBank(cfg, vs)
+    design = voices.effective({"preset": "f-seoyeon"}, presets.by_id(cfg.settings.presets))
     key = voices.voice_key(design)
-    assert f"{key}#sad" in c.settings.vs_voice_bank
-    assert bank.prune(c.used_voice_keys()) == []           # still used: kept
+    cfg.settings.voices = {"G": {"Mia": {"gender": "female", "preset": "f-seoyeon",
+                                         "voice_override": ""}}}
+    cfg.settings.vs_voice_bank = {key: {"id": "base"}, f"{key}#sad": {"id": "sad"},
+                                  f"{key}#aroused2": {"id": "aroused"}}
+    assert sorted(bank.prune(cfg.used_voice_keys())) == ["aroused", "sad"]
+    assert list(cfg.settings.vs_voice_bank) == [key]            # the voice itself stays
+    cfg.settings.vs_voice_bank[f"{key}#happy"] = {"id": "happy"}
     bank.forget(design)
-    assert not any(k.startswith(key) for k in c.settings.vs_voice_bank)
-    c.settings.vs_voice_bank = {"old|1": {"id": "a"}, "old|1#sad": {"id": "b"}}
-    assert sorted(bank.prune(c.used_voice_keys())) == ["a", "b"]
+    time.sleep(0.1)
+    assert cfg.settings.vs_voice_bank == {} and {"base", "happy"} <= set(vs.deleted)
+
+
+def test_settings_drop_what_moods_kept():
+    d = Path(tempfile.mkdtemp())
+    (d / "settings.json").write_text(json.dumps({
+        "schema_version": 7, "emotion": False, "emotion_strength": "strong",
+        "games": {"G": {"emotion": True, "mood_fixes": {"abc": "sad"}, "inner_effect": True,
+                        "learn": {"rules": [{"id": "mood|Mia|angry|", "kind": "mood"},
+                                            {"id": "speaker|Mlia|Mia", "kind": "speaker"}],
+                                  "counts": {"mood|Mia|angry|": 3, "speaker|Mlia|Mia": 2},
+                                  "vetoed": ["mood|Bo|sad|happy"]}}},
+        "voices": {"G": {"Mia": {"gender": "female", "emotion": False}}},
+    }), encoding="utf-8")
+    cfg = Config(d / "settings.json")
+    g = cfg.settings.games["G"]
+    assert "emotion" not in g and "mood_fixes" not in g and g["inner_effect"] is True
+    assert [r["kind"] for r in g["learn"]["rules"]] == ["speaker"]
+    assert list(g["learn"]["counts"]) == ["speaker|Mlia|Mia"] and g["learn"]["vetoed"] == []
+    assert "emotion" not in cfg.characters("G")["Mia"]
+    assert not hasattr(cfg.settings, "emotion") and not hasattr(cfg.settings, "emotion_strength")
 
 
 # ---------------------------------------------------------------- migration
@@ -295,49 +232,7 @@ def test_auto_detected_areas_split_a_styled_name_line():
     assert areas_from_result(ShotResult(), (100, 100)) == (None, None)
 
 
-# ------------------------------------------------------------- no stray whispers
-def test_only_real_whispers_use_the_whisper_voice():
-    for line in ("*softly* Hi there.", "*blushes* Hi there.", "I-I… don't… know…",
-                 "(thinking about it…)", "*nervously* Okay.", "*quietly* Okay.",
-                 "*sleepily* Morning.", "*scared* What was that?", "*smiles softly* Hi."):
-        assert p(line).variant != "whisper", line
-    assert p("*softly* Hi there.").mood == "soft"
-    assert p("*smiles softly* Hi.").mood == "happy"
-    for line in ("*whispers* Come here.", "*whispering* Come here.",
-                 "*murmurs into your ear* Come here."):
-        assert p(line).variant == "whisper", line
-
-
-def test_one_ahh_is_not_a_moan():
-    assert p("Ahh! A bug!").mood != "aroused"
-    assert p("Oh god, I'm late.").mood != "aroused"
-    assert p("Ahn… nngh…").mood == "aroused"
-    assert p("Ahh… ohh… ahh…").mood == "aroused"
-
-
-def test_emotion_strength():
-    base = p("*Seductively* Hi there you.")
-    subtle = p("*Seductively* Hi there you.", strength="subtle")
-    strong = p("*Seductively* Hi there you.", strength="strong")
-    assert subtle.variant == "" and base.variant == strong.variant == "seductive"
-    assert abs((1 - subtle.speed) - (1 - base.speed) / 2) < 0.01
-    assert strong.speed < base.speed and strong.speed >= 0.7
-    assert p("*angrily* Out!", strength="strong").speed <= 1.3
-
-
-def test_aroused_variant_is_remade_and_old_one_pruned():
-    from app.voice_bank import MOOD_KEYS
-    assert MOOD_KEYS["aroused"] == "aroused2"
-    c, vs, bank, ready = _bank()
-    design = voices.effective({"preset": "f-seoyeon"}, presets.by_id(c.settings.presets))
-    key = voices.voice_key(design)
-    assert bank.ensure_variant(design, "aroused")             # made right away
-    assert f"{key}#aroused2" in c.settings.vs_voice_bank
-    c.settings.vs_voice_bank[f"{key}#aroused"] = {"id": "old-aroused"}
-    assert bank.prune(c.used_voice_keys()) == ["old-aroused"]
-    assert f"{key}#aroused2" in c.settings.vs_voice_bank
-
-
+# ------------------------------------------------------------- whisper presets
 def _hush() -> dict:
     """A user's whisper voice (the built-in set has none since v5)."""
     p = presets.new_preset("female", presets.by_id(presets.defaults())["f-hana"])
@@ -376,7 +271,7 @@ def test_characters_on_whisper_presets_get_moved_once():
     assert Config(d / "settings.json").characters("G")["Lewd"]["preset"] == "u-hush"
 
 
-# ---------------------------------------------------------------- UI extras
+# ---------------------------------------------------------------- UI
 def _qt():
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -384,42 +279,13 @@ def _qt():
     return QApplication.instance() or QApplication([])
 
 
-def test_history_shows_the_mood():
+def test_history_has_no_mood():
     app = _qt()
     from app.ui.history_view import HistoryView
     h = HistoryView()
     h.install_toolbar(type("H", (), {"add": lambda self, *a: None})())
-    h.add("Natasha", "*Seductively* Hi.", "seductive")
+    h.add("Natasha", "*Seductively* Hi.")
     h.add("Ryan", "Hello.")
-    lines = h.line_items()
-    from app.ui.dashboard import _MOOD
-    assert len(lines) == 2 and lines[0].data(_MOOD) == "seductive" and not lines[1].data(_MOOD)
-    assert h._text(0).endswith("(seductive)")
-    h._filter("seductive")
-    assert not h.isRowHidden(0) and h.isRowHidden(1)
+    assert len(h.line_items()) == 2 and h._text(0).endswith("Natasha: *Seductively* Hi.")
+    assert [r[1:] for r in h.rows()] == [("Natasha", "*Seductively* Hi."), ("Ryan", "Hello.")]
     assert app
-
-
-def test_cast_card_moods_button():
-    app = _qt()
-    from app.ui.characters_view import CharacterCard
-    ps = presets.by_id(presets.defaults())
-    rec = {"gender": "female", "preset": "f-seoyeon", "voice_override": "", "lines": 1}
-    card = CharacterCard("Natasha", rec, [("♀  Seo-yeon", "preset:f-seoyeon")])
-    card.update_rec(rec, voices.effective(rec, ps))
-    got = []
-    card.preview_moods.connect(got.append)
-    card.btn_moods.click()
-    assert got == ["Natasha"]
-    card.update_rec(dict(rec, voice_override="sapi:Zira"), {})
-    assert not card.btn_moods.isEnabled()
-    assert app
-
-
-def test_mood_demo_lines_cover_every_variant():
-    from app.ui.main_window import MainWindow
-    moods = [m for _p, m in MainWindow.MOOD_DEMO]
-    assert set(moods) - {"normal"} == set(MOOD_SCRIPTS)
-    for prefix, mood in MainWindow.MOOD_DEMO[1:]:
-        d = emotion.parse(prefix + MainWindow.MOOD_SAMPLE)
-        assert d.variant == mood, (prefix, d.variant)

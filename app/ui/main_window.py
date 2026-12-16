@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter,
                                QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from .. import applog, emotion, latency, perf, voices, winapi
+from .. import applog, latency, perf, voices, winapi
 from ..skip_gate import SkipGate
 from ..game_scripts import renpy_hook
 from ..game_scripts.renpy_script import Learned, Matcher
@@ -63,6 +63,8 @@ class Bridge(QObject):
     preview = Signal(object, list, object)   # captured image, line boxes, name image
     status = Signal(str)
     vs_started = Signal(str, bool)   # what starting VoiceStudio did, by hand?
+    vs_stuck = Signal()              # VoiceStudio asked for a restart
+    vs_restarted = Signal(str)       # what restarting it did (AutoStarter.maybe_restart)
     tags = Signal(list)              # VoiceStudio expression tags
     line_done = Signal()             # a line finished playing
     voices = Signal(list, list)      # VoiceStudio profiles, SAPI voices
@@ -70,7 +72,6 @@ class Bridge(QObject):
     voice_ready = Signal(str)        # voice key
     shot = Signal(object, object, str)   # screenshot image, ShotResult, error
     detected = Signal(object, object, str, str)   # name rect, text rect, name read, error
-    moods_ready = Signal(str)                     # character whose mood voices are ready
     latency = Signal(float)                       # seconds from text on screen to voice
     hook_line = Signal(str, str, str, object)     # speaker, text, line id, extra (game hook)
     hook_named = Signal(str, str, str, object)    # same, the name read from the screen (OCR)
@@ -184,6 +185,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self._ready_timer = QTimer(self, singleShot=True, interval=150,
                                    timeout=self._refresh_ready)
         self.bridge.voice_ready.connect(lambda _k: self._ready_timer.start())
+        self._awaiting_voices: dict[str, str] = {}   # voice key -> new recorded voice's id
+        self.bridge.voice_ready.connect(self._own_voice_ready)
         self.bridge.detected.connect(self._on_detected)
 
         self.player = Player()
@@ -200,6 +203,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.vs.model = s.vs_model.strip() or "tts-1"
         self.vs_starter = AutoStarter()
         self._vs_autostart_armed = True        # start VoiceStudio if it's off at launch
+        self.vs.on_stuck = self.bridge.vs_stuck.emit     # (the Bridge's emit: no cycle)
+        self.bridge.vs_stuck.connect(self._on_vs_stuck)
+        self.bridge.vs_restarted.connect(self._on_vs_restarted)
         self.sapi = SapiEngine()
         self.bank = VoiceBank(self.cfg, self.vs, on_status=self.bridge.status.emit,
                               on_ready=self.bridge.voice_ready.emit)
@@ -211,12 +217,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.queue = SpeechQueue(self.vs, self.sapi, self.player,
                                  speed_getter=lambda: self.cfg.settings.speed,
                                  on_status=self.bridge.status.emit, bank=self.bank)
-        self.queue.expressive = lambda: self.cfg.settings.expressive
-        self.queue.emotion_voices = lambda: self.cfg.settings.emotion_voices
-        self.queue.emotion_on = lambda line: self.cfg.emotion_on(line.game, line.speaker)
-        self.queue.vocalize = lambda: self.cfg.settings.vocalize
         self.queue.shape_text = lambda: self.cfg.settings.shape_prosody
-        self.queue.strength = lambda: self.cfg.settings.emotion_strength
         self.queue.quick_steps = self._quick_steps
         self.queue.on_done = lambda _line: self.bridge.line_done.emit()
         self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
@@ -225,9 +226,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.queue.on_timing = lambda uid, stage, ms: perf.timing(
             uid, stage, ms, queue=self.vs.queued, dropped=self.queue.dropped)
         self.bridge.line_done.connect(self._schedule_advance)
-        self._mood_demo: list = []                    # Cast → Moods: lines still to play
-        self.bridge.line_done.connect(self._next_mood)
-        self.bridge.moods_ready.connect(self._start_mood_demo)
         self._advance_token = 0
         self.ocr = OcrSource(self.bridge.lines.emit, on_status=self.bridge.status.emit,
                              on_preview=self.bridge.preview.emit,
@@ -293,9 +291,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self._build_chat_head()
         self._build_subtitles()
         self.settings_view.chat_head_changed.connect(self._apply_chat_head)
-        self.settings_view.emotion_changed.connect(self._emotion_changed)
         self.settings_view.ai_recast.connect(self._ai_recast_game)
-        self.chars.set_emotion_master(self.cfg.emotion_on(self.game))
         self.hotkeys = HotkeyManager(int(self.winId()))
         self._apply_hotkeys()
 
@@ -363,7 +359,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
 
         self.chars = CharactersView(s.cast_group)
         self.chars.status_of = self._voice_status
-        self.chars.moods_of = lambda n: list(self._mood_states(n).values())
         self.chars.set_sources(s.presets, [], [])
         self.chars.changed.connect(self._char_changed)
         self.chars.voice_chosen.connect(self._char_voice)
@@ -373,8 +368,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.chars.gender_changed.connect(self._char_gender)
         self.chars.reroll.connect(self._char_reroll)
         self.chars.preview.connect(self._preview)
-        self.chars.preview_moods.connect(self._preview_moods)
-        self.chars.preview_mood.connect(self._preview_mood)
         self.chars.recast_all.connect(self._ai_recast_game)
         self.chars.reassign_all.connect(self._reassign_all)
         self.chars.refresh.connect(self._refresh_voices)
@@ -426,6 +419,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.presets_view.used_filter_changed.connect(self._preset_used_filter)
         self.presets_view.set_used_mode(s.voices_used_filter)
         self.presets_view.add.connect(self._preset_add)
+        self.presets_view.add_from_recording.connect(self._preset_add_from_recording)
         self.presets_view.make_from_character.connect(self._voice_from_profile)
         self.presets_view.reset.connect(self._preset_reset)
         self.presets_view.favorite.connect(self._preset_favorite)
@@ -441,7 +435,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.presets_view.assign.connect(self._preset_assign)
         self.presets_view.hear_for.connect(self._preset_hear_for)
         self.presets_view.cast_needed.connect(self._cast_the_needed)
-        self.presets_view.mood_states_of = self._preset_mood_states
         self.presets_view.set_sort(s.preset_sort)
         self.chars.md.selected.connect(self._cast_selection_changed)
         self.presets_view.set_favorites(s.favorite_presets)
@@ -752,12 +745,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             if hasattr(self, "stage_bg"):
                 self.stage_bg.set_cover(cover)
 
-    def _correct_mood(self):
-        """The mood chip on the Read stage: the line's "Wrong mood…" menu."""
-        last = getattr(self, "_last_shown", None)
-        if last:
-            self._line_action("mood", last[5] or last[0], last[1])   # (a group's name)
-
     def _line_speaker(self) -> tuple[str, str]:
         """(the voice's name, the name shown) of the line on the stage ("" when none)."""
         last = getattr(self, "_last_shown", None)
@@ -1051,13 +1038,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         nm.setToolTip("For a game whose hook shows everyone as the narrator: read each "
                       "speaker's name from the name area on screen (blank = narrator)")
         nm.toggled.connect(lambda on: self._set_hook_name_ocr(self.game, on))
-        emo = m.addMenu(theme.icon("sparkles", "TEXT_2", active="ON_ACCENT"), "Emotion")
-        cur_e = info.get("emotion")
-        for key, text in ((None, "Use the setting (Settings > Voices)"),
-                          (True, "On for this game"), (False, "Off for this game")):
-            a = emo.addAction(text, lambda k=key: self._set_game_emotion(self.game, k))
-            a.setCheckable(True)
-            a.setChecked(cur_e is key)
         ie = m.addAction(theme.icon("sparkles", "TEXT_2", active="ON_ACCENT"),
                          "Inner thoughts: softer, with an echo")
         ie.setCheckable(True)
@@ -1089,30 +1069,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         m.addSeparator()
         m.addAction(theme.icon("trash-2", "DANGER", active="ON_ACCENT"), "Delete this game…", self._delete_game)
         m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
-
-    def _set_game_emotion(self, game: str, value):
-        """Per-game Emotion override (None = Settings decides). Next line on."""
-        g = self.cfg.settings.games.setdefault(game, {})
-        if value is None:
-            g.pop("emotion", None)
-        else:
-            g["emotion"] = bool(value)
-        self.cfg.save()
-        self._emotion_changed()
-
-    def _toggle_emotion(self):
-        """Command palette "Toggle emotion": flips what applies to this game."""
-        on = not self.cfg.emotion_on(self.game)
-        if "emotion" in (self.cfg.settings.games.get(self.game) or {}):
-            self._set_game_emotion(self.game, on)
-        else:
-            self.settings_view.set_emotion(on)          # emits emotion_changed
-
-    def _emotion_changed(self, _on=None):
-        on = self.cfg.emotion_on(self.game)
-        self.chars.set_emotion_master(on)
-        self._toast("Emotion on: moods change the voice" if on else
-                    "Emotion off: every line uses the neutral voice (from the next line)")
 
     # ------------------------------------------------------------ Read page
     def _build_read_page(self) -> QWidget:
@@ -1210,7 +1166,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(0)
         # The line being read: the name tag in the speaker's colour on the box's top
-        # edge, the mood as a chip, the line in reading type (~70 characters wide) and
+        # edge, a phone / radio sound as a chip, the line in reading type (~70 characters wide) and
         # a waveform cut into the line's sentences.
         now = QWidget()
         now.setObjectName("stageLayer")
@@ -1237,18 +1193,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         top.setSpacing(8)
         self.lbl_speaker = NameTag("Nobody yet")
         top.addWidget(self.lbl_speaker)
-        # The mood: a chip beside the name tag; a click corrects it ("Wrong mood…").
-        mood_keep = QWidget(card)                 # (mood_pill keeps the plain mood text)
-        mood_keep.hide()
-        self.mood_pill = label("", "pill", )
-        self.mood_pill.setParent(mood_keep)
-        self.mood_btn = QPushButton("")
-        self.mood_btn.setObjectName("moodChip")
-        self.mood_btn.setCursor(Qt.PointingHandCursor)
-        self.mood_btn.setToolTip("The mood this line is read in: click to correct it")
-        self.mood_btn.clicked.connect(self._correct_mood)
-        self.mood_btn.hide()
-        top.addWidget(self.mood_btn)
+        # A phone / radio / thought sound: a chip beside the name tag.
+        self.effect_pill = label("", "pill")
+        self.effect_pill.setToolTip("How this line sounds (from the speaker's name tag)")
+        self.effect_pill.hide()
+        top.addWidget(self.effect_pill)
         # Shown while the player skips: lines are logged, not read aloud.
         self.skip_pill = label("Skipping…", "pill")
         self.skip_pill.setProperty("tone", "warn")
@@ -2584,8 +2533,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             self._apply_ocr_options()            # this game's learned text colour
         if hasattr(self, "shots"):
             self.shots.refresh_game()
-        if hasattr(self, "chars"):
-            self.chars.set_emotion_master(self.cfg.emotion_on(game))   # per-game override
         if hasattr(self, "presets_view") and switched:
             self._reload_presets()               # this game's voices and their names here
         self._reload_characters()
@@ -2890,9 +2837,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self._reload_cast()
         self._update_stats()
 
-    def _log_line(self, name: str, text: str, mood: str, colour: str, batch: bool):
+    def _log_line(self, name: str, text: str, colour: str, batch: bool):
         """Transcript and History rows: added at once, or in batches while skipping."""
-        self._pending_rows.append((name, text, mood, colour))
+        self._pending_rows.append((name, text, colour))
         if batch:
             if not self._rows_timer.isActive():
                 self._rows_timer.start()
@@ -2904,8 +2851,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         rows, self._pending_rows = self._pending_rows, []
         if not rows:
             return
-        for name, text, mood, colour in rows:
-            self.history.add(name, text, mood, colour)
+        for name, text, colour in rows:
+            self.history.add(name, text, colour)
             self.transcript.add(name, text, colour)
         self._transcript_speakers()
 
@@ -2966,12 +2913,12 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         chars = self.cfg.met_characters(self.game)
         self.cast.set_characters(chars, {n: self._voice_label(n) for n in chars})
 
-    def _show_line(self, name: str, text: str, rec: dict, design: dict, mood_hint: str = "",
+    def _show_line(self, name: str, text: str, rec: dict, design: dict, effect: str = "",
                    label: str = ""):
         """label: the name to show when it isn't the voice's (a group, "Everybody",
         read in the narrator's voice)."""
         first = getattr(self, "_last_shown", None) is None
-        self._last_shown = (name, text, rec, design, mood_hint, label)
+        self._last_shown = (name, text, rec, design, effect, label)
         if first:
             self._update_start_steps()             # the steps make way for the line
         g = rec.get("gender", "unknown")
@@ -2984,7 +2931,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
                                    image=str(face_) if face_ else None)
         if name != NARRATOR and hasattr(self, "settings_view"):
             self._test_speaker = name                 # Settings > Voice: the test line
-            self.settings_view.set_test_example(name, ring, mood_hint)
+            self.settings_view.set_test_example(name, ring, effect)
         self._sync_busy(full=False)
         self.av.set_name(name, ring=ring)
         from .characters_view import portrait_file
@@ -3014,16 +2961,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         caption = voice_name or ""
         if label:                                  # a group: said in the narrator's voice
             caption = "Group · narrator's voice" + (f" ({caption})" if caption else "")
-        if not ov and design:
-            try:
-                from .characters_view import CARD_MOODS
-                vb = self.cfg.settings.vs_voice_bank
-                made = sum(1 for m in CARD_MOODS
-                           if (vb.get(self.bank._variant_key(design, m)) or {}).get("id"))
-                if made:
-                    caption += f" · {made} mood{'s' if made != 1 else ''} ready"
-            except Exception:
-                pass
         detail = ""
         if name != NARRATOR and not label:
             n_lines = int(rec.get("lines", 0) or 0)
@@ -3046,24 +2983,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
                                   f' · {_h.escape(prev[1])}')
         self.line_actions.show()
         self._sync_line_chips()
-        mood, sure, why = "", 0, ""
-        # The mood is shown only when it is acted out: Emotion off (Settings, this game or
-        # this character) means the neutral voice, and no mood label either.
-        if self.cfg.settings.expressive and self.cfg.emotion_on(self.game, name):
-            d = emotion.parse(text, strength=self.cfg.settings.emotion_strength,
-                              hint=mood_hint)
-            mood, sure, why = d.mood, d.sure, d.why
-        effect = emotion.split_hint(mood_hint)[1] or rec.get("effect", "")
-        pill = ", ".join(x for x in (mood, {"phone": "on the phone", "radio": "over the radio"}
-                                     .get(effect, "")) if x)
-        self.mood_pill.setText(pill)
-        self.mood_pill.setVisible(bool(pill))
-        # the chip: the mood and how sure it is ("calm 82%"), and what it was read from
-        self.mood_btn.setText(pill + (f"  {sure}%" if mood and sure else ""))
-        self.mood_btn.setToolTip((f"Read as {mood} ({sure}% sure) from {why}. " if mood and why
-                                  else "The mood this line is read in. ")
-                                 + "Click to correct it")
-        self.mood_btn.setVisible(bool(pill))
+        effect = effect or rec.get("effect", "")
+        pill = {"phone": "on the phone", "radio": "over the radio",
+                "thought": "thought"}.get(effect, "")
+        self.effect_pill.setText(pill)
+        self.effect_pill.setVisible(bool(pill))
         # The line, split into the sentences the highlight steps through.
         self._shown_text = text
         self._shown_parts = split_sentences(text) or [text]
@@ -3086,7 +3010,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             import html as _h
             html_text = _h.escape(getattr(self, "_shown_text", "") or "")
         # isHidden: the pill's own state (isVisible is False whenever another page is shown)
-        mp.set_line(html_text, self.mood_pill.text() if not self.mood_pill.isHidden() else "")
+        mp.set_line(html_text, self.effect_pill.text() if not self.effect_pill.isHidden() else "")
         mp.set_progress(self.progress.value() if progress is None else progress)
 
     def _update_now_playing(self):
@@ -3130,12 +3054,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             self.lbl_text.setText(html)
             self._float_line(html)
 
-
-    # ---- Cast → Moods: the same line in every mood ----
-    MOOD_DEMO = [("", "normal"), ("*Seductively* ", "seductive"), ("*moans softly* ", "aroused"),
-                 ("*whispers* ", "whisper"), ("*smiles* ", "happy"), ("*sadly* ", "sad"),
-                 ("*angrily* ", "angry")]
-    MOOD_SAMPLE = "I've been waiting for you all night."
 
     def stats_text(self) -> tuple[str, str]:
         """(short text, tooltip) for the status bar: "OCR 94% · 1.0 s · 2 waiting"."""
@@ -3260,7 +3178,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.btn_pause.setAccessibleName(tip.split("   ")[0])
 
     def _stop_voice(self):
-        self._mood_demo.clear()
         self.queue.stop()                    # audio, waiting requests and guesses
         self._ahead_token += 1
         if hasattr(self, "skip"):
@@ -3469,6 +3386,44 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         if manual:
             self._check_health()
 
+    def _on_vs_stuck(self):
+        """VoiceStudio says an earlier job is stuck and it needs a restart: restart it
+        (from a worker: closing and starting it takes seconds)."""
+        if getattr(self, "_vs_restart_busy", False):
+            return
+        self._vs_restart_busy = True
+        s = self.cfg.settings
+        url, exe, enabled = s.voicestudio_url, s.vs_exe, s.vs_autostart
+        stuck_for, hard = self.vs.stuck_for(), self.vs.stuck_hard
+
+        def work():
+            try:
+                res = self.vs_starter.maybe_restart(url, exe, enabled, stuck_for, hard)
+            except Exception as e:                    # never lose the busy flag
+                applog.error("voice", f"couldn't restart VoiceStudio: {e}")
+                res = "failed"
+            try:
+                self.bridge.vs_restarted.emit(res)
+            except RuntimeError:                      # the window closed meanwhile
+                pass
+        threading.Thread(target=work, name="vs-restart", daemon=True).start()
+
+    def _on_vs_restarted(self, res: str):
+        self._vs_restart_busy = False
+        if res != "wait":
+            applog.log("voice", f"VoiceStudio stuck: restart -> {res}")
+        if res == "restarted":
+            self.vs.stuck_since, self.vs.stuck_hard = 0.0, False
+            self.vs.mark_offline()
+            self._toast("VoiceStudio got stuck, so VN Reader restarted it")
+            self._health_timer.setInterval(1000)
+            self._update_vs_light()
+        elif res in ("off", "not-local", "not-found", "failed") and \
+                not getattr(self, "_vs_stuck_told", False):
+            self._vs_stuck_told = True                # once per session is enough
+            self._toast("VoiceStudio is stuck on an earlier job. Restart it (in "
+                        "VoiceStudio: Settings → Logs → Restart backend).", theme.WARN)
+
     def _update_vs_light(self):
         """The VoiceStudio status light: ready, making a voice, starting or offline."""
         if not hasattr(self, "st_vs"):
@@ -3572,8 +3527,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             self.fixups.add_rule_for(odd[0] if odd else "")
         elif action == "speaker":
             self._wrong_speaker(speaker, text)
-        elif action == "mood":
-            self._wrong_mood(speaker, text)
         elif action == "group":
             self._toggle_group(speaker)
         elif action.startswith("gender:"):
@@ -3592,40 +3545,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self._toast(f"“{speaker}” is one character now: their own voice from the next line"
                     if real else f"“{speaker}” is a group again: the narrator reads it",
                     action=("Undo", lambda: self._toggle_group(speaker)))
-
-    def _wrong_mood(self, speaker: str, text: str, at=None):
-        """Pick this line's mood by hand: kept for the line (this game), replayed now."""
-        from PySide6.QtGui import QCursor
-        m = QMenu(self)
-        cur = self._mood_fix(speaker, text)
-        names = [x.name for x in emotion.MOODS]
-        for key, title in [("", "Neutral (no mood)")] + [(n, n.capitalize()) for n in names]:
-            a = m.addAction(title, lambda k=key: self._set_mood_fix(speaker, text, k))
-            a.setCheckable(True)
-            a.setChecked(cur == key)
-        if cur is not None:
-            m.addSeparator()
-            m.addAction("Back to automatic",
-                        lambda: self._set_mood_fix(speaker, text, None))
-        m.exec(at or QCursor.pos())
-
-    def _set_mood_fix(self, speaker: str, text: str, mood: str | None, replay: bool = True):
-        fixes = self.cfg.game_info(self.game).setdefault("mood_fixes", {})
-        voice = NARRATOR if self.cfg.is_group(self.game, speaker) else speaker
-        key = self._mood_key(voice, text)            # a group's line: the narrator's
-        old = fixes.get(key)
-        if mood is None:
-            fixes.pop(key, None)
-        else:
-            fixes[key] = mood
-        self.cfg.save()
-        shown = (mood or "neutral") if mood is not None else ""
-        self.transcript.set_mood(speaker, text, shown)
-        if replay:
-            self._speak(speaker, text)
-        learned = self._learn_mood(voice, text, mood) if replay and mood is not None else ""
-        self._toast(learned or f"Mood for this line: {shown or 'automatic'}",
-                    action=("Undo", lambda: self._set_mood_fix(speaker, text, old, False)))
 
     def _unbookmark(self, mark: dict):
         marks = self.cfg.settings.bookmarks
@@ -3695,7 +3614,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         from .command_palette import Command
         out = []
         reading = self.ocr.running
-        emo = self.cfg.emotion_on(self.game)
         hk = self.cfg.settings.hotkeys           # (every action shows its own key)
         acts = [
             ("Stop reading" if reading else "Start reading", self._toggle_ocr, "circle-play",
@@ -3707,8 +3625,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
              ""),
             ("Auto-advance on / off", self._toggle_auto, "chevrons-right",
              hk.get("advance", ""), "hands-free"),
-            ("Turn emotion off" if emo else "Turn emotion on", self._toggle_emotion,
-             "sparkles", "", "toggle emotion mood neutral"),
             ("Re-assign voices", lambda: self._reassign_all(), "dices", "",
              "reassign cast voices"),
             ("Add fix-up", self._add_fixup, "replace", "", "rule pronunciation word"),
@@ -3912,8 +3828,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
             f"Requests dropped unsent: {self.queue.dropped}  ·  waiting now: "
             f"{self.vs.queued}  ·  guesses in flight: {self.queue.prefetching}",
             f"Window stalls over 250 ms: {c['stalls']}",
-            f"Emotion: {'on' if self.cfg.emotion_on(self.game) else 'off'}  ·  mood "
-            f"detections this run: {emotion.runs}",
             f"Audio cache: {self.queue._cache_bytes / 1e6:.1f} MB in "
             f"{len(self.queue._cache)} clips",
         ]
@@ -3934,7 +3848,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
                 "Text source": self._text_source() if self.game else "-",
                 "Voice quality": f"{s.vs_quality}, quick start {'on' if s.quick_start else 'off'}",
                 "Prepare ahead": "on" if s.prepare_ahead else "off",
-                "Emotion": "on" if s.emotion else "off",
                 "Audio cache budget": f"{s.audio_cache_mb} MB",
                 "Theme": s.theme,
             },

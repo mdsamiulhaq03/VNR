@@ -1,5 +1,5 @@
-"""Quiet time: the whole next lines made ahead, and the main cast's voices (and the
-moods they use) made before they're needed, without ever holding up the line being read."""
+"""Quiet time: the whole next lines made ahead, and the main cast's voices made before
+they're needed, without ever holding up the line being read."""
 import threading
 import time
 
@@ -293,7 +293,7 @@ def _cast_script():
     rows += ['    m "Hello there, how are you today."'] * 15
     rows += ['    mt "*whispers* I wonder what he wants."'] * 4       # folds into Mila
     rows += ['    m "*Seductively* Come closer."'] * 3
-    rows += ['    m "*sadly* I miss you."'] * 2                        # under MIN_MOOD
+    rows += ['    m "*sadly* I miss you."'] * 2
     rows += ['    b "Yo."'] * 5                                        # too few lines
     rows += ['    p "I am the player."'] * 30                          # name set in-game
     rows += ['    "The rain kept falling."'] * 21
@@ -309,10 +309,6 @@ def _tag(name):
 def test_plan_keeps_the_main_cast_most_lines_first():
     found = voice_prep.plan(_cast_script(), _tag, read_narrator=True)
     assert [(p.name, p.lines) for p in found] == [("Mila", 24), (NARRATOR, 21)]
-    mila = found[0]
-    assert mila.moods[:2] == ["whisper", "seductive"] or set(mila.moods) >= {"whisper",
-                                                                              "seductive"}
-    assert "sad" not in mila.moods
 
 
 def test_plan_skips_narrator_when_it_is_off():
@@ -332,9 +328,6 @@ class FakeBank:
     def cached(self, design):
         return "id" if ("base", design["label"]) in self.made else ""
 
-    def _variant_key(self, design, mood):
-        return f"{design['label']}#{mood}"
-
     def _background(self, key=""):
         import contextlib
         return contextlib.nullcontext()
@@ -343,21 +336,16 @@ class FakeBank:
         self.made.append(("base", design["label"]))
         return "id"
 
-    def ensure_variant(self, design, mood):
-        self.made.append((mood, design["label"]))
-        return "id"
 
-
-def test_prep_makes_voices_then_moods_and_skips_ready_ones():
+def test_prep_makes_voices_and_skips_ready_ones():
     bank = FakeBank()
     bank.made.append(("base", "Bob"))                   # already made
     prep = voice_prep.VoicePrep(bank)
     d = lambda n: {"label": n, "seed": 1}               # noqa: E731
-    prep.start([("Mila", d("Mila"), ""), ("Bob", d("Bob"), ""),
-                ("Mila", d("Mila"), "whisper")])
+    prep.start([("Mila", d("Mila")), ("Bob", d("Bob")), ("Ann", d("Ann"))])
     assert _wait(lambda: len(bank.made) == 3)
     time.sleep(0.1)
-    assert bank.made == [("base", "Bob"), ("base", "Mila"), ("whisper", "Mila")]
+    assert bank.made == [("base", "Bob"), ("base", "Mila"), ("base", "Ann")]
 
 
 def test_prep_stop_ends_the_run():
@@ -369,7 +357,7 @@ def test_prep_stop_ends_the_run():
         return slow(design)
     bank.get_profile = get
     prep = voice_prep.VoicePrep(bank)
-    prep.start([(n, {"label": n}, "") for n in ("A", "B", "C", "D")])
+    prep.start([(n, {"label": n}) for n in ("A", "B", "C", "D")])
     time.sleep(0.05)
     prep.stop()
     time.sleep(0.6)

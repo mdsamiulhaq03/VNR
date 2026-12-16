@@ -1,26 +1,10 @@
-"""The board features that needed something behind them: mood sureness, a new take of a
+"""The board features that needed something behind them: a new take of a
 line, a voice's own volume, Undo on the Voices page, Cast a character, Up next's
 questions, the daily goal and the region picker's live check."""
 from PySide6.QtCore import QPoint, Qt
 
-from app import emotion, voices
+from app import voices
 from app.speech_queue import Line, SpeechQueue, _voice_volume
-
-
-# ---- mood: how sure, and from what
-def test_mood_says_how_sure_it_is_and_why():
-    d = emotion.parse("*smiles* Hi there.")
-    assert d.mood == "happy" and d.sure == 95 and "smiles" in d.why
-    assert emotion.parse("Hello~").sure == 60
-    assert emotion.parse("x", hint="!sad").sure == 100
-    plain = emotion.parse("Just a line.")
-    assert plain.mood == "" and plain.sure == 0
-
-
-def test_mood_chip_shows_the_percent(win):
-    win._show_and_speak("Mila", "*smiles* Hello there.")
-    assert "95%" in win.mood_btn.text()
-    assert "stage direction" in win.mood_btn.toolTip()
 
 
 # ---- a new take of the line

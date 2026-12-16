@@ -454,7 +454,7 @@ class GamesMixin:
                     f"The last line read in {game} ({when}):\n\n{who}: {r['text']}{where}")
 
     def _rehearse_cast(self, game: str):
-        """Make every character's voice (and the moods the script uses) now, before a long
+        """Make every character's voice now, before a long
         session, instead of in quiet time while reading. Returns how many were queued."""
         from ... import voice_prep
         if not self.bank.enabled() or not getattr(self, "_vs_ok", False):
@@ -485,7 +485,7 @@ class GamesMixin:
             return
         name, ok = QInputDialog.getItem(
             self, "Copy settings", f"Copy the reading settings of which game into {game}?\n"
-            "(text source, lines heard before, emotion, inner thoughts; most alike first)",
+            "(text source, lines heard before, inner thoughts; most alike first)",
             [n for n, _s in kin], 0, False)
         if not ok:
             return
