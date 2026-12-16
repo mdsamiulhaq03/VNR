@@ -520,6 +520,8 @@ def build_qss() -> str:
     dis = mix(TEXT_3, CARD, 0.45)
     field_bg = CARD if light else BG_2        # fields: a quiet well, ringed (canvas)
     acc_rgb = ", ".join(str(v) for v in _rgb(ACCENT))
+    panel_rgb = ", ".join(str(v) for v in _rgb(PANEL))
+    bg_rgb = ", ".join(str(v) for v in _rgb(BG))
     return f"""
 * {{ font-family: "{SANS}"; font-size: {FS_SM}px; color: {TEXT}; outline: none; }}
 QMainWindow, QDialog {{ background: {BG}; }}
@@ -976,11 +978,65 @@ QFrame#needCard {{ background: {WARN_SOFT}; border: 1px solid rgba(245, 158, 11,
     border-radius: 12px; }}
 QFrame#needCard QLabel {{ background: transparent; }}
 QPushButton#quiet[tone="danger"]:hover {{ color: {DANGER_TEXT}; background: {DANGER_SOFT}; }}
-/* ---- Games (canvas "Cover shelf + bento") ---- */
-QScrollArea#shelf, QScrollArea#shelf > QWidget > QWidget {{ background: {BG}; border: none; }}
-QPushButton#addTile {{ background: transparent; border: 1.5px dashed {BORDER_HOVER};
-    border-radius: 12px; color: {TEXT_2}; font-weight: 500; min-height: 104px; max-height: 108px; }}
-QPushButton#addTile:hover {{ border-color: {ACCENT}; color: {ACCENT_TEXT}; }}
+/* ---- Games: library (canvas "L2 Jump back in + grid") ---- */
+QLabel#libTitle {{ font-family: "{HEAD}"; font-size: 24px; font-weight: 700; color: {TEXT}; }}
+QLabel#libSection {{ font-family: "{HEAD}"; font-size: 16px; font-weight: 600; color: {TEXT};
+    background: transparent; }}
+QPushButton#chipFilter {{ background: transparent; border: 1px solid {BORDER_HOVER};
+    border-radius: 15px; padding: 0 12px; min-height: 30px; max-height: 30px;
+    color: {TEXT_SOFT}; font-size: {FS_XS}px; }}
+QPushButton#chipFilter:hover {{ border-color: {BORDER_STRONG}; color: {TEXT}; }}
+QPushButton#chipFilter:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT}; color: {TEXT};
+    font-weight: 600; }}
+QFrame#vline {{ background: {BORDER}; border: none; }}
+/* ---- Games: a game's page (canvas "P5 Cinematic glass") ---- */
+QScrollArea#glassScroll, QScrollArea#glassScroll > QWidget > QWidget {{ background: transparent;
+    border: none; }}
+QWidget#profileBody {{ background: transparent; }}
+QLabel#profileTitle {{ font-family: "{HEAD}"; font-size: 46px; font-weight: 800; color: {TEXT};
+    background: transparent; }}
+QLabel#profileMeta {{ font-size: 13.5px; color: {TEXT_SOFT}; background: transparent; }}
+QLabel#heroBadge {{ background: rgba({bg_rgb}, 0.72); color: {TEXT_SOFT}; border-radius: 11px;
+    padding: 2px 9px; font-size: 11px; font-weight: 600; }}
+QLabel#heroBadge[tone="now"] {{ color: {OK_TEXT}; }}
+QLabel#heroBadge[tone="missing"] {{ color: {DANGER_TEXT}; }}
+QLabel#heroBadge[tone="updated"] {{ color: {WARN_TEXT}; }}
+QLabel#heroBadge[tone="new"] {{ color: {ACCENT_TEXT}; }}
+QFrame#glassCard {{ background: rgba({panel_rgb}, 0.82); border: 1px solid {BORDER};
+    border-radius: 14px; }}
+QFrame#glassCard QLabel {{ background: transparent; }}
+QFrame#glassCard QLabel#statValue {{ font-size: 20px; }}
+QFrame#glassCard QLabel#statLabel {{ font-size: 10.5px; }}
+QLabel#tileValue {{ font-family: "{HEAD}"; font-size: 20px; font-weight: 700; color: {TEXT}; }}
+QPushButton#glassTab {{ background: rgba({bg_rgb}, 0.45); border: 1px solid transparent;
+    border-radius: 17px; padding: 0 15px; min-height: 34px; max-height: 34px;
+    color: {TEXT_SOFT}; font-size: {FS_SM}px; }}
+QPushButton#glassTab:hover {{ background: rgba({bg_rgb}, 0.7); color: {TEXT}; }}
+QPushButton#glassTab:checked {{ background: rgba({panel_rgb}, 0.92); border-color: {BORDER_HOVER};
+    color: {TEXT}; font-weight: 600; }}
+QPushButton#glassBtn {{ background: rgba({bg_rgb}, 0.55); border: 1px solid {BORDER_HOVER};
+    border-radius: 11px; min-height: 38px; padding: 0 14px; color: {TEXT}; }}
+QPushButton#glassBtn:hover {{ background: rgba({panel_rgb}, 0.9); border-color: {BORDER_STRONG}; }}
+QPushButton#glassIcon {{ background: rgba({bg_rgb}, 0.55); border: 1px solid {BORDER_HOVER};
+    border-radius: 10px; min-width: 34px; min-height: 34px; padding: 0; }}
+QPushButton#glassIcon:hover {{ background: rgba({panel_rgb}, 0.9); }}
+QPushButton#primaryBig {{ background: {ACCENT}; color: {ON_ACCENT}; border: none; border-radius: 11px;
+    min-height: 40px; padding: 0 20px; font-weight: 700; font-size: 13.5px; }}
+QPushButton#primaryBig:hover {{ background: {ACCENT_HOVER}; }}
+QPushButton#star {{ background: transparent; border: none; border-radius: 8px; padding: 0; }}
+QPushButton#star:hover {{ background: {HOVER}; }}
+QFrame#mileEarned {{ background: {ACCENT_SOFT}; border: 1px solid rgba({acc_rgb}, 0.55);
+    border-radius: 14px; }}
+QFrame#mileLocked {{ background: rgba({panel_rgb}, 0.82); border: 1px dashed {BORDER_HOVER};
+    border-radius: 14px; }}
+QFrame#mileEarned QLabel, QFrame#mileLocked QLabel {{ background: transparent; }}
+QLabel#mileIcon {{ background: {CHIP}; border-radius: 10px; }}
+QLabel#mileIcon[earned="true"] {{ background: {ACCENT}; }}
+QLabel#mileTitle {{ font-family: "{HEAD}"; font-size: 14px; font-weight: 600; color: {TEXT}; }}
+QFrame#quoteCard {{ background: rgba({bg_rgb}, 0.55); border: 1px solid {BORDER}; border-radius: 12px; }}
+QFrame#quoteCard QLabel {{ background: transparent; }}
+QLabel#artPreview {{ background: {BG_2}; border: 1px solid {BORDER}; border-radius: 10px;
+    color: {TEXT_2}; font-size: {FS_XS}px; }}
 QLabel#heroTitle {{ font-family: "{HEAD}"; font-size: 26px; font-weight: 700; color: {TEXT};
     background: transparent; letter-spacing: -0.3px; }}
 QFrame#heroStat {{ background: {ELEVATED}; border: none; border-radius: 12px; }}

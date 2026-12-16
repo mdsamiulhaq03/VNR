@@ -65,6 +65,7 @@ class Settings:
     pause_when_away: bool = True          # pause voice + reading when another app is in front
     cast_group: str = "voice"             # Cast list: "voice" (by voice type) | "name" | "lines"
     games_cast_view: str = "grid"         # Games page characters: "grid" (photos) | "list"
+    games_view_prefs: dict = field(default_factory=dict)   # Games library: sort, view, filters
     games_cast_size: str = "m"            # photo grid tile size: "s" | "m" | "l"
     name_mode: str = "auto"               # "auto" | "always" | "never": name on the top line
     ocr_text_region: list[int] | None = None   # [left, top, width, height] physical px
@@ -726,6 +727,7 @@ class Config:
         if exe:
             g["exe"], g["title"] = exe, title
         g["last_played"] = time.time()
+        g.setdefault("added", g["last_played"])
         self.save()
 
     def count_line(self, game: str, speaker: str) -> None:
@@ -817,6 +819,18 @@ class Config:
                                    float(b.get("last_played", 0) or 0))
             if a.get("tags") or b.get("tags"):
                 b["tags"] = list(dict.fromkeys((b.get("tags") or []) + (a.get("tags") or [])))
+            if a.get("genres") or b.get("genres"):
+                b["genres"] = list(dict.fromkeys((b.get("genres") or []) +
+                                                 (a.get("genres") or [])))
+            added = [float(x) for x in (a.get("added"), b.get("added")) if x]
+            if added:
+                b["added"] = min(added)
+            if a.get("versions"):
+                seen = {(v.get("v"), v.get("exe")) for v in b.get("versions") or []}
+                b["versions"] = sorted((b.get("versions") or []) +
+                                       [v for v in a["versions"]
+                                        if (v.get("v"), v.get("exe")) not in seen],
+                                       key=lambda v: float(v.get("at") or 0))
             src_chars = s.voices.pop(src, {}) or {}
             dst_chars = s.voices.setdefault(dst, {})
             for name, rec in src_chars.items():

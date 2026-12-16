@@ -78,8 +78,8 @@ _TITLE = re.compile(r"""^\s*define\s+config\.name\s*=\s*_{0,2}\(?\s*["']([^"']+)
                     re.M)
 
 
-def game_title(path: str | Path) -> str:
-    """A Ren'Py game's own title (config.name in options.rpy), or ""."""
+def _options_texts(path: str | Path) -> list[str]:
+    """The text of the game's options.rpy (loose, else inside an .rpa archive)."""
     root = game_root(path)
     game = root / "game"
     texts = []
@@ -100,9 +100,46 @@ def game_title(path: str | Path) -> str:
                 if texts:
                     break
     except OSError:
-        return ""
-    for t in texts:
+        return []
+    return texts
+
+
+def game_title(path: str | Path) -> str:
+    """A Ren'Py game's own title (config.name in options.rpy), or ""."""
+    for t in _options_texts(path):
         m = _TITLE.search(t)
         if m:
             return m.group(1).strip()
+    return ""
+
+
+_VERSION = re.compile(r"""^\s*define\s+config\.version\s*=\s*_{0,2}\(?\s*["']([^"']+)["']""",
+                      re.M)
+_NAME_VERSION = re.compile(r"(?:^|[\s._-])v?(\d+(?:[._]\d+)+[a-z]?|\d+[a-z]?(?=[\s._-]*(?:pc|win|"
+                           r"windows|x64|x86|64bit|32bit)?$))", re.I)
+
+
+def version_from_name(name: str) -> str:
+    """The version in an .exe or folder name: "Being_a_DIK-0.12.1-pc" -> "0.12.1",
+    "Eden v3" -> "3"; "" when there is none."""
+    stem = Path(name).stem if name.lower().endswith(".exe") else name
+    stem = re.sub(r"[\s._-]+(pc|win|windows|x64|x86|64bit|32bit|mac|linux)$", "", stem.strip(),
+                  flags=re.I)
+    m = None
+    for m in _NAME_VERSION.finditer(stem):
+        pass
+    return m.group(1).replace("_", ".") if m else ""
+
+
+def game_version(path: str | Path, exe: str = "") -> str:
+    """The game's version: config.version in options.rpy, else the version in the .exe
+    or folder name, else ""."""
+    for t in _options_texts(path):
+        m = _VERSION.search(t)
+        if m and m.group(1).strip():
+            return m.group(1).strip()
+    for name in (exe, game_root(path).name):
+        v = version_from_name(name or "")
+        if v:
+            return v
     return ""

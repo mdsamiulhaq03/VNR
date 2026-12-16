@@ -529,7 +529,12 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.games_view.character_requested.connect(self._show_cast_character)
         self.games_view.preview_requested.connect(lambda g, n: self._preview(n, g))
         self.games_view.delete_requested.connect(self._delete_game)
-        self.games_view.play_requested.connect(self._launch_game)
+        self.games_view.play_requested.connect(self._play_game)
+        self.games_view.launch_requested.connect(self._launch_game)
+        self.games_view.rename_to_requested.connect(lambda o, n: self._rename_game(o, n))
+        self.games_view.quotes_requested.connect(self._show_quotes)
+        self.games_view.live_provider = lambda: (self.game if getattr(self, "ocr", None)
+                                                 is not None and self.ocr.running else "")
         self.games_view.add_requested.connect(self._choose_game_folder)
         self.games_view.rename_requested.connect(self._rename_game)
         self.games_view.merge_requested.connect(lambda g: self._merge_game(g))
@@ -966,7 +971,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
                           play=lambda: self._launch_game(),
                           more=lambda _p: self._game_menu(self.game_tile),
                           setup=self._open_setup,
-                          all_games=lambda: self.tabs.setCurrentWidget(self.games_view))
+                          all_games=self._open_library)
         sw.popup_at(self.game_tile)
 
     def showEvent(self, e):

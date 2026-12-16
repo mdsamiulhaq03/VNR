@@ -183,6 +183,34 @@ class PlayLog:
             self.game(name)["hidden"] = hidden
             self._dirty = True
 
+    PERSONAL = ("rating", "review", "favourites")     # the player's own, in Notes
+
+    def personal(self, name: str) -> dict:
+        """The player's rating (0-5), review and favourite characters for this game."""
+        with self._lock:
+            g = self.game(name)
+            r = g.get("rating", 0)
+            return {"rating": max(0, min(5, _int(r))),
+                    "review": str(g.get("review") or ""),
+                    "favourites": [str(x) for x in (g.get("favourites") or []) if x]}
+
+    def set_personal(self, name: str, **values) -> None:
+        """Set any of rating / review / favourites (others are ignored)."""
+        with self._lock:
+            g = self.game(name)
+            for k, v in values.items():
+                if k not in self.PERSONAL:
+                    continue
+                if k == "rating":
+                    v = max(0, min(5, _int(v)))
+                elif k == "favourites":
+                    v = list(dict.fromkeys(str(x) for x in (v or []) if x))
+                else:
+                    v = str(v or "")
+                if g.get(k) != v:
+                    g[k] = v
+                    self._dirty = True
+
     def set_total_lines(self, name: str, n: int) -> None:
         with self._lock:
             if self.game(name).get("script_lines") != n:
@@ -214,6 +242,14 @@ class PlayLog:
                 b["notes"] = f"{nb}\n\n— from {src} —\n{na}" if nb else na
             if not b.get("script_lines") and a.get("script_lines"):
                 b["script_lines"] = a["script_lines"]
+            if not b.get("rating") and a.get("rating"):
+                b["rating"] = a["rating"]
+            ra, rb = (a.get("review") or "").strip(), (b.get("review") or "").strip()
+            if ra and ra != rb:
+                b["review"] = f"{rb}\n\n{ra}" if rb else ra
+            if a.get("favourites"):
+                b["favourites"] = list(dict.fromkeys((b.get("favourites") or []) +
+                                                     list(a["favourites"])))
             self._dirty = True
             return True
 

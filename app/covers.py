@@ -53,6 +53,16 @@ def logo_path(base: Path, game: str) -> Path:
     return Path(base) / "covers" / (_hash(game) + "-logo.png")
 
 
+def poster_path(base: Path, game: str) -> Path:
+    """The game's tall (2:3) cover for the library grid."""
+    return Path(base) / "covers" / (_hash(game) + "-poster.jpg")
+
+
+def backdrop_path(base: Path, game: str) -> Path:
+    """A soft, blurred copy of the banner, painted behind the game's page."""
+    return Path(base) / "covers" / (_hash(game) + "-backdrop.jpg")
+
+
 def meta_path(base: Path, game: str) -> Path:
     return Path(base) / "covers" / (_hash(game) + ".json")
 
@@ -206,6 +216,9 @@ def _save_cover(base: Path, game: str, im, **source) -> Path:
     dst = cache_path(base, game)
     dst.parent.mkdir(parents=True, exist_ok=True)
     write_bytes_atomic(dst, buf.getvalue())
+    kept = meta(base, game).get("poster_source")
+    if kept and "poster_source" not in source:      # the poster's own source stays
+        source["poster_source"] = kept
     _write_meta(base, game, **source)
     return dst
 
@@ -240,7 +253,7 @@ def make(base: Path, game: str, folder: str | Path) -> Path | None:
                 _save_logo(base, game, im)
     except Exception:
         pass
-    if meta(base, game).get("source") == "vndb" and cache_path(base, game).is_file():
+    if meta(base, game).get("source") in ("vndb", "user") and cache_path(base, game).is_file():
         if folder and Path(folder).is_dir():
             _update_meta(base, game, logo_checked=True)
         return cache_path(base, game)
@@ -262,9 +275,142 @@ def make(base: Path, game: str, folder: str | Path) -> Path | None:
     return out
 
 
+# ---------------------------------------------------------------- poster, backdrop
+POSTER = (400, 600)        # 2:3
+BACKDROP = (960, 540)
+
+
+def cached_poster(base: Path, game: str) -> Path | None:
+    p = poster_path(base, game)
+    return p if p.is_file() else None
+
+
+def cached_backdrop(base: Path, game: str) -> Path | None:
+    p = backdrop_path(base, game)
+    return p if p.is_file() else None
+
+
+def _older(a: Path, b: Path) -> bool:
+    """a is missing, or older than b."""
+    try:
+        return not a.is_file() or (b.is_file() and a.stat().st_mtime < b.stat().st_mtime)
+    except OSError:
+        return True
+
+
+def _save_jpeg(dst: Path, im, quality: int = 86) -> Path:
+    from .jsonfile import write_bytes_atomic
+    buf = io.BytesIO()
+    im.convert("RGB").save(buf, "JPEG", quality=quality)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    write_bytes_atomic(dst, buf.getvalue())
+    return dst
+
+
+POSTER_V = 2               # composed posters made before this are made again
+
+
+def compose_poster(base: Path, game: str, force: bool = False) -> Path | None:
+    """A tall cover made from the wide one: the banner cropped to fill it (a little
+    above the middle, where faces usually are), darker towards the bottom, with the
+    game's logo there when it has a see-through background (a logo on a plain box
+    would look pasted on). Only made when the game has no poster of its own (VNDB box
+    art or the user's file), and remade when the banner changes. None when there's no
+    banner. Never raises."""
+    p = poster_path(base, game)
+    m = meta(base, game)
+    src = m.get("poster_source", "")
+    banner = cached(base, game)
+    if banner is None or (src in ("user", "vndb") and p.is_file()):
+        return p if p.is_file() else None
+    if not force and p.is_file() and not _older(p, banner) and             m.get("poster_v", 0) >= POSTER_V:
+        return p
+    try:
+        from PIL import Image, ImageOps, ImageStat
+        with Image.open(banner) as im:
+            bg = ImageOps.fit(im.convert("RGB"), POSTER, Image.LANCZOS, centering=(0.5, 0.4))
+        shade = Image.linear_gradient("L").resize(POSTER)          # 0 top -> 255 bottom
+        shade = shade.point(lambda v: 0 if v < 130 else int((v - 130) * 0.9))
+        dark = Image.new("RGB", POSTER, (11, 10, 18))
+        bg = Image.composite(dark, bg, shade)
+        logo = cached_logo(base, game)
+        if logo is not None:
+            with Image.open(logo) as lg:
+                lg = lg.convert("RGBA")
+                alpha = ImageStat.Stat(lg.getchannel("A")).mean[0]
+                if alpha < 235:                   # a real cut-out logo, not a box
+                    k = min(330 / lg.width, 150 / lg.height, 1.8)
+                    lg = lg.resize((max(1, round(lg.width * k)), max(1, round(lg.height * k))),
+                                   Image.LANCZOS)
+                    x = (POSTER[0] - lg.width) // 2
+                    y = round(POSTER[1] * 0.80 - lg.height / 2)
+                    bg.paste(lg, (x, y), lg)
+        _save_jpeg(p, bg)
+        _update_meta(base, game, poster_source="composed", poster_v=POSTER_V)
+        return p
+    except Exception:
+        return p if p.is_file() else None
+
+
+def make_backdrop(base: Path, game: str) -> Path | None:
+    """The blurred banner behind the game's page (made again when the banner
+    changes). None without a banner. Never raises."""
+    p = backdrop_path(base, game)
+    banner = cached(base, game)
+    if banner is None:
+        return p if p.is_file() else None
+    if not _older(p, banner):
+        return p
+    try:
+        from PIL import Image, ImageFilter, ImageOps
+        with Image.open(banner) as im:
+            bg = ImageOps.fit(im.convert("RGB"), BACKDROP, Image.LANCZOS)
+            bg = bg.filter(ImageFilter.GaussianBlur(14))
+        return _save_jpeg(p, bg, 80)
+    except Exception:
+        return p if p.is_file() else None
+
+
+def set_image(base: Path, game: str, file: str | Path, kind: str = "poster") -> Path:
+    """Use the user's own picture as the game's poster ("poster") or wide cover
+    ("banner"). It is never replaced by art from the game's folder or from VNDB.
+    Raises OSError / PIL errors for a file that isn't a picture."""
+    from PIL import Image, ImageOps
+    with Image.open(file) as im:
+        im.load()
+        if kind == "banner":
+            out = _save_cover(base, game, im, source="user",
+                              **{k: v for k, v in meta(base, game).items()
+                                 if k in ("poster_source", "logo_checked")})
+            backdrop_path(base, game).unlink(missing_ok=True)
+            if meta(base, game).get("poster_source") == "composed":
+                compose_poster(base, game, force=True)
+            return out
+        dst = _save_jpeg(poster_path(base, game), ImageOps.fit(im.convert("RGB"), POSTER,
+                                                               Image.LANCZOS))
+    _update_meta(base, game, poster_source="user")
+    return dst
+
+
+def clear_image(base: Path, game: str, kind: str = "poster") -> None:
+    """Forget the user's (or VNDB's) picture: the poster is composed again from the
+    banner; the banner is made again from the game's folder."""
+    try:
+        if kind == "banner":
+            cache_path(base, game).unlink(missing_ok=True)
+            backdrop_path(base, game).unlink(missing_ok=True)
+            m = {k: v for k, v in meta(base, game).items() if k not in ("v", "t", "source")}
+            _write_meta(base, game, **m)
+        else:
+            poster_path(base, game).unlink(missing_ok=True)
+            _update_meta(base, game, poster_source="")
+    except OSError:
+        pass
+
+
 def rename(base: Path, old: str, new: str) -> None:
     """A game was renamed or merged: its cover goes with it (if the new name has none)."""
-    for f in (cache_path, logo_path, meta_path):
+    for f in (cache_path, logo_path, meta_path, poster_path, backdrop_path):
         src, dst = f(base, old), f(base, new)
         try:
             if src.is_file() and not dst.exists():
@@ -276,7 +422,8 @@ def rename(base: Path, old: str, new: str) -> None:
 # ---------------------------------------------------------------- VNDB
 VNDB_API = "https://api.vndb.org/kana/vn"
 SAFE = 0.5                 # VNDB's "sexual" vote (0-2): below this counts as safe
-_FIELDS = ("id, title, alttitle, released, developers.name, image.url, image.sexual, "
+_FIELDS = ("id, title, alttitle, released, description, developers.name, image.url, "
+           "image.sexual, "
            "image.dims, screenshots.url, screenshots.sexual, screenshots.dims, "
            "screenshots.thumbnail")
 MAX_TRIES = 4              # names searched at most (VNDB: one request a second)
@@ -385,18 +532,70 @@ def best_image(entry: dict, allow_explicit: bool = False) -> str:
     return ""
 
 
+def box_art(entry: dict) -> str:
+    """The entry's cover as a poster (tall, and safe), or ""."""
+    img = entry.get("image") or {}
+    dims = img.get("dims") or [0, 0]
+    if img.get("url") and float(img.get("sexual") or 0) < SAFE and dims[0] and \
+            dims[1] / dims[0] >= 1.15:
+        return img["url"]
+    return ""
+
+
 def vndb_save(base: Path, game: str, entry: dict, session=None) -> Path | None:
-    """Download the entry's banner and keep it as the game's cover. None on failure."""
+    """Download the entry's banner and keep it as the game's cover; its box art becomes
+    the poster (unless the user chose one). A cover the user chose is kept. None on
+    failure."""
     import requests
-    from PIL import Image
+    from PIL import Image, ImageOps
+    out = None
     url = best_image(entry)
-    if not url:
-        return None
-    r = (session or requests).get(url, timeout=20)
-    r.raise_for_status()
-    with Image.open(io.BytesIO(r.content)) as im:
-        return _save_cover(base, game, im, source="vndb", id=entry.get("id", ""),
-                           title=entry.get("title", ""))
+    if url and meta(base, game).get("source") != "user":
+        r = (session or requests).get(url, timeout=20)
+        r.raise_for_status()
+        with Image.open(io.BytesIO(r.content)) as im:
+            keep = {k: v for k, v in meta(base, game).items() if k in ("poster_source",
+                                                                        "logo_checked")}
+            out = _save_cover(base, game, im, source="vndb", id=entry.get("id", ""),
+                              title=entry.get("title", ""), **keep)
+    box = box_art(entry)
+    if box and meta(base, game).get("poster_source") != "user":
+        try:
+            r = (session or requests).get(box, timeout=20)
+            r.raise_for_status()
+            with Image.open(io.BytesIO(r.content)) as im:
+                _save_jpeg(poster_path(base, game),
+                           ImageOps.fit(im.convert("RGB"), POSTER, Image.LANCZOS))
+            _update_meta(base, game, poster_source="vndb")
+            out = out or poster_path(base, game)
+        except Exception:
+            pass
+    return out
+
+
+_BB_URL = re.compile(r"\[url=[^\]]*\](.*?)\[/url\]", re.I | re.S)
+_BB_SPOILER = re.compile(r"\[spoiler\].*?\[/spoiler\]", re.I | re.S)
+_BB_TAG = re.compile(r"\[/?[a-z]+(=[^\]]*)?\]", re.I)
+
+
+def clean_description(text: str) -> str:
+    """VNDB's description without its markup: links keep their words, spoilers go."""
+    t = _BB_SPOILER.sub("", text or "")
+    t = _BB_URL.sub(r"\1", t)
+    t = _BB_TAG.sub("", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+def vndb_metadata(entry: dict) -> dict:
+    """The game facts VNDB has: developer, description, release year (only the ones
+    it has; empty ones are left out)."""
+    devs = ", ".join(d.get("name", "") for d in (entry.get("developers") or [])[:2]
+                     if isinstance(d, dict) and d.get("name"))
+    year = (entry.get("released") or "")[:4]
+    out = {"developer": devs, "description": clean_description(entry.get("description") or ""),
+           "released": year if year.isdigit() else "", "vndb_id": entry.get("id", "")}
+    return {k: v for k, v in out.items() if v}
 
 
 def vndb_auto(base: Path, game: str, info: dict, session=None) -> Path | None:

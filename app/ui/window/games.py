@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 import threading
 from pathlib import Path
 from PySide6.QtWidgets import QComboBox, QDialog, QFileDialog, QMessageBox
@@ -60,18 +61,28 @@ class GamesMixin:
                                     f"{g}  ·  {n} character{'s' if n != 1 else ''}  ·  "
                                     f"{lines:,} lines")
 
-    def _rename_game(self, game: str | None = None):
+    def _rename_game(self, game: str | None = None, new: str | None = None) -> str:
+        """Rename a game (asks for the name unless `new` is given). Returns the name the
+        game has afterwards."""
         old = game or self.game
-        new, ok = prompt(self, "Rename game", "The game's characters, voices, fix-ups and "
-                         "stats keep working under the new name.", old, "Rename")
-        if not ok or not new.strip() or new.strip() == old:
-            return
+        if new is None:
+            new, ok = prompt(self, "Rename game", "The game's characters, voices, fix-ups "
+                             "and stats keep working under the new name.", old, "Rename")
+            if not ok:
+                return old
+        if not new.strip() or new.strip() == old:
+            return old
         got = self.cfg.rename_game(old, new)
         if not got:
             info_dialog(self, "Name taken", f"There's already a game called “{new.strip()}”.")
-            return
+            return old
         self.playlog.rename(old, got)
         self.playlog.save()
+        for mark in self.cfg.settings.bookmarks:      # saved quotes follow the game
+            if mark.get("game") == old:
+                mark["game"] = got
+        if getattr(self, "games_view", None) is not None and self.games_view.current == old:
+            self.games_view.current = got
         if old == self.game:
             self.game = got
             self._load_game(got)
@@ -79,6 +90,7 @@ class GamesMixin:
         self._update_setup_game()
         self._refresh_games_view()
         self._set_status(f"Renamed {old} to {got}")
+        return got
 
     @staticmethod
     def _title_name(title: str, exe: str) -> str:
@@ -319,6 +331,12 @@ class GamesMixin:
             info["renpy_name"] = title
         info["title"] = info.get("title") or game
         info.setdefault("text_source", "auto")
+        info.setdefault("added", time.time())
+        ver = game_detect.game_version(path, info.get("exe", ""))
+        if ver and ver != info.get("version_auto"):
+            info.setdefault("versions", []).append(
+                {"v": ver, "exe": info.get("exe", ""), "at": time.time()})
+            info["version_auto"] = ver
         self.cfg.save()
         applog.log("games", f"{game}: folder {old_path or '-'} -> {path}, exe "
                             f"{old_exe or '-'} -> {info.get('exe') or '-'}")
@@ -377,8 +395,15 @@ class GamesMixin:
             self._toast("Game hook updated: restart the game once to use it.")
         return True
 
-    def _launch_game(self, game: str | None = None):
-        """Start the game's .exe (asks for it once when VN Reader doesn't know it)."""
+    def _play_game(self, game: str | None = None):
+        """Play / Resume: start the game, then read it aloud."""
+        game = game or self.game
+        if self._launch_game(game):
+            self._continue_game(game)
+
+    def _launch_game(self, game: str | None = None) -> bool:
+        """Start the game's .exe (asks for it once when VN Reader doesn't know it).
+        True when it was started."""
         game = game or self.game
         info = self.cfg.game_info(game)
         exe = os.path.join(info.get("path", ""), info.get("exe", "")) \
@@ -390,7 +415,7 @@ class GamesMixin:
                 self, f"{game}: choose the game's .exe (the new version's, if it was "
                       "updated)", start, "Programs (*.exe)")
             if not exe:
-                return
+                return False
             exe = os.path.normpath(exe)
             if self._move_game_to_folder(game, os.path.dirname(exe),
                                          os.path.basename(exe)) and old:
@@ -406,9 +431,10 @@ class GamesMixin:
                              close_fds=True)
         except OSError as e:
             info_dialog(self, "Couldn't start the game", f"{exe}\n\n{e}")
-            return
+            return False
         self._set_status(f"Starting {game}…")
         self._refresh_games_view()
+        return True
 
     def _toggle_hook(self, game: str):
         path = self.cfg.game_info(game).get("path", "")
@@ -590,7 +616,7 @@ class GamesMixin:
 
     def _games_signature(self):
         """What the Games page shows changes with: the games, the open one, play time
-        (to the minute) and lines."""
+        (to the minute), lines, and whether a game is being read now."""
         gv = self.games_view
         g = gv.current or self.game
         try:
@@ -598,7 +624,20 @@ class GamesMixin:
         except Exception:
             mins = 0
         return (tuple(sorted(gv.game_names(True))), g, self.game, mins,
-                int((self.cfg.settings.games.get(g) or {}).get("lines", 0)) if g else 0)
+                int((self.cfg.settings.games.get(g) or {}).get("lines", 0)) if g else 0,
+                bool(getattr(self, "ocr", None) and self.ocr.running))
+
+    def _open_library(self):
+        """All games: the library (not a game's page)."""
+        self.tabs.setCurrentWidget(self.games_view)
+        self.games_view.back()
+
+    def _show_quotes(self):
+        """A game's saved quotes -> History, Quotes."""
+        self.tabs.setCurrentWidget(self.history)
+        seg = getattr(self.history, "view_seg", None)
+        if seg is not None:
+            seg.set_value("quotes", emit=True)
 
     def _games_open(self, idle: bool = False):
         """Opening Games: rebuild only when something it shows changed (it's built once
