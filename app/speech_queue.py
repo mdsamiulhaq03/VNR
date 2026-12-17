@@ -581,7 +581,10 @@ class SpeechQueue:
         # full quality, so say() finds each one ready.
         jobs = [self._prepared(engine, opts, _join(sentences, g), quick if c == 0 else None)
                 for c, g in enumerate(groups if whole else groups[:1])]
-        speed = self.speed_getter() * _char_speed(line) * _voice_speed(line)
+        # (the same speed _run asks for, a heard-before line's faster pace included, or
+        # the line would find nothing made ahead under its key)
+        speed = (self.speed_getter() * _char_speed(line) * _voice_speed(line)
+                 * (line.speed_mult or 1.0))
 
         tier = tier or ("bg" if background else "")
         if tier != "idle":

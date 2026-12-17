@@ -452,7 +452,8 @@ class ReadingMixin:
         read from the game's files."""
         nxt = extra.get("next")
         if nxt and not self.cfg.game_info(self.game).get("hook_name_ocr"):
-            return [self._ahead_from_hook(d.get("who", ""), d.get("what", ""))
+            return [self._ahead_from_hook(d.get("who", ""), d.get("what", ""),
+                                          script_id(str(d.get("id") or "")))
                     for d in nxt[:n]]
         if self._matcher is None or self._matcher_game != self.game:
             return None
@@ -468,7 +469,7 @@ class ReadingMixin:
             out.append(self._ahead_line(ln))
         return out
 
-    def _ahead_from_hook(self, who: str, text: str):
+    def _ahead_from_hook(self, who: str, text: str, lid: str = ""):
         """The Line the game's next line (name and text as the game would show them)
         would be spoken as, or None (same rules as _ahead_line)."""
         who = (who or "").strip()
@@ -478,6 +479,7 @@ class ReadingMixin:
         if name == NARRATOR and not self.cfg.settings.read_narrator:
             return None
         name, hint = self._speaker_tag(name)
+        shown = name
         group = self.cfg.is_group(self.game, name)
         if group:
             name = NARRATOR                  # "Everybody": the narrator's voice
@@ -485,7 +487,9 @@ class ReadingMixin:
             return None
         if self._not_read(name, text, group=group):
             return None
-        return self._make_line(name, text, hint)
+        line = self._make_line(name, text, hint)
+        line.speed_mult = self._ahead_speed(shown, text, lid)
+        return line
 
     def _ahead_line(self, nxt):
         """The Line a script line would be spoken as, or None (a speaker or [variable]
@@ -506,6 +510,7 @@ class ReadingMixin:
         if name == NARRATOR and not self.cfg.settings.read_narrator:
             return None
         name, hint = self._speaker_tag(name)
+        shown = name
         group = self.cfg.is_group(self.game, name)
         if group:
             name = NARRATOR                  # "Everybody": the narrator's voice
@@ -513,7 +518,16 @@ class ReadingMixin:
             return None
         if self._not_read(name, text, group=group):
             return None
-        return self._make_line(name, text, hint)
+        line = self._make_line(name, text, hint)
+        line.speed_mult = self._ahead_speed(shown, text, nxt.id)
+        return line
+
+    def _ahead_speed(self, shown: str, text: str, lid: str) -> float:
+        """The pace a line made ahead will be read at: faster when it was heard before
+        and the game's "heard before" setting says so (as _show_and_speak decides), so
+        the voice made ahead is the one the line asks for."""
+        how = self._heard_policy_for(shown, text, {"lid": lid, "seen": False})
+        return self.HEARD_FAST if how == "fast" else 1.0
 
     # ---- Up next's questions ----
     def _similar_speaker(self, name: str) -> str:

@@ -372,3 +372,38 @@ def test_a_name_the_game_shows_differently_is_skipped():
     assert voice_prep.shown_as_someone_else(mila, known=set(), seen={mila.ids[0]})
     assert not voice_prep.shown_as_someone_else(mila, known=set(), seen=set())   # not met yet
     assert not voice_prep.shown_as_someone_else(mila, known={"Mila"}, seen={mila.ids[0]})
+
+
+def test_heard_before_line_made_ahead_at_its_faster_pace_is_used():
+    """A line heard before (read faster) made ahead at that pace: say() finds it."""
+    vs, pl = Rec(), P()
+    q = SpeechQueue(vs, None, pl)
+    q.quick_steps = lambda: 8
+    fast = Line("G", "Aiko", "Heard this one before. Twice now.", speed_mult=1.4)
+    q.prefetch(fast, whole=True, tier="bg")
+    assert _wait(lambda: len(vs.calls) == 1)
+    time.sleep(0.1)
+    q.say(Line("G", "Aiko", "Heard this one before. Twice now.", speed_mult=1.4))
+    assert _wait(lambda: len(pl.got) == 1)
+    q.shutdown()
+    assert len(vs.calls) == 1                    # ready: not made again
+
+
+def test_lines_ahead_get_the_heard_before_pace(win, monkeypatch):
+    got = []
+    monkeypatch.setattr(win.queue, "prefetch", lambda line, **kw: got.append(line))
+    monkeypatch.setattr(win, "_speak", lambda n, t, h="": None)
+    win.cfg.character(win.game, "Mila")
+    win.cfg.character(win.game, "Aida")
+    win.cfg.settings.read_names = False
+    win.cfg.game_info(win.game)["heard_policy"] = "fast"
+    win.playlog.mark_heard(win.game, win.playlog.line_key(win.game, "Aida", "Heard."))
+    win.ocr._running = True
+    try:
+        win._on_hook_line("Mila", "One.", "game/s.rpy:1", {"how": "screen", "next": [
+            {"who": "Aida", "what": "Heard.", "id": "s.rpy:2"},
+            {"who": "Mila", "what": "New.", "id": "s.rpy:3"}]})
+    finally:
+        win.ocr._running = False
+    pace = {ln.text: ln.speed_mult for ln in got}
+    assert pace == {"Heard.": win.HEARD_FAST, "New.": 1.0}
