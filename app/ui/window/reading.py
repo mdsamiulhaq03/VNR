@@ -402,13 +402,17 @@ class ReadingMixin:
                                      "state": "ask", "ask": line.ask})
                 continue
             item = {"name": line.speaker, "text": line.text, "state": "queued",
-                    "t0": time.monotonic()}                        # (Up next: "making… 1.2 s")
+                    "t0": None}              # (Up next: "making 1.2 s" from when it's sent)
             same = self._similar_speaker(line.speaker)
             if same:                         # a new name close to one in the Cast
                 item["ask"] = {"kind": "same", "who": same}
             self.up_next.append(item)
-            on_state = (lambda st, it=item, t=tok:
-                        t == self._ahead_token and it.__setitem__("state", st))
+            def on_state(st, it=item, t=tok):
+                if t != self._ahead_token:
+                    return
+                if st == "making" and it.get("state") != "making":
+                    it["t0"] = time.monotonic()
+                it["state"] = st
             if not whole:
                 self.queue.prefetch(line, background=True, on_state=on_state,
                                     stale=lambda t=tok: t != self._ahead_token)

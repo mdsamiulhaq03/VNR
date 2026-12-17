@@ -922,7 +922,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         items = list(getattr(self, "up_next", []) or [])
         nxt = items[0].get("state") if items else ""
         text, tone = {"ready": ("Next line ready", "ok"),
-                      "queued": ("Next line making…", "warn"),
+                      "queued": ("Next line waiting its turn", "warn"),
+                      "making": ("Next line making…", "warn"),
                       "no voice": ("Next line: making the voice", "warn"),
                       "failed": ("Next line failed", "danger")}.get(nxt, ("", ""))
         self.meta_next.setText(text)

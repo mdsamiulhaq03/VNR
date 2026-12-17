@@ -451,7 +451,7 @@ class _UpRow(QWidget):
 
     def set(self, name: str, text: str, state: str, colour: str, t0: float | None = None):
         import time
-        secs = f"{time.monotonic() - t0:.1f}" if t0 and state == "queued" else ""
+        secs = f"{time.monotonic() - t0:.1f}" if t0 and state == "making" else ""
         if (name, text, state, colour, secs) != (self._name, self._text, self._state,
                                                  self._colour, self._secs):
             self._name, self._text, self._state, self._colour = name, text, state, colour
@@ -461,7 +461,8 @@ class _UpRow(QWidget):
 
     def state_text(self) -> tuple[str, str]:
         return {"ready": ("ready", "OK_TEXT"),
-                "queued": (f"making {self._secs} s" if self._secs else "making…", "WARN_TEXT"),
+                "queued": ("waiting", "TEXT_3"),         # (VoiceStudio makes one at a time)
+                "making": (f"making {self._secs} s" if self._secs else "making…", "WARN_TEXT"),
                 "no voice": ("making the voice", "WARN_TEXT"),
                 "failed": ("couldn't make it", "DANGER_TEXT"),
                 "dropped": ("skipped", "TEXT_3"),
@@ -470,7 +471,8 @@ class _UpRow(QWidget):
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        ring = {"ready": "OK", "queued": "WARN", "no voice": "WARN", "failed": "DANGER",
+        ring = {"ready": "OK", "making": "WARN", "queued": "BORDER_HOVER", "no voice": "WARN",
+                "failed": "DANGER",
                 "dropped": "BORDER_HOVER", "ask": "WARN"}.get(self._state, "BORDER_HOVER")
         d = QRectF(3, 3, 30, 30)
         p.setPen(QPen(_c(ring), 2))
@@ -773,7 +775,7 @@ class VoiceConsole(QWidget):
             item.hide()
         self.up_empty.setVisible(not shown)
         self.set_queue(sum(1 for it in items if it.get("state") == "ready"),
-                       sum(1 for it in items if it.get("state") in ("queued", "no voice")))
+                       sum(1 for it in items if it.get("state") in ("making", "no voice")))
 
 
 class ReadProgress(QWidget):

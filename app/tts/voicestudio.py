@@ -202,6 +202,17 @@ class VoiceStudioEngine(TTSEngine):
         finally:
             self._local.stale = old
 
+    @contextlib.contextmanager
+    def when_sent(self, fn):
+        """Requests made inside this block (on this thread) call fn() the moment they
+        leave for VoiceStudio (their turn came), not while they wait for it."""
+        old = getattr(self._local, "sent", None)
+        self._local.sent = fn
+        try:
+            yield
+        finally:
+            self._local.sent = old
+
     def _check_stale(self) -> None:
         stale = getattr(self._local, "stale", None)
         try:
@@ -252,6 +263,12 @@ class VoiceStudioEngine(TTSEngine):
             try:
                 with self._turn():
                     sent = time.monotonic()
+                    note = getattr(self._local, "sent", None)
+                    if note is not None:
+                        try:
+                            note()
+                        except Exception:
+                            pass
                     self.working_engine = engine
                     try:
                         r = self._session.post(self._url(path), headers=self._headers(),

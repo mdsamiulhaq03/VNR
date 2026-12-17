@@ -565,7 +565,8 @@ class SpeechQueue:
         requests not sent yet are dropped (the guess was wrong). tier: "bg" (= background)
         or "idle" (only while VoiceStudio has nothing else to do). on_state (any thread):
         "queued", then "ready" / "dropped" / "failed"; "no voice" when the character's
-        voice isn't made yet; nothing when no request is sent at all."""
+        voice isn't made yet; "making" when its request reaches VoiceStudio (one at a
+        time: the others wait); nothing when no request is sent at all."""
         def state(s: str):
             if on_state is not None:
                 try:
@@ -645,6 +646,9 @@ class SpeechQueue:
                             stack.enter_context(block())
                     if when is not None:
                         stack.enter_context(when(gone))
+                    sent = getattr(engine, "when_sent", None)
+                    if sent is not None:          # "making" only once VoiceStudio has it
+                        stack.enter_context(sent(lambda: state("making")))
                     for say, o in jobs:
                         if self._stop or gone():
                             self.dropped += 1

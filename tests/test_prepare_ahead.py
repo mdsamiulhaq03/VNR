@@ -456,3 +456,47 @@ def test_line_being_prepared_is_not_overtaken_by_the_next_lines_guess():
     q.shutdown()
     assert s.order == ["Now the line itself.", "The next line, guessed."]
     assert e._line_holds == 0
+
+
+# ------------------------------------------------- Up next: "making" only when it is
+def test_sent_is_told_when_the_turn_comes_not_while_waiting():
+    s, e, first = _busy_engine(delay=0.3)
+    told = []
+
+    def run():
+        with e.background(), e.when_sent(lambda: told.append(time.monotonic())):
+            e.synth("guess", "v")
+    t0 = time.monotonic()
+    t = threading.Thread(target=run)
+    t.start()
+    time.sleep(0.1)
+    assert told == []                            # still waiting behind "first"
+    t.join(5)
+    first.join(5)
+    assert len(told) == 1 and told[0] - t0 >= 0.15
+
+
+def test_guesses_say_queued_then_making_then_ready_one_at_a_time():
+    s = FakeSession(delay=0.3)
+    e = _engine(s)
+    e.available = e.available_nowait = lambda: True
+    q = SpeechQueue(e, None, P())
+    a, b = [], []
+    q.prefetch(Line("G", "Aiko", "First guess, made now."), tier="bg", on_state=a.append)
+    time.sleep(0.1)
+    q.prefetch(Line("G", "Aiko", "Second guess, waits."), tier="idle", on_state=b.append)
+    time.sleep(0.1)
+    assert a == ["queued", "making"] and b == ["queued"]     # not both "making" at once
+    assert _wait(lambda: b[-1:] == ["ready"], 5)
+    q.shutdown()
+    assert a == ["queued", "making", "ready"] and b == ["queued", "making", "ready"]
+
+
+def test_up_next_row_says_waiting_until_its_turn(app):
+    import time as _t
+    from app.ui.stage import _UpRow
+    r = _UpRow()
+    r.set("Fiadh", "Hi.", "queued", "", None)
+    assert r.state_text()[0] == "waiting"
+    r.set("Fiadh", "Hi.", "making", "", _t.monotonic() - 0.5)
+    assert r.state_text()[0].startswith("making 0.5")
