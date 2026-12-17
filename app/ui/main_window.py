@@ -200,6 +200,9 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         latency.on_result = lambda total, _text: self.bridge.latency.emit(total)
         self.bridge.latency.connect(self._on_latency)
         self.vs = VoiceStudioEngine(s.voicestudio_url, s.voicestudio_api_key)
+        from .. import profiling
+        if profiling.ON:                       # (VNR_PROFILE=1: VoiceStudio's own numbers too)
+            profiling.vs_url = s.voicestudio_url
         self.vs.num_step = QUALITY_STEPS.get(s.vs_quality)
         self.vs.model = s.vs_model.strip() or "tts-1"
         self.vs_starter = AutoStarter()

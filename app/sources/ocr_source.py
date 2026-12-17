@@ -20,7 +20,7 @@ from typing import Callable
 import numpy as np
 from PIL import Image
 
-from .. import applog, latency
+from .. import applog, latency, profiling
 from . import ocr_filter, preprocess
 from .capture import Capturer, CaptureSpec, WindowLost
 
@@ -512,6 +512,8 @@ class OcrSource:
                 if not same_px and _changed(last_sig, sig):
                     if done_frame or candidate is None:
                         latency.changed()
+                        if profiling.ON:
+                            profiling.event("line_in", src="ocr", trace=latency.current_id())
                     last_sig, stable, done_frame = sig, 0, False
                     dirty_since = dirty_since or now
                 else:

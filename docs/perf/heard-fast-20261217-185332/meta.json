@@ -1,0 +1,38 @@
+{
+ "source_game": "Something To Write About:Unbroken",
+ "cast": {
+  "A": "McNab",
+  "B": "Serena",
+  "C": "Davis",
+  "N": "(narrator)"
+ },
+ "heard_policy": "fast",
+ "settings": {
+  "vs_quality": "best",
+  "quick_start": true,
+  "prepare_ahead": true,
+  "shape_prosody": true,
+  "speed": 1.45,
+  "vs_fallback": "sapi",
+  "audio_cache_mb": 24,
+  "disk_cache_mb": 1024,
+  "vs_model": "tts-1"
+ },
+ "date": "2026-12-17 18:53",
+ "pause": 1.0,
+ "script": "script.json",
+ "n_lines": 30,
+ "vs_version": "0.6.1",
+ "vs_device": "cuda (NVIDIA GeForce RTX 3060 Ti)",
+ "gpu": "NVIDIA GeForce RTX 3060 Ti",
+ "runs": [
+  {
+   "n": 1,
+   "kind": "warm",
+   "file": "run1-warm.jsonl",
+   "unloaded": "",
+   "t0": 1797512013.0106409,
+   "t1": 1797512129.1207492
+  }
+ ]
+}

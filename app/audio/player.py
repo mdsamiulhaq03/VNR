@@ -13,6 +13,8 @@ import numpy as np
 import sounddevice as sd
 import soundfile as sf
 
+from .. import profiling
+
 
 def _to_mono(data: np.ndarray) -> np.ndarray:
     if data.ndim == 2:
@@ -212,10 +214,16 @@ class Player:
                     self._cur = None
             if filled < frames:
                 out[filled:] = 0
+            ended = False
             if self._cur is None and not self._chunks:
+                ended = profiling.ON and not self._idle.is_set()
                 self._idle.set()
             real = filled - tail_n                  # (the fade-out is not "first audio")
             started, self._fresh = self._fresh and real > 0, self._fresh and real == 0
+            if profiling.ON and (started or ended):
+                tag = self._cur_tag
+                profiling.event("play_start" if started else "play_end",
+                                uid=tag[0] if isinstance(tag, tuple) and tag else None)
         if started:
             try:
                 self.on_start()

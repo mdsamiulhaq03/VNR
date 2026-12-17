@@ -7,7 +7,7 @@ from __future__ import annotations
 import threading
 from PySide6.QtCore import QTimer
 import time
-from ... import applog, directions, latency, name_colour, perf, text_fixes, winapi
+from ... import applog, directions, latency, name_colour, perf, profiling, text_fixes, winapi
 from ...game_scripts.renpy_script import Learned, script_id
 from ...config import NARRATOR
 from ...name_split import split_name
@@ -363,6 +363,8 @@ class ReadingMixin:
             gi["hook"] = True                 # re-installed by itself in a new version
             self.cfg.save_soon()
         self._show_and_speak(name or NARRATOR, text, True, hint)
+        if profiling.ON:
+            profiling.event("ui_done", trace=latency.current_id())
         if not (self.skip.skipping and self.cfg.settings.quiet_skip):
             self._prefetch_next(lid, extra)  # skipping: no guesses about the next line
             self._prep_upcoming(lid)         # ...nor about who speaks soon
@@ -1367,4 +1369,7 @@ class ReadingMixin:
         line.speed_mult = speed_mult
         self._speaking_uid = line.uid             # the now-playing card follows this line
         latency.speak(line.text)
+        if profiling.ON:
+            profiling.event("speak", uid=line.uid, trace=latency.current_id(),
+                            who=line.speaker, chars=len(line.text), speed_mult=speed_mult)
         self.queue.say(line)

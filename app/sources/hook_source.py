@@ -8,7 +8,7 @@ import threading
 import time
 from typing import Callable
 
-from .. import latency
+from .. import latency, profiling
 from ..dialogue import DialogueEvent
 from ..game_scripts.renpy_hook import PORT
 
@@ -129,6 +129,9 @@ class HookSource:
             self._last_id = lid
             latency.changed()
             latency.mark("hook")
+            if profiling.ON:
+                profiling.event("line_in", src="hook", trace=latency.current_id(), id=lid,
+                                chars=len(text), next=len(msg.get("next") or []))
             try:
                 extra = self._extra(msg)
                 who = str(msg.get("who") or "")

@@ -1,0 +1,695 @@
+{"t": 2985.0479174, "ev": "start", "wall": 1797511439.208319, "pid": 4808}
+{"t": 2986.3425957, "ev": "res", "cpu_pct": 7.2, "ram_mb": 142.6875, "gpu_util": 1, "vram_mb": 4936, "vs": {"cpu": 8.9, "ram": 18.18994140625, "gpu_utilization": 3.0, "vram": 4.82, "total_vram": 8.0}}
+{"ms": 109.04189999973823, "ok": true, "t": 2987.2345795, "ev": "health", "th": "vs-voices"}
+{"ms": 2244.0770000002885, "t": 2987.2921887, "ev": "boot", "th": "MainThread"}
+{"t": 2987.6328816, "ev": "res", "cpu_pct": 8.0, "ram_mb": 185.703125, "gpu_util": 37, "vram_mb": 4939, "vs": {"cpu": 0.0, "ram": 18.232696533203125, "gpu_utilization": 37.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 0, "who": "(narrator)", "chars": 49, "t": 2988.7954378, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 1, "id": "bench.rpy:0", "chars": 49, "next": 5, "t": 2988.795553, "ev": "line_in", "th": "MainThread"}
+{"uid": 1, "trace": 1, "who": "(narrator)", "chars": 49, "speed_mult": 1.0, "t": 2988.7971963, "ev": "speak", "th": "MainThread"}
+{"uid": 1, "who": "(narrator)", "t": 2988.7973728, "ev": "q_take", "th": "speech"}
+{"trace": 1, "t": 2988.8223044, "ev": "ui_done", "th": "MainThread"}
+{"uid": 1, "chunks": 1, "chars": 49, "sentences": 1, "profile": true, "t": 2988.8866612, "ev": "prep", "th": "speech"}
+{"who": "McNab", "tier": "bg", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 2988.8867758, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 28, "speed_mult": 1.0, "t": 2988.8874351, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.4733000000669563, "hit": false, "t": 2988.8876899, "ev": "disk_get", "th": "prefetch"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 99, "speed_mult": 1.0, "t": 2988.888188, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.4389999999148131, "hit": false, "t": 2988.8883091, "ev": "disk_get", "th": "prefetch"}
+{"ms": 0.8120000002236338, "hit": false, "t": 2988.8892343, "ev": "disk_get", "th": "prefetch"}
+{"uid": 1, "c": 0, "chars": 49, "steps": 16, "t": 2988.8895262, "ev": "chunk_req", "th": "speech"}
+{"ms": 0.6794000000809319, "hit": false, "t": 2988.8907644, "ev": "disk_get", "th": "Thread-8 (job)"}
+{"t": 2988.7644166, "ev": "res", "cpu_pct": 0.5, "ram_mb": 186.59375, "gpu_util": 10, "vram_mb": 4939, "vs": {"cpu": 12.4, "ram": 18.235267639160156, "gpu_utilization": 10.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 2989.9018239, "ev": "res", "cpu_pct": 2.2, "ram_mb": 195.51171875, "gpu_util": 66, "vram_mb": 4939, "vs": {"cpu": 20.9, "ram": 18.238636016845703, "gpu_utilization": 49.0, "vram": 4.82, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "bg", "chars": 13, "steps": 16, "waited": 1.8899999759014463e-05, "took": 1.2548392000003332, "status": 200, "kb": 45, "attempt": 0, "sent_wall": 1797511443.048134, "t": 2990.1425755, "ev": "req", "th": "prefetch"}
+{"ms": 2.102599999943777, "kb": 37, "t": 2990.14848, "ev": "disk_put", "th": "prefetch"}
+{"t": 2991.0637247, "ev": "res", "cpu_pct": 4.3, "ram_mb": 217.1796875, "gpu_util": 56, "vram_mb": 4943, "vs": {"cpu": 49.0, "ram": 18.273094177246094, "gpu_utilization": 56.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "line", "chars": 49, "steps": 16, "waited": 1.251976999999897, "took": 1.0989260000001195, "status": 200, "kb": 119, "attempt": 0, "sent_wall": 1797511444.3031633, "t": 2991.2416917, "ev": "req", "th": "Thread-8 (job)"}
+{"ms": 2.2804999998697895, "kb": 96, "t": 2991.2500647, "ev": "disk_put", "th": "Thread-8 (job)"}
+{"uid": 1, "c": 0, "how": "made now", "ok": true, "t": 2991.2502132, "ev": "chunk_got", "th": "speech"}
+{"uid": 1, "c": 0, "ms": 10.74719999996887, "t": 2991.2610292, "ev": "post", "th": "speech"}
+{"uid": 1, "t": 2991.2977879, "ev": "play_start", "th": "Dummy-13"}
+{"t": 2992.2368825, "ev": "res", "cpu_pct": 1.0, "ram_mb": 220.171875, "gpu_util": 3, "vram_mb": 4943, "vs": {"cpu": 40.7, "ram": 18.28600311279297, "gpu_utilization": 3.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 99, "steps": 16, "waited": 2.352623599999788, "took": 1.3461382000000413, "status": 200, "kb": 220, "attempt": 0, "sent_wall": 1797511445.4022746, "t": 2992.5880149, "ev": "req", "th": "prefetch"}
+{"ms": 2.254800000173418, "kb": 182, "t": 2992.597245, "ev": "disk_put", "th": "prefetch"}
+{"uid": 1, "t": 2993.3376548, "ev": "play_end", "th": "Dummy-13"}
+{"i": 0, "t": 2993.446256, "ev": "bench_done", "th": "MainThread"}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 28, "steps": 16, "waited": 3.699853300000086, "took": 0.9709794999998849, "status": 200, "kb": 82, "attempt": 0, "sent_wall": 1797511446.7485812, "t": 2993.5591626, "ev": "req", "th": "prefetch"}
+{"ms": 2.420799999981682, "kb": 68, "t": 2993.5653937, "ev": "disk_put", "th": "prefetch"}
+{"t": 2993.3986137, "ev": "res", "cpu_pct": 0.6, "ram_mb": 222.98046875, "gpu_util": 65, "vram_mb": 4943, "vs": {"cpu": 0.0, "ram": 18.300247192382812, "gpu_utilization": 2.0, "vram": 4.83, "total_vram": 8.0}}
+{"i": 1, "who": "McNab", "chars": 13, "t": 2994.4476674, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 2, "id": "bench.rpy:1", "chars": 13, "next": 5, "t": 2994.4477671, "ev": "line_in", "th": "MainThread"}
+{"uid": 5, "trace": 2, "who": "McNab", "chars": 13, "speed_mult": 1.0, "t": 2994.4482049, "ev": "speak", "th": "MainThread"}
+{"uid": 5, "who": "McNab", "t": 2994.4486939, "ev": "q_take", "th": "speech"}
+{"uid": 5, "chunks": 1, "chars": 13, "sentences": 1, "profile": true, "t": 2994.4488028, "ev": "prep", "th": "speech"}
+{"uid": 5, "c": 0, "chars": 13, "steps": 16, "t": 2994.4488223, "ev": "chunk_req", "th": "speech"}
+{"uid": 5, "c": 0, "how": "ready", "ok": true, "t": 2994.4499628, "ev": "chunk_got", "th": "speech"}
+{"uid": 5, "c": 0, "ms": 1.2361999997665407, "t": 2994.451215, "ev": "post", "th": "speech"}
+{"uid": 5, "t": 2994.457669, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 2, "t": 2994.460022, "ev": "ui_done", "th": "MainThread"}
+{"who": "Serena", "tier": "bg", "jobs": 1, "chars": 28, "speed_mult": 1.0, "t": 2994.4603127, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 99, "speed_mult": 1.0, "t": 2994.4607396, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 4, "speed_mult": 1.0, "t": 2994.4610686, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.3538000000844477, "hit": false, "t": 2994.461587, "ev": "disk_get", "th": "prefetch"}
+{"t": 2994.5733419, "ev": "res", "cpu_pct": 1.1, "ram_mb": 223.29296875, "gpu_util": 9, "vram_mb": 4943, "vs": {"cpu": 14.4, "ram": 18.297901153564453, "gpu_utilization": 9.0, "vram": 4.83, "total_vram": 8.0}}
+{"uid": 5, "t": 2995.2576837, "ev": "play_end", "th": "Dummy-13"}
+{"i": 1, "t": 2995.3115499, "ev": "bench_done", "th": "MainThread"}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 4, "steps": 16, "waited": 1.4599999758502236e-05, "took": 0.8989090999998552, "status": 200, "kb": 46, "attempt": 0, "sent_wall": 1797511448.6220207, "t": 2995.3605317, "ev": "req", "th": "prefetch"}
+{"ms": 2.2615999996560276, "kb": 35, "t": 2995.3646088, "ev": "disk_put", "th": "prefetch"}
+{"t": 2995.700549, "ev": "res", "cpu_pct": 1.0, "ram_mb": 223.16796875, "gpu_util": 0, "vram_mb": 4943, "vs": {"cpu": 27.8, "ram": 18.312252044677734, "gpu_utilization": 3.0, "vram": 4.83, "total_vram": 8.0}}
+{"i": 2, "who": "Serena", "chars": 28, "t": 2996.3057996, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 3, "id": "bench.rpy:2", "chars": 28, "next": 5, "t": 2996.3058828, "ev": "line_in", "th": "MainThread"}
+{"uid": 9, "trace": 3, "who": "Serena", "chars": 28, "speed_mult": 1.0, "t": 2996.3062645, "ev": "speak", "th": "MainThread"}
+{"uid": 9, "who": "Serena", "t": 2996.3067375, "ev": "q_take", "th": "speech"}
+{"uid": 9, "chunks": 1, "chars": 28, "sentences": 1, "profile": true, "t": 2996.3068375, "ev": "prep", "th": "speech"}
+{"uid": 9, "c": 0, "chars": 28, "steps": 16, "t": 2996.306852, "ev": "chunk_req", "th": "speech"}
+{"uid": 9, "c": 0, "how": "ready", "ok": true, "t": 2996.3075982, "ev": "chunk_got", "th": "speech"}
+{"uid": 9, "c": 0, "ms": 0.9721999999783293, "t": 2996.3085838, "ev": "post", "th": "speech"}
+{"trace": 3, "t": 2996.3168877, "ev": "ui_done", "th": "MainThread"}
+{"who": "McNab", "tier": "bg", "jobs": 1, "chars": 99, "speed_mult": 1.0, "t": 2996.3172087, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 4, "speed_mult": 1.0, "t": 2996.317645, "ev": "pf_start", "th": "MainThread"}
+{"uid": 9, "t": 2996.3177615, "ev": "play_start", "th": "Dummy-13"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 2996.3181637, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.49489999992147204, "hit": false, "t": 2996.3188383, "ev": "disk_get", "th": "prefetch"}
+{"t": 2996.8301918, "ev": "res", "cpu_pct": 0.8, "ram_mb": 223.26171875, "gpu_util": 71, "vram_mb": 4943, "vs": {"cpu": 19.8, "ram": 18.2760009765625, "gpu_utilization": 71.0, "vram": 4.83, "total_vram": 8.0}}
+{"ms": 2.517400000215275, "ok": true, "t": 2997.3068163, "ev": "health", "th": "Thread-27 (work)"}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 42, "steps": 16, "waited": 1.4700000065204222e-05, "took": 1.0063199000001077, "status": 200, "kb": 98, "attempt": 0, "sent_wall": 1797511450.479272, "t": 2997.3251935, "ev": "req", "th": "prefetch"}
+{"ms": 2.34630000022662, "kb": 81, "t": 2997.3316058, "ev": "disk_put", "th": "prefetch"}
+{"uid": 9, "t": 2997.7574696, "ev": "play_end", "th": "Dummy-13"}
+{"i": 2, "t": 2997.8338481, "ev": "bench_done", "th": "MainThread"}
+{"t": 2997.9582726, "ev": "res", "cpu_pct": 0.8, "ram_mb": 223.19921875, "gpu_util": 0, "vram_mb": 4943, "vs": {"cpu": 28.0, "ram": 18.29358673095703, "gpu_utilization": 0.0, "vram": 4.83, "total_vram": 8.0}}
+{"i": 3, "who": "McNab", "chars": 99, "t": 2998.8486027, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 4, "id": "bench.rpy:3", "chars": 99, "next": 5, "t": 2998.8486919, "ev": "line_in", "th": "MainThread"}
+{"uid": 13, "trace": 4, "who": "McNab", "chars": 99, "speed_mult": 1.0, "t": 2998.8491115, "ev": "speak", "th": "MainThread"}
+{"uid": 13, "who": "McNab", "t": 2998.8495908, "ev": "q_take", "th": "speech"}
+{"uid": 13, "chunks": 1, "chars": 99, "sentences": 1, "profile": true, "t": 2998.8497067, "ev": "prep", "th": "speech"}
+{"uid": 13, "c": 0, "chars": 99, "steps": 16, "t": 2998.8497228, "ev": "chunk_req", "th": "speech"}
+{"uid": 13, "c": 0, "how": "ready", "ok": true, "t": 2998.8504739, "ev": "chunk_got", "th": "speech"}
+{"uid": 13, "c": 0, "ms": 0.9627999997974257, "t": 2998.8514492, "ev": "post", "th": "speech"}
+{"uid": 13, "t": 2998.8576543, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 4, "t": 2998.8593832, "ev": "ui_done", "th": "MainThread"}
+{"who": "Davis", "tier": "bg", "jobs": 1, "chars": 4, "speed_mult": 1.0, "t": 2998.8596491, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 2998.8601112, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 72, "speed_mult": 1.0, "t": 2998.8604674, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.2509999999347201, "hit": false, "t": 2998.8608896, "ev": "disk_get", "th": "prefetch"}
+{"t": 2999.083347, "ev": "res", "cpu_pct": 0.7, "ram_mb": 223.2734375, "gpu_util": 100, "vram_mb": 4943, "vs": {"cpu": 23.5, "ram": 18.272235870361328, "gpu_utilization": 100.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 72, "steps": 16, "waited": 1.560000009703799e-05, "took": 1.500251599999956, "status": 200, "kb": 156, "attempt": 0, "sent_wall": 1797511453.021324, "t": 3000.361177, "ev": "req", "th": "prefetch"}
+{"t": 3000.21451, "ev": "res", "cpu_pct": 0.3, "ram_mb": 223.27734375, "gpu_util": 1, "vram_mb": 4943, "vs": {"cpu": 37.0, "ram": 18.294384002685547, "gpu_utilization": 1.0, "vram": 4.83, "total_vram": 8.0}}
+{"ms": 2.1086000001560024, "kb": 121, "t": 3000.36789, "ev": "disk_put", "th": "prefetch"}
+{"t": 3001.3694856, "ev": "res", "cpu_pct": 0.3, "ram_mb": 224.08203125, "gpu_util": 1, "vram_mb": 4943, "vs": {"cpu": 4.8, "ram": 18.300262451171875, "gpu_utilization": 1.0, "vram": 4.83, "total_vram": 8.0}}
+{"t": 3002.4944864, "ev": "res", "cpu_pct": 0.0, "ram_mb": 224.08203125, "gpu_util": 0, "vram_mb": 4943, "vs": {"cpu": 3.8, "ram": 18.2923583984375, "gpu_utilization": 0.0, "vram": 4.83, "total_vram": 8.0}}
+{"uid": 13, "t": 3002.7373002, "ev": "play_end", "th": "Dummy-13"}
+{"i": 3, "t": 3002.7779455, "ev": "bench_done", "th": "MainThread"}
+{"t": 3003.6179564, "ev": "res", "cpu_pct": 0.0, "ram_mb": 224.0859375, "gpu_util": 1, "vram_mb": 4943, "vs": {"cpu": 2.4, "ram": 18.29349136352539, "gpu_utilization": 1.0, "vram": 4.83, "total_vram": 8.0}}
+{"i": 4, "who": "Davis", "chars": 4, "t": 3003.774112, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 5, "id": "bench.rpy:4", "chars": 4, "next": 5, "t": 3003.7741914, "ev": "line_in", "th": "MainThread"}
+{"uid": 17, "trace": 5, "who": "Davis", "chars": 4, "speed_mult": 1.0, "t": 3003.7746287, "ev": "speak", "th": "MainThread"}
+{"uid": 17, "who": "Davis", "t": 3003.775094, "ev": "q_take", "th": "speech"}
+{"uid": 17, "chunks": 1, "chars": 4, "sentences": 1, "profile": true, "t": 3003.7751859, "ev": "prep", "th": "speech"}
+{"uid": 17, "c": 0, "chars": 4, "steps": 16, "t": 3003.7752025, "ev": "chunk_req", "th": "speech"}
+{"uid": 17, "c": 0, "how": "ready", "ok": true, "t": 3003.7759623, "ev": "chunk_got", "th": "speech"}
+{"uid": 17, "c": 0, "ms": 0.8794999998826825, "t": 3003.7768545, "ev": "post", "th": "speech"}
+{"uid": 17, "t": 3003.777449, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 5, "t": 3003.785092, "ev": "ui_done", "th": "MainThread"}
+{"who": "Serena", "tier": "bg", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3003.7853749, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 72, "speed_mult": 1.0, "t": 3003.7857734, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 93, "speed_mult": 1.0, "t": 3003.7861191, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.24399999983870657, "hit": false, "t": 3003.786531, "ev": "disk_get", "th": "prefetch"}
+{"uid": 17, "t": 3004.5373595, "ev": "play_end", "th": "Dummy-13"}
+{"i": 4, "t": 3004.6349985, "ev": "bench_done", "th": "MainThread"}
+{"t": 3004.7438667, "ev": "res", "cpu_pct": 0.2, "ram_mb": 224.16796875, "gpu_util": 98, "vram_mb": 4943, "vs": {"cpu": 23.5, "ram": 18.30390167236328, "gpu_utilization": 98.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 93, "steps": 16, "waited": 1.650000012887176e-05, "took": 1.4047236999999768, "status": 200, "kb": 214, "attempt": 0, "sent_wall": 1797511457.946966, "t": 3005.1912918, "ev": "req", "th": "prefetch"}
+{"ms": 2.077499999813881, "kb": 173, "t": 3005.2018027, "ev": "disk_put", "th": "prefetch"}
+{"i": 5, "who": "Serena", "chars": 51, "t": 3005.634526, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 6, "id": "bench.rpy:5", "chars": 51, "next": 5, "t": 3005.6346098, "ev": "line_in", "th": "MainThread"}
+{"uid": 21, "trace": 6, "who": "Serena", "chars": 51, "speed_mult": 1.0, "t": 3005.6350098, "ev": "speak", "th": "MainThread"}
+{"uid": 21, "who": "Serena", "t": 3005.6354424, "ev": "q_take", "th": "speech"}
+{"uid": 21, "chunks": 1, "chars": 42, "sentences": 1, "profile": true, "t": 3005.635554, "ev": "prep", "th": "speech"}
+{"uid": 21, "c": 0, "chars": 42, "steps": 16, "t": 3005.6355692, "ev": "chunk_req", "th": "speech"}
+{"uid": 21, "c": 0, "how": "ready", "ok": true, "t": 3005.6362934, "ev": "chunk_got", "th": "speech"}
+{"uid": 21, "c": 0, "ms": 0.8576999998695101, "t": 3005.6371643, "ev": "post", "th": "speech"}
+{"uid": 21, "t": 3005.6372772, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 6, "t": 3005.6456895, "ev": "ui_done", "th": "MainThread"}
+{"who": "Davis", "tier": "bg", "jobs": 1, "chars": 72, "speed_mult": 1.0, "t": 3005.645974, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 93, "speed_mult": 1.0, "t": 3005.6464052, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 26, "speed_mult": 1.0, "t": 3005.6467431, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.23699999974269303, "hit": false, "t": 3005.6471527, "ev": "disk_get", "th": "prefetch"}
+{"t": 3005.9259777, "ev": "res", "cpu_pct": 0.3, "ram_mb": 224.57421875, "gpu_util": 19, "vram_mb": 4942, "vs": {"cpu": 27.1, "ram": 18.310054779052734, "gpu_utilization": 67.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 26, "steps": 16, "waited": 1.430000020263833e-05, "took": 0.9367446999999629, "status": 200, "kb": 80, "attempt": 0, "sent_wall": 1797511459.8075845, "t": 3006.583931, "ev": "req", "th": "prefetch"}
+{"ms": 2.2702000001117995, "kb": 66, "t": 3006.5898677, "ev": "disk_put", "th": "prefetch"}
+{"t": 3007.0520734, "ev": "res", "cpu_pct": 0.1, "ram_mb": 224.5, "gpu_util": 1, "vram_mb": 4942, "vs": {"cpu": 28.2, "ram": 18.304515838623047, "gpu_utilization": 1.0, "vram": 4.83, "total_vram": 8.0}}
+{"ms": 1.7229000000043015, "ok": true, "t": 3007.3062953, "ev": "health", "th": "Thread-50 (work)"}
+{"uid": 21, "t": 3007.3772012, "ev": "play_end", "th": "Dummy-13"}
+{"i": 5, "t": 3007.4786306, "ev": "bench_done", "th": "MainThread"}
+{"t": 3008.1774327, "ev": "res", "cpu_pct": 0.0, "ram_mb": 224.50390625, "gpu_util": 0, "vram_mb": 4942, "vs": {"cpu": 3.5, "ram": 18.296554565429688, "gpu_utilization": 0.0, "vram": 4.83, "total_vram": 8.0}}
+{"i": 6, "who": "Davis", "chars": 72, "t": 3008.4881639, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 7, "id": "bench.rpy:6", "chars": 72, "next": 5, "t": 3008.4882549, "ev": "line_in", "th": "MainThread"}
+{"uid": 25, "trace": 7, "who": "Davis", "chars": 72, "speed_mult": 1.0, "t": 3008.4886899, "ev": "speak", "th": "MainThread"}
+{"uid": 25, "who": "Davis", "t": 3008.4892208, "ev": "q_take", "th": "speech"}
+{"uid": 25, "chunks": 1, "chars": 72, "sentences": 1, "profile": true, "t": 3008.4893769, "ev": "prep", "th": "speech"}
+{"uid": 25, "c": 0, "chars": 72, "steps": 16, "t": 3008.4893972, "ev": "chunk_req", "th": "speech"}
+{"uid": 25, "c": 0, "how": "ready", "ok": true, "t": 3008.4902438, "ev": "chunk_got", "th": "speech"}
+{"uid": 25, "c": 0, "ms": 0.9172999998554587, "t": 3008.4911756, "ev": "post", "th": "speech"}
+{"uid": 25, "t": 3008.4974046, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 7, "t": 3008.4994416, "ev": "ui_done", "th": "MainThread"}
+{"who": "(narrator)", "tier": "bg", "jobs": 1, "chars": 93, "speed_mult": 1.0, "t": 3008.4998419, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 26, "speed_mult": 1.0, "t": 3008.5002421, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3008.5005498, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 314, "speed_mult": 1.0, "t": 3008.5010061, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.5192000003262365, "hit": false, "t": 3008.5012483, "ev": "disk_get", "th": "prefetch"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3008.5016172, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.7226000002447108, "hit": false, "t": 3008.5021078, "ev": "disk_get", "th": "prefetch"}
+{"ms": 0.4903999997623032, "hit": false, "t": 3008.5025514, "ev": "disk_get", "th": "prefetch"}
+{"t": 3009.3063651, "ev": "res", "cpu_pct": 0.5, "ram_mb": 224.6328125, "gpu_util": 60, "vram_mb": 4942, "vs": {"cpu": 17.9, "ram": 18.29986572265625, "gpu_utilization": 60.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 13, "steps": 16, "waited": 2.300000005561742e-05, "took": 1.0320897000001423, "status": 200, "kb": 63, "attempt": 0, "sent_wall": 1797511462.6616871, "t": 3009.5333783, "ev": "req", "th": "prefetch"}
+{"ms": 1.9265000000814325, "kb": 52, "t": 3009.5382161, "ev": "disk_put", "th": "prefetch"}
+{"t": 3010.4374942, "ev": "res", "cpu_pct": 0.3, "ram_mb": 224.61328125, "gpu_util": 85, "vram_mb": 4942, "vs": {"cpu": 0.0, "ram": 18.310291290283203, "gpu_utilization": 1.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 75, "steps": 16, "waited": 1.0314143000000513, "took": 1.0961261999996168, "status": 200, "kb": 164, "attempt": 0, "sent_wall": 1797511463.6939335, "t": 3010.6296615, "ev": "req", "th": "prefetch"}
+{"ms": 2.083200000015495, "kb": 135, "t": 3010.6369577, "ev": "disk_put", "th": "prefetch"}
+{"ms": 0.22079999962443253, "hit": false, "t": 3010.6372365, "ev": "disk_get", "th": "prefetch"}
+{"uid": 25, "t": 3011.0770806, "ev": "play_end", "th": "Dummy-13"}
+{"i": 6, "t": 3011.1158813, "ev": "bench_done", "th": "MainThread"}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 42, "steps": 16, "waited": 2.127245600000151, "took": 0.9707386000000042, "status": 200, "kb": 91, "attempt": 0, "sent_wall": 1797511464.7902117, "t": 3011.6005521, "ev": "req", "th": "prefetch"}
+{"ms": 2.4950999995780876, "kb": 71, "t": 3011.6081159, "ev": "disk_put", "th": "prefetch"}
+{"t": 3011.5994343, "ev": "res", "cpu_pct": 0.2, "ram_mb": 224.66796875, "gpu_util": 2, "vram_mb": 4943, "vs": {"cpu": 39.9, "ram": 18.317699432373047, "gpu_utilization": 2.0, "vram": 4.83, "total_vram": 8.0}}
+{"i": 7, "who": "(narrator)", "chars": 93, "t": 3012.1202173, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 8, "id": "bench.rpy:7", "chars": 93, "next": 5, "t": 3012.120305, "ev": "line_in", "th": "MainThread"}
+{"uid": 31, "trace": 8, "who": "(narrator)", "chars": 93, "speed_mult": 1.0, "t": 3012.1207278, "ev": "speak", "th": "MainThread"}
+{"uid": 31, "who": "(narrator)", "t": 3012.1225274, "ev": "q_take", "th": "speech"}
+{"uid": 31, "chunks": 1, "chars": 93, "sentences": 1, "profile": true, "t": 3012.1226432, "ev": "prep", "th": "speech"}
+{"uid": 31, "c": 0, "chars": 93, "steps": 16, "t": 3012.1226583, "ev": "chunk_req", "th": "speech"}
+{"uid": 31, "c": 0, "how": "ready", "ok": true, "t": 3012.123907, "ev": "chunk_got", "th": "speech"}
+{"uid": 31, "c": 0, "ms": 1.7688000002635818, "t": 3012.1256888, "ev": "post", "th": "speech"}
+{"trace": 8, "t": 3012.1320401, "ev": "ui_done", "th": "MainThread"}
+{"who": "McNab", "tier": "bg", "jobs": 1, "chars": 26, "speed_mult": 1.0, "t": 3012.1324014, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3012.1327427, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 314, "speed_mult": 1.0, "t": 3012.1331701, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3012.1334811, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3012.1337793, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.292899999749352, "hit": false, "t": 3012.1342292, "ev": "disk_get", "th": "prefetch"}
+{"uid": 31, "t": 3012.137204, "ev": "play_start", "th": "Dummy-13"}
+{"t": 3012.7470084, "ev": "res", "cpu_pct": 0.3, "ram_mb": 224.63671875, "gpu_util": 100, "vram_mb": 4943, "vs": {"cpu": 23.3, "ram": 18.313724517822266, "gpu_utilization": 100.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 238, "steps": null, "waited": 0.9634670999998889, "took": 2.3153274999999667, "status": 200, "kb": 513, "attempt": 0, "sent_wall": 1797511465.7611241, "t": 3013.9160534, "ev": "req", "th": "prefetch"}
+{"ms": 2.7944999997089326, "kb": 423, "t": 3013.9358738, "ev": "disk_put", "th": "prefetch"}
+{"t": 3013.9427935, "ev": "res", "cpu_pct": 1.7, "ram_mb": 226.296875, "gpu_util": 1, "vram_mb": 4943, "vs": {"cpu": 48.4, "ram": 18.285064697265625, "gpu_utilization": 35.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 42, "steps": 16, "waited": 1.7819861000002675, "took": 1.0057060999997702, "status": 200, "kb": 88, "attempt": 0, "sent_wall": 1797511468.076634, "t": 3014.9219421, "ev": "req", "th": "prefetch"}
+{"ms": 2.301200000147219, "kb": 68, "t": 3014.9279161, "ev": "disk_put", "th": "prefetch"}
+{"t": 3015.0878534, "ev": "res", "cpu_pct": 0.5, "ram_mb": 226.22265625, "gpu_util": 2, "vram_mb": 4944, "vs": {"cpu": 32.5, "ram": 18.285354614257812, "gpu_utilization": 2.0, "vram": 4.83, "total_vram": 8.0}}
+{"uid": 31, "t": 3015.8268541, "ev": "play_end", "th": "Dummy-13"}
+{"i": 7, "t": 3015.8378873, "ev": "bench_done", "th": "MainThread"}
+{"t": 3016.2098489, "ev": "res", "cpu_pct": 0.3, "ram_mb": 226.2109375, "gpu_util": 0, "vram_mb": 4944, "vs": {"cpu": 4.2, "ram": 18.282535552978516, "gpu_utilization": 0.0, "vram": 4.83, "total_vram": 8.0}}
+{"i": 8, "who": "McNab", "chars": 26, "t": 3016.8343542, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 9, "id": "bench.rpy:8", "chars": 26, "next": 5, "t": 3016.8344408, "ev": "line_in", "th": "MainThread"}
+{"uid": 37, "trace": 9, "who": "McNab", "chars": 26, "speed_mult": 1.0, "t": 3016.8348814, "ev": "speak", "th": "MainThread"}
+{"uid": 37, "who": "McNab", "t": 3016.8353695, "ev": "q_take", "th": "speech"}
+{"uid": 37, "chunks": 1, "chars": 26, "sentences": 1, "profile": true, "t": 3016.8354742, "ev": "prep", "th": "speech"}
+{"uid": 37, "c": 0, "chars": 26, "steps": 16, "t": 3016.8354897, "ev": "chunk_req", "th": "speech"}
+{"uid": 37, "c": 0, "how": "ready", "ok": true, "t": 3016.8362535, "ev": "chunk_got", "th": "speech"}
+{"uid": 37, "c": 0, "ms": 0.9143000002040935, "t": 3016.8371806, "ev": "post", "th": "speech"}
+{"trace": 9, "t": 3016.8445884, "ev": "ui_done", "th": "MainThread"}
+{"who": "Serena", "tier": "bg", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3016.8449422, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 314, "speed_mult": 1.0, "t": 3016.845476, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3016.8458502, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3016.8461609, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 20, "speed_mult": 1.0, "t": 3016.8464299, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.23009999995338148, "hit": false, "t": 3016.8468354, "ev": "disk_get", "th": "prefetch"}
+{"uid": 37, "t": 3016.8569252, "ev": "play_start", "th": "Dummy-13"}
+{"ms": 16.54389999976047, "ok": true, "t": 3017.327, "ev": "health", "th": "Thread-71 (work)"}
+{"t": 3017.3415877, "ev": "res", "cpu_pct": 0.9, "ram_mb": 226.2734375, "gpu_util": 100, "vram_mb": 4943, "vs": {"cpu": 12.2, "ram": 18.317180633544922, "gpu_utilization": 100.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 20, "steps": 16, "waited": 1.6200000118260505e-05, "took": 1.1887977000001229, "status": 200, "kb": 73, "attempt": 0, "sent_wall": 1797511471.0072708, "t": 3018.0356701, "ev": "req", "th": "prefetch"}
+{"ms": 1.980600000024424, "kb": 60, "t": 3018.0408763, "ev": "disk_put", "th": "prefetch"}
+{"uid": 37, "t": 3018.2568194, "ev": "play_end", "th": "Dummy-13"}
+{"i": 8, "t": 3018.3598042, "ev": "bench_done", "th": "MainThread"}
+{"t": 3018.4686276, "ev": "res", "cpu_pct": 0.9, "ram_mb": 226.21484375, "gpu_util": 0, "vram_mb": 4943, "vs": {"cpu": 31.3, "ram": 18.26312255859375, "gpu_utilization": 0.0, "vram": 4.83, "total_vram": 8.0}}
+{"i": 9, "who": "Serena", "chars": 13, "t": 3019.3559733, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 10, "id": "bench.rpy:9", "chars": 13, "next": 5, "t": 3019.3560624, "ev": "line_in", "th": "MainThread"}
+{"uid": 43, "trace": 10, "who": "Serena", "chars": 13, "speed_mult": 1.0, "t": 3019.3564855, "ev": "speak", "th": "MainThread"}
+{"uid": 43, "who": "Serena", "t": 3019.3569849, "ev": "q_take", "th": "speech"}
+{"uid": 43, "chunks": 1, "chars": 13, "sentences": 1, "profile": true, "t": 3019.3570871, "ev": "prep", "th": "speech"}
+{"uid": 43, "c": 0, "chars": 13, "steps": 16, "t": 3019.3571028, "ev": "chunk_req", "th": "speech"}
+{"uid": 43, "c": 0, "how": "ready", "ok": true, "t": 3019.3577254, "ev": "chunk_got", "th": "speech"}
+{"uid": 43, "c": 0, "ms": 1.0931000001619395, "t": 3019.3588314, "ev": "post", "th": "speech"}
+{"trace": 10, "t": 3019.3662663, "ev": "ui_done", "th": "MainThread"}
+{"who": "McNab", "tier": "bg", "jobs": 2, "chars": 314, "speed_mult": 1.0, "t": 3019.366757, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3019.367202, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3019.367543, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 20, "speed_mult": 1.0, "t": 3019.3678244, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3019.3680884, "ev": "pf_start", "th": "MainThread"}
+{"uid": 43, "t": 3019.3715109, "ev": "play_start", "th": "Dummy-13"}
+{"t": 3019.5908024, "ev": "res", "cpu_pct": 0.7, "ram_mb": 226.21875, "gpu_util": 1, "vram_mb": 4943, "vs": {"cpu": 8.0, "ram": 18.270309448242188, "gpu_utilization": 1.0, "vram": 4.83, "total_vram": 8.0}}
+{"uid": 43, "t": 3020.4967442, "ev": "play_end", "th": "Dummy-13"}
+{"i": 9, "t": 3020.5436397, "ev": "bench_done", "th": "MainThread"}
+{"t": 3020.7134147, "ev": "res", "cpu_pct": 0.3, "ram_mb": 226.22265625, "gpu_util": 1, "vram_mb": 4943, "vs": {"cpu": 5.9, "ram": 18.29491424560547, "gpu_utilization": 2.0, "vram": 4.83, "total_vram": 8.0}}
+{"i": 10, "who": "McNab", "chars": 314, "t": 3021.5378047, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 11, "id": "bench.rpy:10", "chars": 314, "next": 5, "t": 3021.5379024, "ev": "line_in", "th": "MainThread"}
+{"uid": 49, "trace": 11, "who": "McNab", "chars": 314, "speed_mult": 1.0, "t": 3021.5383415, "ev": "speak", "th": "MainThread"}
+{"uid": 49, "who": "McNab", "t": 3021.5388953, "ev": "q_take", "th": "speech"}
+{"uid": 49, "chunks": 2, "chars": 314, "sentences": 3, "profile": true, "t": 3021.5390676, "ev": "prep", "th": "speech"}
+{"uid": 49, "c": 0, "chars": 75, "steps": 16, "t": 3021.5390846, "ev": "chunk_req", "th": "speech"}
+{"uid": 49, "c": 0, "how": "ready", "ok": true, "t": 3021.5399913, "ev": "chunk_got", "th": "speech"}
+{"uid": 49, "c": 0, "ms": 2.1323999999367516, "t": 3021.5421373, "ev": "post", "th": "speech"}
+{"uid": 49, "c": 1, "chars": 238, "steps": null, "t": 3021.5421699, "ev": "chunk_req", "th": "speech"}
+{"uid": 49, "c": 1, "how": "ready", "ok": true, "t": 3021.5425815, "ev": "chunk_got", "th": "speech"}
+{"uid": 49, "c": 1, "ms": 3.8940000004004105, "t": 3021.5464825, "ev": "post", "th": "speech"}
+{"uid": 49, "t": 3021.5468711, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 11, "t": 3021.5519206, "ev": "ui_done", "th": "MainThread"}
+{"who": "Davis", "tier": "bg", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3021.552311, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3021.5527006, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 20, "speed_mult": 1.0, "t": 3021.5530244, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3021.5533609, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 45, "speed_mult": 1.0, "t": 3021.553681, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.23570000030304072, "hit": false, "t": 3021.5540766, "ev": "disk_get", "th": "prefetch"}
+{"t": 3021.8368468, "ev": "res", "cpu_pct": 0.3, "ram_mb": 226.8203125, "gpu_util": 100, "vram_mb": 4942, "vs": {"cpu": 10.0, "ram": 18.278350830078125, "gpu_utilization": 100.0, "vram": 4.83, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 45, "steps": 16, "waited": 1.3899999885325087e-05, "took": 1.1904692000002797, "status": 200, "kb": 110, "attempt": 0, "sent_wall": 1797511475.7145083, "t": 3022.7445799, "ev": "req", "th": "prefetch"}
+{"ms": 2.293200000167417, "kb": 88, "t": 3022.7512822, "ev": "disk_put", "th": "prefetch"}
+{"t": 3022.9658403, "ev": "res", "cpu_pct": 0.6, "ram_mb": 226.84375, "gpu_util": 0, "vram_mb": 4942, "vs": {"cpu": 34.5, "ram": 18.282466888427734, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3024.0903883, "ev": "res", "cpu_pct": 0.1, "ram_mb": 226.84375, "gpu_util": 0, "vram_mb": 4942, "vs": {"cpu": 6.2, "ram": 18.284622192382812, "gpu_utilization": 0.0, "vram": 4.83, "total_vram": 8.0}}
+{"t": 3025.2122299, "ev": "res", "cpu_pct": 0.1, "ram_mb": 226.84375, "gpu_util": 1, "vram_mb": 4942, "vs": {"cpu": 4.9, "ram": 18.287399291992188, "gpu_utilization": 3.0, "vram": 4.83, "total_vram": 8.0}}
+{"t": 3026.3384455, "ev": "res", "cpu_pct": 0.0, "ram_mb": 226.84375, "gpu_util": 3, "vram_mb": 4942, "vs": {"cpu": 3.6, "ram": 18.275039672851562, "gpu_utilization": 3.0, "vram": 4.83, "total_vram": 8.0}}
+{"ms": 1.5837000000828994, "ok": true, "t": 3027.3234308, "ev": "health", "th": "Thread-94 (work)"}
+{"t": 3027.4611769, "ev": "res", "cpu_pct": 0.0, "ram_mb": 226.84375, "gpu_util": 9, "vram_mb": 4942, "vs": {"cpu": 3.9, "ram": 18.279010772705078, "gpu_utilization": 2.0, "vram": 4.83, "total_vram": 8.0}}
+{"t": 3028.5867512, "ev": "res", "cpu_pct": 0.2, "ram_mb": 226.84375, "gpu_util": 6, "vram_mb": 4942, "vs": {"cpu": 4.9, "ram": 18.278472900390625, "gpu_utilization": 6.0, "vram": 4.83, "total_vram": 8.0}}
+{"t": 3029.7104673, "ev": "res", "cpu_pct": 0.0, "ram_mb": 226.84375, "gpu_util": 18, "vram_mb": 4939, "vs": {"cpu": 0.0, "ram": 18.269763946533203, "gpu_utilization": 18.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3030.8461929, "ev": "res", "cpu_pct": 0.0, "ram_mb": 226.8671875, "gpu_util": 17, "vram_mb": 4945, "vs": {"cpu": 13.0, "ram": 18.267494201660156, "gpu_utilization": 17.0, "vram": 4.83, "total_vram": 8.0}}
+{"t": 3031.9674632, "ev": "res", "cpu_pct": 0.2, "ram_mb": 226.8671875, "gpu_util": 7, "vram_mb": 4945, "vs": {"cpu": 6.4, "ram": 18.26913070678711, "gpu_utilization": 5.0, "vram": 4.83, "total_vram": 8.0}}
+{"t": 3033.0943321, "ev": "res", "cpu_pct": 1.4, "ram_mb": 226.8671875, "gpu_util": 18, "vram_mb": 4933, "vs": {"cpu": 14.2, "ram": 18.27346420288086, "gpu_utilization": 18.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 49, "t": 3033.4563203, "ev": "play_end", "th": "Dummy-13"}
+{"i": 10, "t": 3033.5476603, "ev": "bench_done", "th": "MainThread"}
+{"t": 3034.2206702, "ev": "res", "cpu_pct": 0.3, "ram_mb": 226.8671875, "gpu_util": 6, "vram_mb": 4933, "vs": {"cpu": 3.9, "ram": 18.266685485839844, "gpu_utilization": 6.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 11, "who": "Davis", "chars": 44, "t": 3034.5463698, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 12, "id": "bench.rpy:11", "chars": 44, "next": 5, "t": 3034.5464578, "ev": "line_in", "th": "MainThread"}
+{"uid": 55, "trace": 12, "who": "Davis", "chars": 44, "speed_mult": 1.0, "t": 3034.5468882, "ev": "speak", "th": "MainThread"}
+{"uid": 55, "who": "Davis", "t": 3034.5474141, "ev": "q_take", "th": "speech"}
+{"uid": 55, "chunks": 1, "chars": 42, "sentences": 1, "profile": true, "t": 3034.5475519, "ev": "prep", "th": "speech"}
+{"uid": 55, "c": 0, "chars": 42, "steps": 16, "t": 3034.5475696, "ev": "chunk_req", "th": "speech"}
+{"uid": 55, "c": 0, "how": "ready", "ok": true, "t": 3034.5483212, "ev": "chunk_got", "th": "speech"}
+{"trace": 12, "t": 3034.5587256, "ev": "ui_done", "th": "MainThread"}
+{"who": "Davis", "tier": "bg", "jobs": 1, "chars": 42, "speed_mult": 1.0, "t": 3034.5590897, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 20, "speed_mult": 1.0, "t": 3034.5597806, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3034.5601646, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 45, "speed_mult": 1.0, "t": 3034.5604855, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 41, "speed_mult": 1.0, "t": 3034.5607919, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.4486999996515806, "hit": false, "t": 3034.5614028, "ev": "disk_get", "th": "prefetch"}
+{"uid": 55, "c": 0, "ms": 18.14329999979236, "t": 3034.5664781, "ev": "post", "th": "speech"}
+{"uid": 55, "t": 3034.5764745, "ev": "play_start", "th": "Dummy-13"}
+{"t": 3035.34438, "ev": "res", "cpu_pct": 2.5, "ram_mb": 227.08203125, "gpu_util": 41, "vram_mb": 4933, "vs": {"cpu": 16.8, "ram": 18.247825622558594, "gpu_utilization": 41.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 55, "t": 3036.0762486, "ev": "play_end", "th": "Dummy-13"}
+{"i": 11, "t": 3036.0854279, "ev": "bench_done", "th": "MainThread"}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 12, "steps": 16, "waited": 1.829999973779195e-05, "took": 1.7206516999999621, "status": 200, "kb": 63, "attempt": 0, "sent_wall": 1797511488.7218466, "t": 3036.2820998, "ev": "req", "th": "prefetch"}
+{"ms": 2.2379000001819804, "kb": 52, "t": 3036.2868318, "ev": "disk_put", "th": "prefetch"}
+{"ms": 0.12300000025788904, "hit": false, "t": 3036.2870033, "ev": "disk_get", "th": "prefetch"}
+{"t": 3036.4937546, "ev": "res", "cpu_pct": 0.5, "ram_mb": 227.0859375, "gpu_util": 50, "vram_mb": 4933, "vs": {"cpu": 26.9, "ram": 18.266204833984375, "gpu_utilization": 50.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 12, "who": "Davis", "chars": 42, "t": 3037.0921856, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 13, "id": "bench.rpy:12", "chars": 42, "next": 5, "t": 3037.0922734, "ev": "line_in", "th": "MainThread"}
+{"uid": 61, "trace": 13, "who": "Davis", "chars": 42, "speed_mult": 1.0, "t": 3037.0927071, "ev": "speak", "th": "MainThread"}
+{"uid": 61, "who": "Davis", "t": 3037.0932075, "ev": "q_take", "th": "speech"}
+{"uid": 61, "chunks": 1, "chars": 42, "sentences": 1, "profile": true, "t": 3037.0933118, "ev": "prep", "th": "speech"}
+{"uid": 61, "c": 0, "chars": 42, "steps": 16, "t": 3037.0933278, "ev": "chunk_req", "th": "speech"}
+{"uid": 61, "c": 0, "how": "ready", "ok": true, "t": 3037.0941068, "ev": "chunk_got", "th": "speech"}
+{"uid": 61, "c": 0, "ms": 0.813799999832554, "t": 3037.0949333, "ev": "post", "th": "speech"}
+{"uid": 61, "t": 3037.0963456, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 13, "t": 3037.1030007, "ev": "ui_done", "th": "MainThread"}
+{"who": "Serena", "tier": "bg", "jobs": 1, "chars": 20, "speed_mult": 1.0, "t": 3037.1033349, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3037.1037171, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 45, "speed_mult": 1.0, "t": 3037.1040283, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 41, "speed_mult": 1.0, "t": 3037.1042979, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 28, "speed_mult": 1.0, "t": 3037.1045444, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.24200000007112976, "hit": false, "t": 3037.1049246, "ev": "disk_get", "th": "prefetch"}
+{"t": 3037.6288426, "ev": "res", "cpu_pct": 0.3, "ram_mb": 227.125, "gpu_util": 36, "vram_mb": 4933, "vs": {"cpu": 18.9, "ram": 18.27033233642578, "gpu_utilization": 36.0, "vram": 4.82, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 28, "steps": null, "waited": 2.0200000108161476e-05, "took": 1.5793981000001622, "status": 200, "kb": 78, "attempt": 0, "sent_wall": 1797511490.4474463, "t": 3037.8664466, "ev": "req", "th": "prefetch"}
+{"ms": 2.2103000001152395, "kb": 64, "t": 3037.8732895, "ev": "disk_put", "th": "prefetch"}
+{"uid": 61, "t": 3038.5452408, "ev": "play_end", "th": "Dummy-13"}
+{"i": 12, "t": 3038.6075622, "ev": "bench_done", "th": "MainThread"}
+{"t": 3038.7791921, "ev": "res", "cpu_pct": 0.3, "ram_mb": 227.0859375, "gpu_util": 40, "vram_mb": 4933, "vs": {"cpu": 31.3, "ram": 18.277935028076172, "gpu_utilization": 40.0, "vram": 4.82, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 39, "steps": 16, "waited": 0.7616879000001973, "took": 1.6298385000000053, "status": 200, "kb": 93, "attempt": 0, "sent_wall": 1797511492.0270307, "t": 3039.4964715, "ev": "req", "th": "prefetch"}
+{"ms": 2.2186000001056527, "kb": 76, "t": 3039.5026979, "ev": "disk_put", "th": "prefetch"}
+{"i": 13, "who": "Serena", "chars": 20, "t": 3039.6110161, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 14, "id": "bench.rpy:13", "chars": 20, "next": 5, "t": 3039.6111005, "ev": "line_in", "th": "MainThread"}
+{"uid": 67, "trace": 14, "who": "Serena", "chars": 20, "speed_mult": 1.0, "t": 3039.6115367, "ev": "speak", "th": "MainThread"}
+{"uid": 67, "who": "Serena", "t": 3039.6120435, "ev": "q_take", "th": "speech"}
+{"ms": 2.6274000001649256, "ok": true, "t": 3039.6147265, "ev": "health", "th": "speech"}
+{"uid": 67, "chunks": 1, "chars": 20, "sentences": 1, "profile": true, "t": 3039.6147929, "ev": "prep", "th": "speech"}
+{"uid": 67, "c": 0, "chars": 20, "steps": 16, "t": 3039.6148088, "ev": "chunk_req", "th": "speech"}
+{"uid": 67, "c": 0, "how": "ready", "ok": true, "t": 3039.6157344, "ev": "chunk_got", "th": "speech"}
+{"uid": 67, "c": 0, "ms": 0.828300000193849, "t": 3039.6165756, "ev": "post", "th": "speech"}
+{"trace": 14, "t": 3039.6226832, "ev": "ui_done", "th": "MainThread"}
+{"who": "McNab", "tier": "bg", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3039.6230185, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 45, "speed_mult": 1.0, "t": 3039.6234189, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 41, "speed_mult": 1.0, "t": 3039.6237374, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 28, "speed_mult": 1.0, "t": 3039.6240154, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 4, "speed_mult": 1.0, "t": 3039.6243057, "ev": "pf_start", "th": "MainThread"}
+{"uid": 67, "t": 3039.6261754, "ev": "play_start", "th": "Dummy-13"}
+{"t": 3039.9259984, "ev": "res", "cpu_pct": 1.0, "ram_mb": 227.01953125, "gpu_util": 3, "vram_mb": 4933, "vs": {"cpu": 29.0, "ram": 18.26221466064453, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 67, "t": 3040.906093, "ev": "play_end", "th": "Dummy-13"}
+{"i": 13, "t": 3040.9112547, "ev": "bench_done", "th": "MainThread"}
+{"t": 3041.0520583, "ev": "res", "cpu_pct": 0.1, "ram_mb": 227.01953125, "gpu_util": 2, "vram_mb": 4933, "vs": {"cpu": 2.3, "ram": 18.26750946044922, "gpu_utilization": 2.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 14, "who": "McNab", "chars": 13, "t": 3041.9170801, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 15, "id": "bench.rpy:14", "chars": 13, "next": 5, "t": 3041.9171634, "ev": "line_in", "th": "MainThread"}
+{"uid": 73, "trace": 15, "who": "McNab", "chars": 13, "speed_mult": 1.0, "t": 3041.9192338, "ev": "speak", "th": "MainThread"}
+{"uid": 73, "who": "McNab", "t": 3041.9197235, "ev": "q_take", "th": "speech"}
+{"uid": 73, "chunks": 1, "chars": 13, "sentences": 1, "profile": true, "t": 3041.9198229, "ev": "prep", "th": "speech"}
+{"uid": 73, "c": 0, "chars": 13, "steps": 16, "t": 3041.9198383, "ev": "chunk_req", "th": "speech"}
+{"uid": 73, "c": 0, "how": "ready", "ok": true, "t": 3041.920665, "ev": "chunk_got", "th": "speech"}
+{"uid": 73, "c": 0, "ms": 0.6282999997893057, "t": 3041.9213064, "ev": "post", "th": "speech"}
+{"trace": 15, "t": 3041.9288166, "ev": "ui_done", "th": "MainThread"}
+{"who": "(narrator)", "tier": "bg", "jobs": 1, "chars": 45, "speed_mult": 1.0, "t": 3041.9291618, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 41, "speed_mult": 1.0, "t": 3041.9295929, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 28, "speed_mult": 1.0, "t": 3041.9299337, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 4, "speed_mult": 1.0, "t": 3041.9302253, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 39, "speed_mult": 1.0, "t": 3041.9304994, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.36100000033911783, "hit": false, "t": 3041.9310146, "ev": "disk_get", "th": "prefetch"}
+{"uid": 73, "t": 3041.936183, "ev": "play_start", "th": "Dummy-13"}
+{"t": 3042.1838011, "ev": "res", "cpu_pct": 0.3, "ram_mb": 227.09375, "gpu_util": 30, "vram_mb": 4933, "vs": {"cpu": 7.6, "ram": 18.276145935058594, "gpu_utilization": 100.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 73, "t": 3042.736062, "ev": "play_end", "th": "Dummy-13"}
+{"i": 14, "t": 3042.7790488, "ev": "bench_done", "th": "MainThread"}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 39, "steps": 16, "waited": 1.4599999758502236e-05, "took": 1.4678281000001334, "status": 200, "kb": 89, "attempt": 0, "sent_wall": 1797511496.0914469, "t": 3043.3988774, "ev": "req", "th": "prefetch"}
+{"ms": 2.179399999931775, "kb": 69, "t": 3043.4049209, "ev": "disk_put", "th": "prefetch"}
+{"t": 3043.3265659, "ev": "res", "cpu_pct": 0.5, "ram_mb": 227.09375, "gpu_util": 39, "vram_mb": 4933, "vs": {"cpu": 37.1, "ram": 18.27159881591797, "gpu_utilization": 39.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 15, "who": "(narrator)", "chars": 45, "t": 3043.7762672, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 16, "id": "bench.rpy:15", "chars": 45, "next": 5, "t": 3043.7763415, "ev": "line_in", "th": "MainThread"}
+{"uid": 79, "trace": 16, "who": "(narrator)", "chars": 45, "speed_mult": 1.0, "t": 3043.7766971, "ev": "speak", "th": "MainThread"}
+{"uid": 79, "who": "(narrator)", "t": 3043.778162, "ev": "q_take", "th": "speech"}
+{"uid": 79, "chunks": 1, "chars": 45, "sentences": 1, "profile": true, "t": 3043.7782804, "ev": "prep", "th": "speech"}
+{"uid": 79, "c": 0, "chars": 45, "steps": 16, "t": 3043.7783015, "ev": "chunk_req", "th": "speech"}
+{"uid": 79, "c": 0, "how": "ready", "ok": true, "t": 3043.7787668, "ev": "chunk_got", "th": "speech"}
+{"uid": 79, "c": 0, "ms": 0.6805000002714223, "t": 3043.7794571, "ev": "post", "th": "speech"}
+{"trace": 16, "t": 3043.7870518, "ev": "ui_done", "th": "MainThread"}
+{"who": "McNab", "tier": "bg", "jobs": 2, "chars": 41, "speed_mult": 1.0, "t": 3043.7874133, "ev": "pf_start", "th": "MainThread"}
+{"uid": 79, "t": 3043.7875024, "ev": "play_start", "th": "Dummy-13"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 28, "speed_mult": 1.0, "t": 3043.787914, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 4, "speed_mult": 1.0, "t": 3043.7882655, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 39, "speed_mult": 1.0, "t": 3043.7885997, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 71, "speed_mult": 1.0, "t": 3043.7889295, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.2564000001257227, "hit": false, "t": 3043.7893406, "ev": "disk_get", "th": "prefetch"}
+{"t": 3044.4800044, "ev": "res", "cpu_pct": 0.5, "ram_mb": 227.09375, "gpu_util": 53, "vram_mb": 4933, "vs": {"cpu": 17.9, "ram": 18.237472534179688, "gpu_utilization": 53.0, "vram": 4.82, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 29, "steps": 16, "waited": 1.4100000043981709e-05, "took": 1.2025956999996197, "status": 200, "kb": 82, "attempt": 0, "sent_wall": 1797511497.9497714, "t": 3044.9919688, "ev": "req", "th": "prefetch"}
+{"ms": 2.126200000020617, "kb": 67, "t": 3044.9977022, "ev": "disk_put", "th": "prefetch"}
+{"ms": 0.1268000000891334, "hit": false, "t": 3044.997882, "ev": "disk_get", "th": "prefetch"}
+{"uid": 79, "t": 3045.6760817, "ev": "play_end", "th": "Dummy-13"}
+{"i": 15, "t": 3045.7381284, "ev": "bench_done", "th": "MainThread"}
+{"t": 3045.6451135, "ev": "res", "cpu_pct": 0.3, "ram_mb": 227.03125, "gpu_util": 47, "vram_mb": 4933, "vs": {"cpu": 36.4, "ram": 18.218631744384766, "gpu_utilization": 52.0, "vram": 4.82, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 41, "steps": null, "waited": 1.990000009755022e-05, "took": 1.2826962999997704, "status": 200, "kb": 90, "attempt": 0, "sent_wall": 1797511499.158322, "t": 3046.2806207, "ev": "req", "th": "prefetch"}
+{"ms": 2.4146999999175023, "kb": 74, "t": 3046.2869923, "ev": "disk_put", "th": "prefetch"}
+{"i": 16, "who": "McNab", "chars": 41, "t": 3046.7488821, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 17, "id": "bench.rpy:16", "chars": 41, "next": 5, "t": 3046.7489661, "ev": "line_in", "th": "MainThread"}
+{"uid": 85, "trace": 17, "who": "McNab", "chars": 41, "speed_mult": 1.0, "t": 3046.749364, "ev": "speak", "th": "MainThread"}
+{"uid": 85, "who": "McNab", "t": 3046.7498425, "ev": "q_take", "th": "speech"}
+{"uid": 85, "chunks": 2, "chars": 41, "sentences": 2, "profile": true, "t": 3046.7499443, "ev": "prep", "th": "speech"}
+{"uid": 85, "c": 0, "chars": 12, "steps": 16, "t": 3046.7499589, "ev": "chunk_req", "th": "speech"}
+{"uid": 85, "c": 0, "how": "ready", "ok": true, "t": 3046.7504354, "ev": "chunk_got", "th": "speech"}
+{"uid": 85, "c": 0, "ms": 1.0863000002245826, "t": 3046.7515351, "ev": "post", "th": "speech"}
+{"uid": 85, "c": 1, "chars": 28, "steps": null, "t": 3046.7515596, "ev": "chunk_req", "th": "speech"}
+{"uid": 85, "c": 1, "how": "ready", "ok": true, "t": 3046.7522304, "ev": "chunk_got", "th": "speech"}
+{"uid": 85, "c": 1, "ms": 1.3295000003381574, "t": 3046.7535664, "ev": "post", "th": "speech"}
+{"uid": 85, "t": 3046.7564122, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 17, "t": 3046.7605861, "ev": "ui_done", "th": "MainThread"}
+{"who": "Serena", "tier": "bg", "jobs": 1, "chars": 28, "speed_mult": 1.0, "t": 3046.7609449, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 4, "speed_mult": 1.0, "t": 3046.7612744, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 39, "speed_mult": 1.0, "t": 3046.7615815, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 71, "speed_mult": 1.0, "t": 3046.7619424, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 26, "speed_mult": 1.0, "t": 3046.762237, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.22600000011152588, "hit": false, "t": 3046.7626132, "ev": "disk_get", "th": "prefetch"}
+{"t": 3046.7836664, "ev": "res", "cpu_pct": 0.6, "ram_mb": 227.03125, "gpu_util": 1, "vram_mb": 4933, "vs": {"cpu": 30.5, "ram": 18.241470336914062, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3047.9187297, "ev": "res", "cpu_pct": 1.1, "ram_mb": 227.0390625, "gpu_util": 44, "vram_mb": 4933, "vs": {"cpu": 0.0, "ram": 18.254058837890625, "gpu_utilization": 7.0, "vram": 4.82, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 26, "steps": 16, "waited": 1.3900000340072438e-05, "took": 1.3547429999998712, "status": 200, "kb": 81, "attempt": 0, "sent_wall": 1797511500.923045, "t": 3048.11739, "ev": "req", "th": "prefetch"}
+{"ms": 2.231199999641831, "kb": 67, "t": 3048.123161, "ev": "disk_put", "th": "prefetch"}
+{"t": 3049.0919706, "ev": "res", "cpu_pct": 0.8, "ram_mb": 226.96484375, "gpu_util": 1, "vram_mb": 4933, "vs": {"cpu": 26.9, "ram": 18.255889892578125, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 85, "t": 3049.2558557, "ev": "play_end", "th": "Dummy-13"}
+{"i": 16, "t": 3049.3578772, "ev": "bench_done", "th": "MainThread"}
+{"t": 3050.2162903, "ev": "res", "cpu_pct": 0.7, "ram_mb": 226.96484375, "gpu_util": 2, "vram_mb": 4933, "vs": {"cpu": 7.9, "ram": 18.259647369384766, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 17, "who": "Serena", "chars": 28, "t": 3050.3548893, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 18, "id": "bench.rpy:17", "chars": 28, "next": 5, "t": 3050.3549601, "ev": "line_in", "th": "MainThread"}
+{"uid": 91, "trace": 18, "who": "Serena", "chars": 28, "speed_mult": 1.0, "t": 3050.3553821, "ev": "speak", "th": "MainThread"}
+{"uid": 91, "who": "Serena", "t": 3050.3559312, "ev": "q_take", "th": "speech"}
+{"ms": 2.4123000002873596, "ok": true, "t": 3050.3583981, "ev": "health", "th": "speech"}
+{"uid": 91, "chunks": 1, "chars": 28, "sentences": 1, "profile": true, "t": 3050.3584575, "ev": "prep", "th": "speech"}
+{"uid": 91, "c": 0, "chars": 28, "steps": 16, "t": 3050.3584723, "ev": "chunk_req", "th": "speech"}
+{"uid": 91, "c": 0, "how": "ready", "ok": true, "t": 3050.3595965, "ev": "chunk_got", "th": "speech"}
+{"uid": 91, "c": 0, "ms": 1.473599999826547, "t": 3050.3610823, "ev": "post", "th": "speech"}
+{"trace": 18, "t": 3050.3664461, "ev": "ui_done", "th": "MainThread"}
+{"who": "Davis", "tier": "bg", "jobs": 1, "chars": 4, "speed_mult": 1.0, "t": 3050.3667588, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 39, "speed_mult": 1.0, "t": 3050.3670913, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 71, "speed_mult": 1.0, "t": 3050.3674051, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 26, "speed_mult": 1.0, "t": 3050.3677046, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 235, "speed_mult": 1.0, "t": 3050.3680673, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.2283000003444613, "hit": false, "t": 3050.368442, "ev": "disk_get", "th": "prefetch"}
+{"uid": 91, "t": 3050.3704538, "ev": "play_start", "th": "Dummy-13"}
+{"t": 3051.3418675, "ev": "res", "cpu_pct": 0.6, "ram_mb": 227.0390625, "gpu_util": 94, "vram_mb": 4933, "vs": {"cpu": 15.7, "ram": 18.262569427490234, "gpu_utilization": 94.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 91, "t": 3051.9958987, "ev": "play_end", "th": "Dummy-13"}
+{"i": 17, "t": 3052.0980183, "ev": "bench_done", "th": "MainThread"}
+{"t": 3052.4888097, "ev": "res", "cpu_pct": 0.5, "ram_mb": 227.04296875, "gpu_util": 1, "vram_mb": 4933, "vs": {"cpu": 20.9, "ram": 18.233837127685547, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 235, "steps": 16, "waited": 1.650000012887176e-05, "took": 2.5495648999999503, "status": 200, "kb": 532, "attempt": 0, "sent_wall": 1797511504.5288763, "t": 3052.9180432, "ev": "req", "th": "prefetch"}
+{"ms": 2.4059000002125686, "kb": 429, "t": 3052.9336239, "ev": "disk_put", "th": "prefetch"}
+{"i": 18, "who": "Davis", "chars": 4, "t": 3053.0879019, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 19, "id": "bench.rpy:18", "chars": 4, "next": 5, "t": 3053.0879916, "ev": "line_in", "th": "MainThread"}
+{"uid": 97, "trace": 19, "who": "Davis", "chars": 4, "speed_mult": 1.0, "t": 3053.0903381, "ev": "speak", "th": "MainThread"}
+{"uid": 97, "who": "Davis", "t": 3053.0908481, "ev": "q_take", "th": "speech"}
+{"uid": 97, "chunks": 1, "chars": 4, "sentences": 1, "profile": true, "t": 3053.09095, "ev": "prep", "th": "speech"}
+{"uid": 97, "c": 0, "chars": 4, "steps": 16, "t": 3053.0909661, "ev": "chunk_req", "th": "speech"}
+{"uid": 97, "c": 0, "how": "ready", "ok": true, "t": 3053.091838, "ev": "chunk_got", "th": "speech"}
+{"uid": 97, "c": 0, "ms": 0.6931000002623477, "t": 3053.0925446, "ev": "post", "th": "speech"}
+{"uid": 97, "t": 3053.0957357, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 19, "t": 3053.1004304, "ev": "ui_done", "th": "MainThread"}
+{"who": "Davis", "tier": "bg", "jobs": 1, "chars": 39, "speed_mult": 1.0, "t": 3053.100768, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 71, "speed_mult": 1.0, "t": 3053.1011672, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 26, "speed_mult": 1.0, "t": 3053.1014724, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 235, "speed_mult": 1.0, "t": 3053.1018442, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3053.1021274, "ev": "pf_start", "th": "MainThread"}
+{"t": 3053.6344632, "ev": "res", "cpu_pct": 1.3, "ram_mb": 227.81640625, "gpu_util": 1, "vram_mb": 4933, "vs": {"cpu": 27.3, "ram": 18.236648559570312, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 97, "t": 3053.85569, "ev": "play_end", "th": "Dummy-13"}
+{"i": 18, "t": 3053.9470973, "ev": "bench_done", "th": "MainThread"}
+{"t": 3054.7575391, "ev": "res", "cpu_pct": 0.3, "ram_mb": 227.81640625, "gpu_util": 3, "vram_mb": 4933, "vs": {"cpu": 5.4, "ram": 18.23601531982422, "gpu_utilization": 3.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 19, "who": "Davis", "chars": 39, "t": 3054.9445044, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 20, "id": "bench.rpy:19", "chars": 39, "next": 5, "t": 3054.9445827, "ev": "line_in", "th": "MainThread"}
+{"uid": 103, "trace": 20, "who": "Davis", "chars": 39, "speed_mult": 1.0, "t": 3054.9450286, "ev": "speak", "th": "MainThread"}
+{"uid": 103, "who": "Davis", "t": 3054.9455889, "ev": "q_take", "th": "speech"}
+{"uid": 103, "chunks": 1, "chars": 39, "sentences": 1, "profile": true, "t": 3054.9457122, "ev": "prep", "th": "speech"}
+{"uid": 103, "c": 0, "chars": 39, "steps": 16, "t": 3054.9457289, "ev": "chunk_req", "th": "speech"}
+{"uid": 103, "c": 0, "how": "ready", "ok": true, "t": 3054.9462029, "ev": "chunk_got", "th": "speech"}
+{"uid": 103, "c": 0, "ms": 1.0973000003104971, "t": 3054.9473131, "ev": "post", "th": "speech"}
+{"uid": 103, "t": 3054.9580764, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 20, "t": 3054.9608466, "ev": "ui_done", "th": "MainThread"}
+{"who": "McNab", "tier": "bg", "jobs": 2, "chars": 71, "speed_mult": 1.0, "t": 3054.961228, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 26, "speed_mult": 1.0, "t": 3054.9616913, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 235, "speed_mult": 1.0, "t": 3054.9621003, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3054.962371, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 41, "speed_mult": 1.0, "t": 3054.9626726, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.23570000030304072, "hit": false, "t": 3054.9630704, "ev": "disk_get", "th": "prefetch"}
+{"t": 3055.8762412, "ev": "res", "cpu_pct": 0.9, "ram_mb": 227.890625, "gpu_util": 35, "vram_mb": 4933, "vs": {"cpu": 16.4, "ram": 18.250408172607422, "gpu_utilization": 35.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 103, "t": 3056.4255862, "ev": "play_end", "th": "Dummy-13"}
+{"i": 19, "t": 3056.4751749, "ev": "bench_done", "th": "MainThread"}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 16, "steps": 16, "waited": 1.3600000329461182e-05, "took": 1.6337188999996215, "status": 200, "kb": 66, "attempt": 0, "sent_wall": 1797511509.1235023, "t": 3056.596823, "ev": "req", "th": "prefetch"}
+{"ms": 2.276700000038545, "kb": 55, "t": 3056.6021667, "ev": "disk_put", "th": "prefetch"}
+{"ms": 0.1505999998698826, "hit": false, "t": 3056.602371, "ev": "disk_get", "th": "prefetch"}
+{"t": 3057.0255348, "ev": "res", "cpu_pct": 0.2, "ram_mb": 227.890625, "gpu_util": 35, "vram_mb": 4933, "vs": {"cpu": 32.7, "ram": 18.239242553710938, "gpu_utilization": 35.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 20, "who": "McNab", "chars": 71, "t": 3057.4822465, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 21, "id": "bench.rpy:20", "chars": 71, "next": 5, "t": 3057.4823312, "ev": "line_in", "th": "MainThread"}
+{"uid": 109, "trace": 21, "who": "McNab", "chars": 71, "speed_mult": 1.0, "t": 3057.4827425, "ev": "speak", "th": "MainThread"}
+{"uid": 109, "who": "McNab", "t": 3057.4832427, "ev": "q_take", "th": "speech"}
+{"uid": 109, "chunks": 2, "chars": 71, "sentences": 2, "profile": true, "t": 3057.4833552, "ev": "prep", "th": "speech"}
+{"uid": 109, "c": 0, "chars": 29, "steps": 16, "t": 3057.4833741, "ev": "chunk_req", "th": "speech"}
+{"uid": 109, "c": 0, "how": "ready", "ok": true, "t": 3057.4841182, "ev": "chunk_got", "th": "speech"}
+{"uid": 109, "c": 0, "ms": 1.3125000000400178, "t": 3057.4854433, "ev": "post", "th": "speech"}
+{"uid": 109, "c": 1, "chars": 41, "steps": null, "t": 3057.485469, "ev": "chunk_req", "th": "speech"}
+{"uid": 109, "c": 1, "how": "ready", "ok": true, "t": 3057.4864797, "ev": "chunk_got", "th": "speech"}
+{"uid": 109, "c": 1, "ms": 0.3917999997611332, "t": 3057.4868779, "ev": "post", "th": "speech"}
+{"trace": 21, "t": 3057.4935532, "ev": "ui_done", "th": "MainThread"}
+{"who": "Serena", "tier": "bg", "jobs": 1, "chars": 26, "speed_mult": 1.0, "t": 3057.4938938, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 235, "speed_mult": 1.0, "t": 3057.4943372, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3057.4946181, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 41, "speed_mult": 1.0, "t": 3057.4949591, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 16, "speed_mult": 1.0, "t": 3057.4952577, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.25200000027325586, "hit": false, "t": 3057.495679, "ev": "disk_get", "th": "prefetch"}
+{"uid": 109, "t": 3057.4957661, "ev": "play_start", "th": "Dummy-13"}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 24, "steps": null, "waited": 1.9500000234984327e-05, "took": 1.5667468999999983, "status": 200, "kb": 78, "attempt": 0, "sent_wall": 1797511510.7628129, "t": 3058.1691617, "ev": "req", "th": "prefetch"}
+{"ms": 2.2254000000430096, "kb": 64, "t": 3058.17605, "ev": "disk_put", "th": "prefetch"}
+{"t": 3058.1596438, "ev": "res", "cpu_pct": 0.9, "ram_mb": 227.9296875, "gpu_util": 35, "vram_mb": 4933, "vs": {"cpu": 33.4, "ram": 18.236919403076172, "gpu_utilization": 34.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3059.3544029, "ev": "res", "cpu_pct": 0.3, "ram_mb": 227.89453125, "gpu_util": 31, "vram_mb": 4933, "vs": {"cpu": 15.9, "ram": 18.24248504638672, "gpu_utilization": 31.0, "vram": 4.82, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 16, "steps": 16, "waited": 0.6736611999999695, "took": 1.6139319999997497, "status": 200, "kb": 68, "attempt": 0, "sent_wall": 1797511512.32976, "t": 3059.7832939, "ev": "req", "th": "prefetch"}
+{"ms": 2.298700000210374, "kb": 53, "t": 3059.7886471, "ev": "disk_put", "th": "prefetch"}
+{"uid": 109, "t": 3060.5155035, "ev": "play_end", "th": "Dummy-13"}
+{"i": 20, "t": 3060.5497369, "ev": "bench_done", "th": "MainThread"}
+{"t": 3060.501956, "ev": "res", "cpu_pct": 0.2, "ram_mb": 227.8203125, "gpu_util": 1, "vram_mb": 4933, "vs": {"cpu": 26.1, "ram": 18.277324676513672, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 21, "who": "Serena", "chars": 26, "t": 3061.5465583, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 22, "id": "bench.rpy:21", "chars": 26, "next": 5, "t": 3061.5466291, "ev": "line_in", "th": "MainThread"}
+{"uid": 115, "trace": 22, "who": "Serena", "chars": 26, "speed_mult": 1.0, "t": 3061.5470126, "ev": "speak", "th": "MainThread"}
+{"uid": 115, "who": "Serena", "t": 3061.5474856, "ev": "q_take", "th": "speech"}
+{"ms": 2.4370000000999426, "ok": true, "t": 3061.5499806, "ev": "health", "th": "speech"}
+{"uid": 115, "chunks": 1, "chars": 26, "sentences": 1, "profile": true, "t": 3061.5500493, "ev": "prep", "th": "speech"}
+{"uid": 115, "c": 0, "chars": 26, "steps": 16, "t": 3061.5500682, "ev": "chunk_req", "th": "speech"}
+{"uid": 115, "c": 0, "how": "ready", "ok": true, "t": 3061.5511497, "ev": "chunk_got", "th": "speech"}
+{"uid": 115, "c": 0, "ms": 0.5635999996229657, "t": 3061.5517271, "ev": "post", "th": "speech"}
+{"uid": 115, "t": 3061.5564713, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 22, "t": 3061.5581603, "ev": "ui_done", "th": "MainThread"}
+{"who": "(narrator)", "tier": "bg", "jobs": 1, "chars": 235, "speed_mult": 1.0, "t": 3061.5585869, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3061.5589859, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 41, "speed_mult": 1.0, "t": 3061.5593506, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 16, "speed_mult": 1.0, "t": 3061.5596656, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 27, "speed_mult": 1.0, "t": 3061.5599856, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.24899999971239595, "hit": false, "t": 3061.5604139, "ev": "disk_get", "th": "prefetch"}
+{"t": 3061.6243193, "ev": "res", "cpu_pct": 1.0, "ram_mb": 227.89453125, "gpu_util": 1, "vram_mb": 4933, "vs": {"cpu": 12.7, "ram": 18.28105926513672, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3062.7593325, "ev": "res", "cpu_pct": 1.4, "ram_mb": 227.89453125, "gpu_util": 51, "vram_mb": 4933, "vs": {"cpu": 26.1, "ram": 18.27511215209961, "gpu_utilization": 51.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 115, "t": 3062.9837228, "ev": "play_end", "th": "Dummy-13"}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 27, "steps": 16, "waited": 1.359999987471383e-05, "took": 1.4374820000002728, "status": 200, "kb": 73, "attempt": 0, "sent_wall": 1797511515.720846, "t": 3062.9979302, "ev": "req", "th": "prefetch"}
+{"ms": 2.3254999996424885, "kb": 60, "t": 3063.0041444, "ev": "disk_put", "th": "prefetch"}
+{"i": 21, "t": 3063.062074, "ev": "bench_done", "th": "MainThread"}
+{"t": 3063.9320904, "ev": "res", "cpu_pct": 0.1, "ram_mb": 227.82421875, "gpu_util": 1, "vram_mb": 4933, "vs": {"cpu": 0.0, "ram": 18.27560043334961, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 22, "who": "(narrator)", "chars": 235, "t": 3064.0734464, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 23, "id": "bench.rpy:22", "chars": 235, "next": 5, "t": 3064.0735297, "ev": "line_in", "th": "MainThread"}
+{"uid": 121, "trace": 23, "who": "(narrator)", "chars": 235, "speed_mult": 1.0, "t": 3064.0739472, "ev": "speak", "th": "MainThread"}
+{"uid": 121, "who": "(narrator)", "t": 3064.0755739, "ev": "q_take", "th": "speech"}
+{"uid": 121, "chunks": 1, "chars": 235, "sentences": 1, "profile": true, "t": 3064.0757186, "ev": "prep", "th": "speech"}
+{"uid": 121, "c": 0, "chars": 235, "steps": 16, "t": 3064.0757363, "ev": "chunk_req", "th": "speech"}
+{"uid": 121, "c": 0, "how": "ready", "ok": true, "t": 3064.0763369, "ev": "chunk_got", "th": "speech"}
+{"uid": 121, "c": 0, "ms": 2.3461000000679633, "t": 3064.0786972, "ev": "post", "th": "speech"}
+{"trace": 23, "t": 3064.0857027, "ev": "ui_done", "th": "MainThread"}
+{"who": "Serena", "tier": "bg", "jobs": 1, "chars": 13, "speed_mult": 1.0, "t": 3064.0860331, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 2, "chars": 41, "speed_mult": 1.0, "t": 3064.0863906, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 16, "speed_mult": 1.0, "t": 3064.0866721, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 27, "speed_mult": 1.0, "t": 3064.0869692, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 49, "speed_mult": 1.0, "t": 3064.0872707, "ev": "pf_start", "th": "MainThread"}
+{"uid": 121, "t": 3064.0894208, "ev": "play_start", "th": "Dummy-13"}
+{"t": 3065.0552229, "ev": "res", "cpu_pct": 0.5, "ram_mb": 227.828125, "gpu_util": 2, "vram_mb": 4933, "vs": {"cpu": 5.1, "ram": 18.277374267578125, "gpu_utilization": 2.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3066.1804566, "ev": "res", "cpu_pct": 0.1, "ram_mb": 227.828125, "gpu_util": 2, "vram_mb": 4933, "vs": {"cpu": 2.7, "ram": 18.305824279785156, "gpu_utilization": 5.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3067.2989926, "ev": "res", "cpu_pct": 0.1, "ram_mb": 227.828125, "gpu_util": 6, "vram_mb": 4933, "vs": {"cpu": 3.1, "ram": 18.272350311279297, "gpu_utilization": 6.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3068.4262945, "ev": "res", "cpu_pct": 0.0, "ram_mb": 227.828125, "gpu_util": 7, "vram_mb": 4933, "vs": {"cpu": 4.0, "ram": 18.270225524902344, "gpu_utilization": 8.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3069.5479708, "ev": "res", "cpu_pct": 0.2, "ram_mb": 227.828125, "gpu_util": 6, "vram_mb": 4933, "vs": {"cpu": 3.0, "ram": 18.293529510498047, "gpu_utilization": 6.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3070.672344, "ev": "res", "cpu_pct": 0.7, "ram_mb": 227.828125, "gpu_util": 6, "vram_mb": 4933, "vs": {"cpu": 11.0, "ram": 18.26728057861328, "gpu_utilization": 7.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3071.8003265, "ev": "res", "cpu_pct": 0.1, "ram_mb": 227.828125, "gpu_util": 7, "vram_mb": 4933, "vs": {"cpu": 3.9, "ram": 18.26396942138672, "gpu_utilization": 7.0, "vram": 4.82, "total_vram": 8.0}}
+{"ms": 16.49020000013479, "ok": true, "t": 3072.3471881, "ev": "health", "th": "Thread-197 (work)"}
+{"t": 3072.9220852, "ev": "res", "cpu_pct": 0.1, "ram_mb": 227.828125, "gpu_util": 9, "vram_mb": 4933, "vs": {"cpu": 5.1, "ram": 18.26641845703125, "gpu_utilization": 8.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 121, "t": 3073.2494113, "ev": "play_end", "th": "Dummy-13"}
+{"i": 22, "t": 3073.3423992, "ev": "bench_done", "th": "MainThread"}
+{"t": 3074.0470381, "ev": "res", "cpu_pct": 0.8, "ram_mb": 227.828125, "gpu_util": 7, "vram_mb": 4933, "vs": {"cpu": 11.9, "ram": 18.272743225097656, "gpu_utilization": 7.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 23, "who": "Serena", "chars": 13, "t": 3074.3416772, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 24, "id": "bench.rpy:23", "chars": 13, "next": 5, "t": 3074.3417653, "ev": "line_in", "th": "MainThread"}
+{"uid": 127, "trace": 24, "who": "Serena", "chars": 13, "speed_mult": 1.0, "t": 3074.3445619, "ev": "speak", "th": "MainThread"}
+{"uid": 127, "who": "Serena", "t": 3074.3450658, "ev": "q_take", "th": "speech"}
+{"uid": 127, "chunks": 1, "chars": 13, "sentences": 1, "profile": true, "t": 3074.3451668, "ev": "prep", "th": "speech"}
+{"uid": 127, "c": 0, "chars": 13, "steps": 16, "t": 3074.3451828, "ev": "chunk_req", "th": "speech"}
+{"uid": 127, "c": 0, "how": "ready", "ok": true, "t": 3074.345779, "ev": "chunk_got", "th": "speech"}
+{"uid": 127, "c": 0, "ms": 1.3936000000285276, "t": 3074.3471863, "ev": "post", "th": "speech"}
+{"trace": 24, "t": 3074.3540071, "ev": "ui_done", "th": "MainThread"}
+{"who": "McNab", "tier": "bg", "jobs": 2, "chars": 41, "speed_mult": 1.0, "t": 3074.3543513, "ev": "pf_start", "th": "MainThread"}
+{"who": "Davis", "tier": "idle", "jobs": 1, "chars": 16, "speed_mult": 1.0, "t": 3074.3547359, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 27, "speed_mult": 1.0, "t": 3074.3550532, "ev": "pf_start", "th": "MainThread"}
+{"uid": 127, "t": 3074.3551679, "ev": "play_start", "th": "Dummy-13"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 49, "speed_mult": 1.0, "t": 3074.3555296, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 31, "speed_mult": 1.0, "t": 3074.3558878, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.2897999997912848, "hit": false, "t": 3074.3563366, "ev": "disk_get", "th": "prefetch"}
+{"t": 3075.1712794, "ev": "res", "cpu_pct": 1.9, "ram_mb": 227.90625, "gpu_util": 53, "vram_mb": 4933, "vs": {"cpu": 20.8, "ram": 18.279075622558594, "gpu_utilization": 47.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 127, "t": 3075.4750313, "ev": "play_end", "th": "Dummy-13"}
+{"i": 23, "t": 3075.5295464, "ev": "bench_done", "th": "MainThread"}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 31, "steps": 16, "waited": 1.6399999822169775e-05, "took": 1.450941000000057, "status": 200, "kb": 84, "attempt": 0, "sent_wall": 1797511528.5167725, "t": 3075.807316, "ev": "req", "th": "prefetch"}
+{"ms": 2.4778000001788314, "kb": 69, "t": 3075.8135249, "ev": "disk_put", "th": "prefetch"}
+{"t": 3076.3282157, "ev": "res", "cpu_pct": 1.1, "ram_mb": 227.83203125, "gpu_util": 1, "vram_mb": 4933, "vs": {"cpu": 33.7, "ram": 18.257015228271484, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 24, "who": "McNab", "chars": 41, "t": 3076.5308508, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 25, "id": "bench.rpy:24", "chars": 41, "next": 5, "t": 3076.5309376, "ev": "line_in", "th": "MainThread"}
+{"uid": 133, "trace": 25, "who": "McNab", "chars": 41, "speed_mult": 1.0, "t": 3076.5314816, "ev": "speak", "th": "MainThread"}
+{"uid": 133, "who": "McNab", "t": 3076.5321658, "ev": "q_take", "th": "speech"}
+{"uid": 133, "chunks": 2, "chars": 41, "sentences": 2, "profile": true, "t": 3076.5322816, "ev": "prep", "th": "speech"}
+{"uid": 133, "c": 0, "chars": 16, "steps": 16, "t": 3076.5322988, "ev": "chunk_req", "th": "speech"}
+{"uid": 133, "c": 0, "how": "ready", "ok": true, "t": 3076.5330149, "ev": "chunk_got", "th": "speech"}
+{"uid": 133, "c": 0, "ms": 1.3432000000648259, "t": 3076.5343702, "ev": "post", "th": "speech"}
+{"uid": 133, "c": 1, "chars": 24, "steps": null, "t": 3076.5343967, "ev": "chunk_req", "th": "speech"}
+{"uid": 133, "t": 3076.5351446, "ev": "play_start", "th": "Dummy-13"}
+{"uid": 133, "c": 1, "how": "ready", "ok": true, "t": 3076.5355753, "ev": "chunk_got", "th": "speech"}
+{"uid": 133, "c": 1, "ms": 1.5670000002501183, "t": 3076.5371478, "ev": "post", "th": "speech"}
+{"trace": 25, "t": 3076.5428624, "ev": "ui_done", "th": "MainThread"}
+{"who": "Davis", "tier": "bg", "jobs": 1, "chars": 16, "speed_mult": 1.0, "t": 3076.5432069, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 27, "speed_mult": 1.0, "t": 3076.5435449, "ev": "pf_start", "th": "MainThread"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 49, "speed_mult": 1.0, "t": 3076.5438648, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 31, "speed_mult": 1.0, "t": 3076.5441825, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 34, "speed_mult": 1.0, "t": 3076.5444496, "ev": "pf_start", "th": "MainThread"}
+{"ms": 0.23310000005949405, "hit": false, "t": 3076.544849, "ev": "disk_get", "th": "prefetch"}
+{"t": 3077.4511278, "ev": "res", "cpu_pct": 1.9, "ram_mb": 227.91015625, "gpu_util": 49, "vram_mb": 4933, "vs": {"cpu": 27.5, "ram": 18.23863983154297, "gpu_utilization": 51.0, "vram": 4.82, "total_vram": 8.0}}
+{"path": "/v1/audio/speech", "tier": "idle", "chars": 34, "steps": 16, "waited": 1.4200000350683695e-05, "took": 1.2746459999998478, "status": 200, "kb": 87, "attempt": 0, "sent_wall": 1797511530.705281, "t": 3077.8195289, "ev": "req", "th": "prefetch"}
+{"ms": 2.253899999686837, "kb": 72, "t": 3077.8255464, "ev": "disk_put", "th": "prefetch"}
+{"t": 3078.5920646, "ev": "res", "cpu_pct": 0.6, "ram_mb": 227.8359375, "gpu_util": 1, "vram_mb": 4933, "vs": {"cpu": 24.9, "ram": 18.25286865234375, "gpu_utilization": 1.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 133, "t": 3079.0748993, "ev": "play_end", "th": "Dummy-13"}
+{"i": 24, "t": 3079.1374662, "ev": "bench_done", "th": "MainThread"}
+{"t": 3079.7138709, "ev": "res", "cpu_pct": 0.2, "ram_mb": 227.83984375, "gpu_util": 1, "vram_mb": 4933, "vs": {"cpu": 3.2, "ram": 18.25617218017578, "gpu_utilization": 3.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 25, "who": "Davis", "chars": 16, "t": 3080.1340601, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 26, "id": "bench.rpy:25", "chars": 16, "next": 4, "t": 3080.1341448, "ev": "line_in", "th": "MainThread"}
+{"uid": 139, "trace": 26, "who": "Davis", "chars": 16, "speed_mult": 1.0, "t": 3080.134607, "ev": "speak", "th": "MainThread"}
+{"uid": 139, "who": "Davis", "t": 3080.1351023, "ev": "q_take", "th": "speech"}
+{"uid": 139, "chunks": 1, "chars": 16, "sentences": 1, "profile": true, "t": 3080.135208, "ev": "prep", "th": "speech"}
+{"uid": 139, "c": 0, "chars": 16, "steps": 16, "t": 3080.1352253, "ev": "chunk_req", "th": "speech"}
+{"uid": 139, "c": 0, "how": "ready", "ok": true, "t": 3080.1358124, "ev": "chunk_got", "th": "speech"}
+{"uid": 139, "c": 0, "ms": 1.1681999999382242, "t": 3080.1369928, "ev": "post", "th": "speech"}
+{"trace": 26, "t": 3080.1443885, "ev": "ui_done", "th": "MainThread"}
+{"who": "McNab", "tier": "bg", "jobs": 1, "chars": 27, "speed_mult": 1.0, "t": 3080.1447009, "ev": "pf_start", "th": "MainThread"}
+{"uid": 139, "t": 3080.1449919, "ev": "play_start", "th": "Dummy-13"}
+{"who": "(narrator)", "tier": "idle", "jobs": 1, "chars": 49, "speed_mult": 1.0, "t": 3080.1452026, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 31, "speed_mult": 1.0, "t": 3080.1456108, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 34, "speed_mult": 1.0, "t": 3080.1459291, "ev": "pf_start", "th": "MainThread"}
+{"t": 3080.8360322, "ev": "res", "cpu_pct": 0.3, "ram_mb": 227.83984375, "gpu_util": 3, "vram_mb": 4933, "vs": {"cpu": 3.5, "ram": 18.258445739746094, "gpu_utilization": 3.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 139, "t": 3081.2748016, "ev": "play_end", "th": "Dummy-13"}
+{"i": 25, "t": 3081.3210336, "ev": "bench_done", "th": "MainThread"}
+{"t": 3081.9598226, "ev": "res", "cpu_pct": 0.0, "ram_mb": 227.83984375, "gpu_util": 4, "vram_mb": 4933, "vs": {"cpu": 3.5, "ram": 18.2640380859375, "gpu_utilization": 3.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 26, "who": "McNab", "chars": 27, "t": 3082.3194247, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 27, "id": "bench.rpy:26", "chars": 27, "next": 3, "t": 3082.3195048, "ev": "line_in", "th": "MainThread"}
+{"uid": 144, "trace": 27, "who": "McNab", "chars": 27, "speed_mult": 1.0, "t": 3082.3199643, "ev": "speak", "th": "MainThread"}
+{"uid": 144, "who": "McNab", "t": 3082.3204881, "ev": "q_take", "th": "speech"}
+{"uid": 144, "chunks": 1, "chars": 27, "sentences": 1, "profile": true, "t": 3082.3205898, "ev": "prep", "th": "speech"}
+{"uid": 144, "c": 0, "chars": 27, "steps": 16, "t": 3082.3206073, "ev": "chunk_req", "th": "speech"}
+{"uid": 144, "c": 0, "how": "ready", "ok": true, "t": 3082.3210622, "ev": "chunk_got", "th": "speech"}
+{"uid": 144, "c": 0, "ms": 1.089700000193261, "t": 3082.3221635, "ev": "post", "th": "speech"}
+{"trace": 27, "t": 3082.3296542, "ev": "ui_done", "th": "MainThread"}
+{"who": "(narrator)", "tier": "bg", "jobs": 1, "chars": 49, "speed_mult": 1.0, "t": 3082.3299136, "ev": "pf_start", "th": "MainThread"}
+{"who": "Serena", "tier": "idle", "jobs": 1, "chars": 31, "speed_mult": 1.0, "t": 3082.3303129, "ev": "pf_start", "th": "MainThread"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 34, "speed_mult": 1.0, "t": 3082.3306172, "ev": "pf_start", "th": "MainThread"}
+{"uid": 144, "t": 3082.3348747, "ev": "play_start", "th": "Dummy-13"}
+{"ms": 1.706699999886041, "ok": true, "t": 3082.3446711, "ev": "health", "th": "Thread-222 (work)"}
+{"t": 3083.0829725, "ev": "res", "cpu_pct": 0.7, "ram_mb": 227.84375, "gpu_util": 5, "vram_mb": 4933, "vs": {"cpu": 3.8, "ram": 18.262393951416016, "gpu_utilization": 5.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 144, "t": 3083.6148121, "ev": "play_end", "th": "Dummy-13"}
+{"i": 26, "t": 3083.7220089, "ev": "bench_done", "th": "MainThread"}
+{"t": 3084.2059596, "ev": "res", "cpu_pct": 0.1, "ram_mb": 227.84375, "gpu_util": 5, "vram_mb": 4933, "vs": {"cpu": 2.5, "ram": 18.264495849609375, "gpu_utilization": 9.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 27, "who": "(narrator)", "chars": 49, "t": 3084.7218906, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 28, "id": "bench.rpy:27", "chars": 49, "next": 2, "t": 3084.7219689, "ev": "line_in", "th": "MainThread"}
+{"uid": 148, "trace": 28, "who": "(narrator)", "chars": 49, "speed_mult": 1.0, "t": 3084.7247615, "ev": "speak", "th": "MainThread"}
+{"uid": 148, "who": "(narrator)", "t": 3084.7263298, "ev": "q_take", "th": "speech"}
+{"uid": 148, "chunks": 1, "chars": 49, "sentences": 1, "profile": true, "t": 3084.7264556, "ev": "prep", "th": "speech"}
+{"uid": 148, "c": 0, "chars": 49, "steps": 16, "t": 3084.7264752, "ev": "chunk_req", "th": "speech"}
+{"uid": 148, "c": 0, "how": "ready", "ok": true, "t": 3084.7269313, "ev": "chunk_got", "th": "speech"}
+{"uid": 148, "c": 0, "ms": 1.0154000001421082, "t": 3084.7279559, "ev": "post", "th": "speech"}
+{"trace": 28, "t": 3084.7347632, "ev": "ui_done", "th": "MainThread"}
+{"who": "Serena", "tier": "bg", "jobs": 1, "chars": 31, "speed_mult": 1.0, "t": 3084.7349926, "ev": "pf_start", "th": "MainThread"}
+{"uid": 148, "t": 3084.7350815, "ev": "play_start", "th": "Dummy-13"}
+{"who": "McNab", "tier": "idle", "jobs": 1, "chars": 34, "speed_mult": 1.0, "t": 3084.7354195, "ev": "pf_start", "th": "MainThread"}
+{"t": 3085.3327616, "ev": "res", "cpu_pct": 0.6, "ram_mb": 227.84375, "gpu_util": 5, "vram_mb": 4933, "vs": {"cpu": 4.7, "ram": 18.269245147705078, "gpu_utilization": 5.0, "vram": 4.82, "total_vram": 8.0}}
+{"t": 3086.4564144, "ev": "res", "cpu_pct": 0.0, "ram_mb": 227.84375, "gpu_util": 5, "vram_mb": 4933, "vs": {"cpu": 3.9, "ram": 18.247570037841797, "gpu_utilization": 6.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 148, "t": 3086.768208, "ev": "play_end", "th": "Dummy-13"}
+{"i": 27, "t": 3086.7839035, "ev": "bench_done", "th": "MainThread"}
+{"t": 3087.5769902, "ev": "res", "cpu_pct": 0.2, "ram_mb": 227.84375, "gpu_util": 6, "vram_mb": 4933, "vs": {"cpu": 7.7, "ram": 18.255184173583984, "gpu_utilization": 6.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 28, "who": "Serena", "chars": 31, "t": 3087.7730581, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 29, "id": "bench.rpy:28", "chars": 31, "next": 1, "t": 3087.7731243, "ev": "line_in", "th": "MainThread"}
+{"uid": 151, "trace": 29, "who": "Serena", "chars": 31, "speed_mult": 1.0, "t": 3087.7735616, "ev": "speak", "th": "MainThread"}
+{"uid": 151, "who": "Serena", "t": 3087.7741028, "ev": "q_take", "th": "speech"}
+{"uid": 151, "chunks": 1, "chars": 31, "sentences": 1, "profile": true, "t": 3087.7742078, "ev": "prep", "th": "speech"}
+{"uid": 151, "c": 0, "chars": 31, "steps": 16, "t": 3087.7742246, "ev": "chunk_req", "th": "speech"}
+{"uid": 151, "c": 0, "how": "ready", "ok": true, "t": 3087.7751611, "ev": "chunk_got", "th": "speech"}
+{"uid": 151, "c": 0, "ms": 0.6249000002753746, "t": 3087.7757978, "ev": "post", "th": "speech"}
+{"trace": 29, "t": 3087.7837389, "ev": "ui_done", "th": "MainThread"}
+{"who": "McNab", "tier": "bg", "jobs": 1, "chars": 34, "speed_mult": 1.0, "t": 3087.7839193, "ev": "pf_start", "th": "MainThread"}
+{"uid": 151, "t": 3087.7846539, "ev": "play_start", "th": "Dummy-13"}
+{"t": 3088.6997009, "ev": "res", "cpu_pct": 1.0, "ram_mb": 227.84765625, "gpu_util": 5, "vram_mb": 4933, "vs": {"cpu": 11.5, "ram": 18.23992919921875, "gpu_utilization": 7.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 151, "t": 3089.2646037, "ev": "play_end", "th": "Dummy-13"}
+{"i": 28, "t": 3089.2930283, "ev": "bench_done", "th": "MainThread"}
+{"t": 3089.8233323, "ev": "res", "cpu_pct": 0.0, "ram_mb": 227.84765625, "gpu_util": 3, "vram_mb": 4933, "vs": {"cpu": 6.6, "ram": 18.239700317382812, "gpu_utilization": 3.0, "vram": 4.82, "total_vram": 8.0}}
+{"i": 29, "who": "McNab", "chars": 34, "t": 3090.2956573, "ev": "bench_line", "th": "MainThread"}
+{"src": "hook", "trace": 30, "id": "bench.rpy:29", "chars": 34, "next": 0, "t": 3090.2957274, "ev": "line_in", "th": "MainThread"}
+{"uid": 153, "trace": 30, "who": "McNab", "chars": 34, "speed_mult": 1.0, "t": 3090.2962026, "ev": "speak", "th": "MainThread"}
+{"uid": 153, "who": "McNab", "t": 3090.2967324, "ev": "q_take", "th": "speech"}
+{"uid": 153, "chunks": 1, "chars": 34, "sentences": 1, "profile": true, "t": 3090.2968517, "ev": "prep", "th": "speech"}
+{"uid": 153, "c": 0, "chars": 34, "steps": 16, "t": 3090.296869, "ev": "chunk_req", "th": "speech"}
+{"uid": 153, "c": 0, "how": "ready", "ok": true, "t": 3090.2976472, "ev": "chunk_got", "th": "speech"}
+{"uid": 153, "c": 0, "ms": 0.7700000001023, "t": 3090.298429, "ev": "post", "th": "speech"}
+{"uid": 153, "t": 3090.3047219, "ev": "play_start", "th": "Dummy-13"}
+{"trace": 30, "t": 3090.3066873, "ev": "ui_done", "th": "MainThread"}
+{"t": 3090.9542531, "ev": "res", "cpu_pct": 0.2, "ram_mb": 227.84765625, "gpu_util": 3, "vram_mb": 4937, "vs": {"cpu": 8.8, "ram": 18.2415771484375, "gpu_utilization": 4.0, "vram": 4.82, "total_vram": 8.0}}
+{"uid": 153, "t": 3091.8345321, "ev": "play_end", "th": "Dummy-13"}
+{"i": 29, "t": 3091.9244156, "ev": "bench_done", "th": "MainThread"}
+{"t": 3092.0814728, "ev": "res", "cpu_pct": 0.1, "ram_mb": 227.84765625, "gpu_util": 6, "vram_mb": 4936, "vs": {"cpu": 3.5, "ram": 18.246849060058594, "gpu_utilization": 6.0, "vram": 4.82, "total_vram": 8.0}}
+{"ms": 16.3076000003457, "ok": true, "t": 3092.3806545, "ev": "health", "th": "Thread-245 (work)"}
+{"t": 3093.2083437, "ev": "res", "cpu_pct": 0.0, "ram_mb": 227.84765625, "gpu_util": 5, "vram_mb": 4936, "vs": {"cpu": 3.8, "ram": 18.244979858398438, "gpu_utilization": 6.0, "vram": 4.82, "total_vram": 8.0}}
+{"stats": {"prefetch_made": 29, "made": 1, "hit": 33, "prefetch_hit": 113, "joined": 3}, "dropped": 0, "disk": {"hits": 0, "misses": 30}, "latency_history": [0.009164800000235118, 0.016915100000005623, 0.02250019999974029, 0.015463400000044203, 0.008985499999653257, 0.030033400000320398, 0.004085800000211748, 0.015088900000137073, 0.019036099999993894, 0.011169299999892246, 0.0074605999998311745, 0.015507199999774457, 0.007758500000363711, 0.013509500000054686, 0.013444300000173826, 0.009854899999936606, 0.015903999999864027, 0.013413499999842315, 0.004217000000153348, 0.010861499999919033, 0.015384700000140583, 0.013122800000019197, 0.011543900000106078, 0.009008900000026188], "t": 3094.4236017, "ev": "bench_end", "th": "MainThread"}
+{"t": 3094.3304054, "ev": "res", "cpu_pct": 0.3, "ram_mb": 227.84765625, "gpu_util": 5, "vram_mb": 4936, "vs": {"cpu": 4.5, "ram": 18.25293731689453, "gpu_utilization": 5.0, "vram": 4.82, "total_vram": 8.0}}

@@ -14,7 +14,7 @@ from typing import Callable
 
 import requests
 
-from .. import applog
+from .. import applog, profiling
 from .base import TTSCancelled, TTSEngine, TTSError
 
 # VoiceStudio makes one thing at a time and answers 429 ("busy") to anything sent
@@ -243,12 +243,20 @@ class VoiceStudioEngine(TTSEngine):
                         self.last_engine = engine
             except TTSCancelled:
                 applog.log("voice", f"dropped before sending (line skipped): {desc}")
+                if profiling.ON:
+                    profiling.event("req_dropped", path=path, tier=tier,
+                                    waited=time.monotonic() - start)
                 raise
             except requests.RequestException as e:
                 self.mark_offline()
                 applog.error("voice", f"unreachable: {e}  {desc}")
                 raise self._error(f"VoiceStudio unreachable: {e}") from e
             took, waited = time.monotonic() - sent, sent - start
+            if profiling.ON:
+                profiling.event("req", path=path, tier=tier, chars=len(body.get("input") or ""),
+                                steps=steps, waited=waited, took=took, status=r.status_code,
+                                kb=len(r.content) // 1024, attempt=attempt,
+                                sent_wall=time.time() - took)
             self._note_answer(path, r)
             if r.status_code == 200:
                 applog.log("voice", f"{took:.2f}s{f' (waited {waited:.1f}s)' if waited > 0.05 else ''}"
@@ -278,6 +286,7 @@ class VoiceStudioEngine(TTSEngine):
         now = time.monotonic()
         if now < self._ok_until:
             return self._ok
+        t_h = time.monotonic()
         try:
             r = self._session.get(self._url("/health"), headers=self._headers(), timeout=2)
             self._ok = r.status_code < 500
@@ -289,6 +298,8 @@ class VoiceStudioEngine(TTSEngine):
                 pass
         except requests.RequestException:
             self._ok = False
+        if profiling.ON:
+            profiling.event("health", ms=(time.monotonic() - t_h) * 1000, ok=self._ok)
         if self._ok != getattr(self, "_logged_ok", None):      # log only the changes
             self._logged_ok = self._ok
             if self._ok:

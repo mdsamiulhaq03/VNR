@@ -1,0 +1,70 @@
+{
+ "source_game": "Something To Write About:Unbroken",
+ "cast": {
+  "A": "McNab",
+  "B": "Serena",
+  "C": "Davis",
+  "N": "(narrator)"
+ },
+ "heard_policy": "read",
+ "settings": {
+  "vs_quality": "best",
+  "quick_start": true,
+  "prepare_ahead": true,
+  "shape_prosody": true,
+  "speed": 1.45,
+  "vs_fallback": "sapi",
+  "audio_cache_mb": 24,
+  "disk_cache_mb": 1024,
+  "vs_model": "tts-1"
+ },
+ "date": "2026-12-17 18:42",
+ "pause": 1.0,
+ "script": "script.json",
+ "n_lines": 30,
+ "vs_version": "0.6.1",
+ "vs_device": "cuda (NVIDIA GeForce RTX 3060 Ti)",
+ "gpu": "NVIDIA GeForce RTX 3060 Ti",
+ "runs": [
+  {
+   "n": 1,
+   "kind": "cold",
+   "file": "run1-cold.jsonl",
+   "unloaded": "tts",
+   "t0": 1797511321.1005647,
+   "t1": 1797511437.0335815
+  },
+  {
+   "n": 2,
+   "kind": "warm",
+   "file": "run2-warm.jsonl",
+   "unloaded": "",
+   "t0": 1797511439.0911422,
+   "t1": 1797511548.9033837
+  },
+  {
+   "n": 3,
+   "kind": "cached",
+   "file": "run3-cached.jsonl",
+   "unloaded": "",
+   "t0": 1797511550.9449885,
+   "t1": 1797511658.0813186
+  },
+  {
+   "n": 4,
+   "kind": "warm",
+   "file": "run4-warm.jsonl",
+   "unloaded": "",
+   "t0": 1797511660.1286416,
+   "t1": 1797511770.7106733
+  },
+  {
+   "n": 5,
+   "kind": "cached",
+   "file": "run5-cached.jsonl",
+   "unloaded": "",
+   "t0": 1797511772.7528281,
+   "t1": 1797511880.6589646
+  }
+ ]
+}

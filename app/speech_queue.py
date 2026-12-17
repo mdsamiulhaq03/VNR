@@ -16,7 +16,7 @@ from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 from typing import Callable
 
-from . import applog, directions, latency, prosody, voices
+from . import applog, directions, latency, profiling, prosody, voices
 from .text_clean import split_sentences
 from .audio_cache import DiskCache
 from .tts.base import TTSCancelled, TTSEngine, TTSError
@@ -304,6 +304,8 @@ class SpeechQueue:
             self.last = line
             t_line = time.monotonic()
             latency.mark("queue")                  # the worker has taken the line up
+            if profiling.ON:
+                profiling.event("q_take", uid=line.uid, who=line.speaker)
             d = self.direct(line)
             if not d.spoken:                 # only stage directions: nothing to say
                 self._wait_played(line, gen)
@@ -337,6 +339,10 @@ class SpeechQueue:
                                  f"voice {plan[0][1] if plan else '?'}  "
                                  f"{applog.short(d.spoken, 60)!r}")
             self.sentences[line.uid] = parts
+            if profiling.ON:
+                profiling.event("prep", uid=line.uid, chunks=len(chunks(parts)),
+                                chars=len(d.spoken), sentences=len(parts),
+                                profile=bool(profile_id))
             while len(self.sentences) > 20:
                 self.sentences.popitem(last=False)
             from .audio import effects
@@ -352,7 +358,13 @@ class SpeechQueue:
                 steps = quick if c == 0 else None
                 how: list = []
                 text = _join(parts, idx)
+                if profiling.ON:
+                    profiling.event("chunk_req", uid=line.uid, c=c, chars=len(text),
+                                    steps=steps)
                 audio = self._make(plan, text, speed, steps, how, gen)
+                if profiling.ON:
+                    profiling.event("chunk_got", uid=line.uid, c=c, how=how[0] if how else "",
+                                    ok=audio is not _ABANDONED and audio is not None)
                 if c == 0:
                     latency.mark("voice", how[0] if how else "")
                     if audio is not _ABANDONED and audio is not None:
@@ -369,7 +381,11 @@ class SpeechQueue:
                         finished = False
                         break
                     try:
+                        t_post = time.perf_counter() if profiling.ON else 0.0
                         self._enqueue(audio, line.uid, idx, parts, fx)
+                        if profiling.ON:
+                            profiling.event("post", uid=line.uid, c=c,
+                                            ms=(time.perf_counter() - t_post) * 1000)
                     except TypeError:        # a player without tags (older / test players)
                         self.player.enqueue_bytes(audio)
                     except Exception as e:   # bad audio / no output device
@@ -570,6 +586,10 @@ class SpeechQueue:
         tier = tier or ("bg" if background else "")
         if tier != "idle":
             latency.mark("prefetch")
+        if profiling.ON:
+            profiling.event("pf_start", who=line.speaker, tier=tier or "line",
+                            jobs=len(jobs), chars=len(d.spoken),
+                            speed_mult=line.speed_mult)
         block = {"bg": getattr(engine, "background", None),
                  "idle": getattr(engine, "idle", None)}.get(tier)
         when = getattr(engine, "cancel_when", None)
@@ -686,6 +706,12 @@ class SpeechQueue:
         if self.disk is None or engine is not self.primary:
             return None                          # (a Windows voice is instant anyway)
         try:
+            if profiling.ON:
+                t0 = time.perf_counter()
+                got = self.disk.get(key)
+                profiling.event("disk_get", ms=(time.perf_counter() - t0) * 1000,
+                                hit=got is not None)
+                return got
             return self.disk.get(key)
         except Exception as e:                   # the disk never stops a line
             applog.warn("speech", f"saved takes unavailable: {e}")
@@ -695,7 +721,11 @@ class SpeechQueue:
         if self.disk is None or engine is not self.primary:
             return
         try:
+            t0 = time.perf_counter() if profiling.ON else 0.0
             self.disk.put(key, audio, pin=bool(self.is_pinned(voice)))
+            if profiling.ON:
+                profiling.event("disk_put", ms=(time.perf_counter() - t0) * 1000,
+                                kb=len(audio) // 1024)
         except Exception as e:
             applog.warn("speech", f"couldn't save a take: {e}")
 
