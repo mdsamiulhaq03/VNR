@@ -422,3 +422,38 @@ def test_line_cache_counters():
         assert q.stats["made"] == 1
     finally:
         q.shutdown()
+
+
+def test_windows_voice_list_is_read_before_the_first_line():
+    """Each line's fallback voice is picked from the Windows voices' list; reading that
+    list (COM, ~150 ms) happens when the speech thread starts, not on the first line."""
+    import threading
+    from app.speech_queue import SpeechQueue
+    from tests.fakes import FakeVoiceStudio
+
+    class Sapi:
+        name = "sapi"
+
+        def __init__(self):
+            self.loaded_on = None
+
+        def voices(self):
+            self.loaded_on = threading.current_thread().name
+            return []
+
+        def available(self):
+            return True
+
+    class P:
+        paused = False
+
+        def stop(self, *a, **k): pass
+        def is_playing(self): return False
+
+    sapi = Sapi()
+    q = SpeechQueue(FakeVoiceStudio(), sapi, P())
+    deadline = time.time() + 3
+    while sapi.loaded_on is None and time.time() < deadline:
+        time.sleep(0.01)
+    q.shutdown()
+    assert sapi.loaded_on == "speech"              # the speech thread, before any line

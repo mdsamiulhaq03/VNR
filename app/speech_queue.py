@@ -294,6 +294,14 @@ class SpeechQueue:
 
     # ---- worker ----
     def _run(self) -> None:
+        # The Windows voices' list (each line's fallback voice is picked from it): read
+        # now, on this thread, instead of on the first line (~150 ms of COM).
+        load = getattr(self.fallback, "voices", None)
+        if load is not None:
+            try:
+                load()
+            except Exception:
+                pass
         while True:
             with self._cond:
                 while self._pending is None and not self._stop:

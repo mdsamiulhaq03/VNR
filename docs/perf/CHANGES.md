@@ -73,3 +73,24 @@ Each change is measured with `tools/voice_bench.py` against `BASELINE.md` (same 
 | Extra requests | – | 1 quiet-time request (the warm-up) |
 
 **Cost.** While reading is on, the model stays in VoiceStudio's memory (~2 GB VRAM), because it is re-loaded each time VoiceStudio drops it. That costs one 4-step request about every 15 minutes. When reading is off, VoiceStudio unloads the model as it did before.
+
+## 4. The Windows voices' list is read at start, not on the first line
+
+**Problem.** The first line spends ~85–150 ms in prep on the speech thread. The baseline guessed this was the `/health` check plus importing the effects module. A probe of each step in a real window showed otherwise: almost all of it (147 ms) is `SpeechQueue.attempts()`. That method picks every line's Windows fallback voice, and the first call reads the Windows voices' list over COM (`SapiEngine._load`: CoInitialize, `SAPI.SpVoice`, enumerating voices). The `/health` check never landed on a line: the 5 s health timer keeps its 10 s cache fresh.
+
+**Change**
+- `app/speech_queue.py` (`_run`): reads the Windows voices' list once, on the speech thread, when it starts. It is the same call on the same thread, made before any line arrives; the list is cached as plain names.
+- Tests: one new one in `tests/test_perf.py`.
+
+**Before and after**
+
+| | before | after (`opt4-first-prep-20261217-193725`, 3 runs) |
+|---|---|---|
+| First line: prep (probe in a real window) | 149 ms | 2.3 ms |
+| First line: prep (benchmark) | 82–103 | **0.9 / 1.2 / 0.9** |
+| First line: game line → voice | 1,656 / 2,201 / 1,773 (step 2) | 1,497 / 2,034 / 2,080 |
+| VoiceStudio's time, first request | 1,500–1,889 | 1,437–1,875 |
+| Window built (start) | 2,471–2,807 | 2,316–2,383 (not slower) |
+| Lines 2–30 ready / game line → voice | 97–100% / 13–15 / 23–25 | 97–100% / 10–13 / 18–28 |
+
+The ~90 ms saved on the first line is real (measured on the stage itself). The first line's total, though, is dominated by VoiceStudio's own time, which varies by about ±400 ms between runs, so the saving doesn't show in the total.
