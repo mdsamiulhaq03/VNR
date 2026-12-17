@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-MUST_HAVE = ("ocr:", "ui:", "sapi:", "audio devices:")
+MUST_HAVE = ("ocr:", "ui:", "achievements:", "sapi:", "audio devices:")
 TIMEOUT = 240
 
 
