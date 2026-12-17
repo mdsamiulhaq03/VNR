@@ -27,3 +27,25 @@ Each change is measured with `tools/voice_bench.py` against `BASELINE.md` (same 
 - Requests are the same as before: 1 / 1 / 28.
 
 **Not changed by this step.** The first line still takes 2.5–4.8 s from run to run (3,570 here), because it waits 0.9–1.5 s behind a background request. That is step 2.
+
+## 2. The line being read goes before the guesses about the next lines
+
+**Problem.** A line spends ~85–100 ms being prepared on the speech thread before its request reaches the VoiceStudio client. Most of that is the first import of `app.audio.effects`, about 75 ms. Meanwhile the UI thread has already started the next lines' guesses. One of them takes the single request slot, and the line waits a whole generation for it: 1,252–1,531 ms in the baseline.
+
+**Change**
+- `app/tts/voicestudio.py`: added `line_coming()`. While a line is being prepared, next-line and quiet-time requests wait as if the line's request were already queued. A guess the line itself is waiting for still goes, because it is urgent.
+- `app/speech_queue.py`: the per-line body of `_run` moved unchanged into `_say_line`. `_run` holds `line_coming()` from taking the line until its first request is made (or until there is nothing to say).
+- Tests: three new ones in `tests/test_prepare_ahead.py`. The end-to-end one fails without the change; the guess overtakes the line.
+
+**Before and after** (warm model, empty cache, first line of the session):
+
+| | before (baseline runs) | after (`opt2-line-first-20261217-191425`, 3 runs) |
+|---|---|---|
+| Waiting for the request slot | 1,252 / 1,531 / 1,309 / 926 | **0 / 0 / 0** |
+| First line: game line → voice | 2,502 / 2,757 / 3,570 / 4,125 / 4,785 | **1,656 / 2,201 / 1,773** |
+| Lines 2–30 ready before needed | 100% | 100% / 100% / 97% (one line joined a guess still running) |
+| Lines 2–30, game line → voice | 12 / 22–29 | 13–15 / 23–25 |
+
+**Seen while measuring (not caused by this change)**
+- The line's own first request now takes 1,500–1,889 ms on the server, against ~1,100 ms in the baseline for the same text. In the baseline a guess ran first after the idle gap between runs. Likely cause, not verified: GPU warm-up after idle, which the guess used to absorb.
+- VoiceStudio unloaded its model **during** run 1 (19:14:39, with requests every ~2 s) and reloaded it in about 6 s. Its "idle" timeout fires during active use; earlier reloads were ~15 minutes apart. This is relevant to step 3.

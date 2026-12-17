@@ -407,3 +407,52 @@ def test_lines_ahead_get_the_heard_before_pace(win, monkeypatch):
         win.ocr._running = False
     pace = {ln.text: ln.speed_mult for ln in got}
     assert pace == {"Heard.": win.HEARD_FAST, "New.": 1.0}
+
+
+# ------------------------------------------------- a line being prepared goes first
+def test_guesses_wait_while_a_line_is_coming():
+    s = FakeSession(delay=0.05)
+    e = _engine(s)
+    with e.line_coming():
+        t = _in(e, "bg", "guess")
+        time.sleep(0.3)
+        assert s.order == []                     # held while the line is on its way
+        e.synth("the line", "v")
+    t.join(5)
+    assert s.order == ["the line", "guess"]
+
+
+def test_a_guess_the_line_waits_for_still_goes_during_the_hold():
+    s = FakeSession(delay=0.05)
+    e = _engine(s)
+    want = {"v": False}
+    with e.line_coming():
+        t = _in(e, "bg", "guess", urgent=lambda: want["v"])
+        time.sleep(0.2)
+        assert s.order == []
+        want["v"] = True                         # the line needs this very request
+        t.join(5)
+        assert s.order == ["guess"]
+
+
+def test_line_being_prepared_is_not_overtaken_by_the_next_lines_guess():
+    """The guess for the next line is asked for while the line is still being prepared
+    (its voice looked up, its text shaped): the line's request still goes first."""
+    s = FakeSession(delay=0.1)
+    e = _engine(s)
+    e.available = e.available_nowait = lambda: True
+    q = SpeechQueue(e, None, P())
+    slow = q.direct
+
+    def direct(line):
+        time.sleep(0.25)                         # (preparing the line)
+        return slow(line)
+    q.direct = direct
+    q.say(Line("G", "Aiko", "Now the line itself."))
+    time.sleep(0.05)
+    q.direct = slow                              # (the guess isn't slow to prepare)
+    q.prefetch(Line("G", "Aiko", "The next line, guessed."), tier="bg")
+    assert _wait(lambda: len(s.order) == 2, 5)
+    q.shutdown()
+    assert s.order == ["Now the line itself.", "The next line, guessed."]
+    assert e._line_holds == 0

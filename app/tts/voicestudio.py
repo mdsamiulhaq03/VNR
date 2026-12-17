@@ -70,6 +70,7 @@ class VoiceStudioEngine(TTSEngine):
         self._gate = threading.Condition()
         self._busy = False
         self._waiting: list[dict] = []       # requests waiting for their turn
+        self._line_holds = 0                 # lines being prepared (see line_coming)
         self._local = threading.local()
         # Idle work (voices made ahead, lines further ahead) only runs while this is
         # true: set by the app ("prepare ahead" on).
@@ -171,7 +172,24 @@ class VoiceStudioEngine(TTSEngine):
                     return True
             except Exception:
                 pass
+        if mine > 0 and self._line_holds > 0:
+            return True                      # a line's request is on its way: it goes first
         return mine > 0 and any(self._rank(e) < mine for e in self._waiting if e is not me)
+
+    @contextlib.contextmanager
+    def line_coming(self):
+        """A line is being prepared and its request comes in a moment: until then,
+        next-line and quiet-time requests wait as if it were already waiting (else one
+        takes the free slot in that moment and the line waits a whole request for it).
+        A guess the line is waiting for still goes (it's urgent)."""
+        with self._gate:
+            self._line_holds += 1
+        try:
+            yield
+        finally:
+            with self._gate:
+                self._line_holds -= 1
+                self._gate.notify_all()
 
     @contextlib.contextmanager
     def cancel_when(self, stale):

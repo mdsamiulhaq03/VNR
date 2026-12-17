@@ -301,104 +301,120 @@ class SpeechQueue:
                 if self._stop:
                     return
                 line, gen, self._pending = self._pending, self._gen, None
-            self.last = line
-            t_line = time.monotonic()
-            latency.mark("queue")                  # the worker has taken the line up
-            if profiling.ON:
-                profiling.event("q_take", uid=line.uid, who=line.speaker)
-            d = self.direct(line)
-            if not d.spoken:                 # only stage directions: nothing to say
-                self._wait_played(line, gen)
-                continue
-            speed = (self.speed_getter() * _char_speed(line) * _voice_speed(line)
-                     * (line.speed_mult or 1.0))
-            override = (line.char or {}).get("voice_override") or ""
+            hold = getattr(self.primary, "line_coming", None)
+            held = contextlib.ExitStack()
+            if hold is not None:             # (see VoiceStudioEngine.line_coming)
+                held.enter_context(hold())
+            try:
+                self._say_line(line, gen, held.close)
+            finally:
+                held.close()
 
-            profile_id = ""
-            if self.bank is not None and line.design and not override \
-                    and not self.prefer_sapi and self.primary.available():
-                profile_id = self.bank.cached(line.design)
-                if not profile_id and self.bank.enabled():
-                    self.on_status(f"Preparing {line.design.get('label')}'s voice (first time "
-                                   "only)…")
-                    r = self._abandonable(lambda: self.bank.get_profile(line.design), gen)
-                    if r is _ABANDONED:
-                        continue
-                    profile_id = r or ""
-                    if not profile_id and self.bank.enabled() and r is not None:
-                        self.on_status("Couldn't prepare a stable voice: using the designed "
-                                       "voice (it may vary between sentences)")
-            plan = self._with_take(line, self.attempts(line, profile_id))
+    def _say_line(self, line: Line, gen: int, release: Callable[[], None]) -> None:
+        """Speak one line taken up by _run. release(): background requests may go again
+        (called once the line's first request is made)."""
+        self.last = line
+        t_line = time.monotonic()
+        latency.mark("queue")                  # the worker has taken the line up
+        if profiling.ON:
+            profiling.event("q_take", uid=line.uid, who=line.speaker)
+        d = self.direct(line)
+        if not d.spoken:                 # only stage directions: nothing to say
+            release()
+            self._wait_played(line, gen)
+            return
+        speed = (self.speed_getter() * _char_speed(line) * _voice_speed(line)
+                 * (line.speed_mult or 1.0))
+        override = (line.char or {}).get("voice_override") or ""
 
-            finished = True
-            started = False
-            quick = self.quick_steps()
-            parts = split_sentences(d.spoken)
-            applog.log("speech", f"line {line.uid} {line.speaker or 'narrator'}: "
-                                 f"{len(parts)} sentence(s) in {len(chunks(parts))} request(s), "
-                                 f"voice {plan[0][1] if plan else '?'}  "
-                                 f"{applog.short(d.spoken, 60)!r}")
-            self.sentences[line.uid] = parts
+        profile_id = ""
+        if self.bank is not None and line.design and not override \
+                and not self.prefer_sapi and self.primary.available():
+            profile_id = self.bank.cached(line.design)
+            if not profile_id and self.bank.enabled():
+                self.on_status(f"Preparing {line.design.get('label')}'s voice (first time "
+                               "only)…")
+                r = self._abandonable(lambda: self.bank.get_profile(line.design), gen)
+                if r is _ABANDONED:
+                    return
+                profile_id = r or ""
+                if not profile_id and self.bank.enabled() and r is not None:
+                    self.on_status("Couldn't prepare a stable voice: using the designed "
+                                   "voice (it may vary between sentences)")
+        plan = self._with_take(line, self.attempts(line, profile_id))
+
+        finished = True
+        started = False
+        quick = self.quick_steps()
+        parts = split_sentences(d.spoken)
+        applog.log("speech", f"line {line.uid} {line.speaker or 'narrator'}: "
+                             f"{len(parts)} sentence(s) in {len(chunks(parts))} request(s), "
+                             f"voice {plan[0][1] if plan else '?'}  "
+                             f"{applog.short(d.spoken, 60)!r}")
+        self.sentences[line.uid] = parts
+        if profiling.ON:
+            profiling.event("prep", uid=line.uid, chunks=len(chunks(parts)),
+                            chars=len(d.spoken), sentences=len(parts),
+                            profile=bool(profile_id))
+        while len(self.sentences) > 20:
+            self.sentences.popitem(last=False)
+        from .audio import effects
+        thought = d.thought or line.effect == "thought"
+        base = None if line.effect == "thought" else effects.get(line.effect)
+        if line.inner and thought:                   # an inner voice: softer, a light echo
+            base = effects.chain(effects.thought, base)
+        fx = _with_volume(base, min(2.0, _char_volume(line) * _voice_volume(line)))
+        for c, idx in enumerate(chunks(parts)):
+            if gen != self._gen:
+                finished = False
+                break
+            steps = quick if c == 0 else None
+            how: list = []
+            text = _join(parts, idx)
             if profiling.ON:
-                profiling.event("prep", uid=line.uid, chunks=len(chunks(parts)),
-                                chars=len(d.spoken), sentences=len(parts),
-                                profile=bool(profile_id))
-            while len(self.sentences) > 20:
-                self.sentences.popitem(last=False)
-            from .audio import effects
-            thought = d.thought or line.effect == "thought"
-            base = None if line.effect == "thought" else effects.get(line.effect)
-            if line.inner and thought:                   # an inner voice: softer, a light echo
-                base = effects.chain(effects.thought, base)
-            fx = _with_volume(base, min(2.0, _char_volume(line) * _voice_volume(line)))
-            for c, idx in enumerate(chunks(parts)):
-                if gen != self._gen:
-                    finished = False
-                    break
-                steps = quick if c == 0 else None
-                how: list = []
-                text = _join(parts, idx)
-                if profiling.ON:
-                    profiling.event("chunk_req", uid=line.uid, c=c, chars=len(text),
-                                    steps=steps)
-                audio = self._make(plan, text, speed, steps, how, gen)
-                if profiling.ON:
-                    profiling.event("chunk_got", uid=line.uid, c=c, how=how[0] if how else "",
-                                    ok=audio is not _ABANDONED and audio is not None)
-                if c == 0:
-                    latency.mark("voice", how[0] if how else "")
-                    if audio is not _ABANDONED and audio is not None:
-                        try:
-                            self.on_timing(line.uid, "tts",
-                                           (time.monotonic() - t_line) * 1000)
-                        except Exception:
-                            pass
-                if audio is _ABANDONED or audio is None:
-                    finished = audio is None          # a failed line still counts as done
-                    break
-                with self._cond:
-                    if gen != self._gen:     # a newer line arrived meanwhile
-                        finished = False
-                        break
+                profiling.event("chunk_req", uid=line.uid, c=c, chars=len(text),
+                                steps=steps)
+            audio = self._make(plan, text, speed, steps, how, gen)
+            if c == 0:
+                release()                    # its first request is made: the hold ends
+            if profiling.ON:
+                profiling.event("chunk_got", uid=line.uid, c=c, how=how[0] if how else "",
+                                ok=audio is not _ABANDONED and audio is not None)
+            if c == 0:
+                latency.mark("voice", how[0] if how else "")
+                if audio is not _ABANDONED and audio is not None:
                     try:
-                        t_post = time.perf_counter() if profiling.ON else 0.0
-                        self._enqueue(audio, line.uid, idx, parts, fx)
-                        if profiling.ON:
-                            profiling.event("post", uid=line.uid, c=c,
-                                            ms=(time.perf_counter() - t_post) * 1000)
-                    except TypeError:        # a player without tags (older / test players)
-                        self.player.enqueue_bytes(audio)
-                    except Exception as e:   # bad audio / no output device
-                        self.on_status(f"Playback error: {e}")
-                        break
-                if not started:
-                    started = True
-                    try:
-                        self.on_start(line)
+                        self.on_timing(line.uid, "tts",
+                                       (time.monotonic() - t_line) * 1000)
                     except Exception:
                         pass
-            if finished:
-                self._wait_played(line, gen)
+            if audio is _ABANDONED or audio is None:
+                finished = audio is None          # a failed line still counts as done
+                break
+            with self._cond:
+                if gen != self._gen:     # a newer line arrived meanwhile
+                    finished = False
+                    break
+                try:
+                    t_post = time.perf_counter() if profiling.ON else 0.0
+                    self._enqueue(audio, line.uid, idx, parts, fx)
+                    if profiling.ON:
+                        profiling.event("post", uid=line.uid, c=c,
+                                        ms=(time.perf_counter() - t_post) * 1000)
+                except TypeError:        # a player without tags (older / test players)
+                    self.player.enqueue_bytes(audio)
+                except Exception as e:   # bad audio / no output device
+                    self.on_status(f"Playback error: {e}")
+                    break
+            if not started:
+                started = True
+                try:
+                    self.on_start(line)
+                except Exception:
+                    pass
+        if finished:
+            self._wait_played(line, gen)
+
 
     def _enqueue(self, audio: bytes, uid: int, idx: list[int], parts: list[str], fx) -> None:
         """Queue one request's audio, tagged per sentence (uid, index, count) so the
