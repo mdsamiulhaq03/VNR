@@ -378,6 +378,38 @@ class VoiceStudioEngine(TTSEngine):
             raise self._error(f"VoiceStudio returned no audio: {r.text[:300]}")
         return r.content
 
+    # ---- keeping the model in memory ----
+    def model_loaded(self) -> bool | None:
+        """Is VoiceStudio's speech model in memory? (GET /model/loaded: no GPU work, no
+        request slot.) None when it can't be told."""
+        try:
+            r = self._session.get(self._url("/model/loaded"), headers=self._headers(),
+                                  timeout=2)
+            if r.status_code != 200:
+                return None
+            models = r.json().get("models")
+        except (requests.RequestException, ValueError, AttributeError):
+            return None
+        if not isinstance(models, list):
+            return None
+        return any(isinstance(m, dict) and (m.get("is_active_engine") or m.get("id") == "tts")
+                   for m in models)
+
+    WARM_TEXT = "Hm."
+    WARM_STEPS = 4
+
+    def warm(self) -> bool:
+        """Load the model back with one tiny request in quiet time (a line's request
+        goes first); the audio is thrown away. VoiceStudio unloads its model ~15 min
+        after loading it even while it's in use (its idle clock isn't moved by speech
+        requests), and the reload (~6 s) would otherwise fall on a line."""
+        try:
+            with self.idle():
+                self.synth(self.WARM_TEXT, "default", steps=self.WARM_STEPS)
+            return True
+        except (TTSError, TTSCancelled):
+            return False
+
     # ---- profiles ----
     def profiles(self) -> list[dict]:
         """[{id, name, kind}] of the user's saved voices."""

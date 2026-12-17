@@ -303,6 +303,11 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
 
         self._health_timer = QTimer(self, interval=5000, timeout=self._check_health)
         self._health_timer.start()
+        # While reading: VoiceStudio's model back in memory as soon as it unloads it
+        # (it does ~15 min after loading, even in use), not when a line needs it.
+        self._warm_timer = QTimer(self, interval=self.WARM_EVERY_MS,
+                                  timeout=self._keep_voice_warm)
+        self._warm_timer.start()
         self._check_health()
         self._speak_timer = QTimer(self, interval=200, timeout=self._update_speaking)
         self._speak_timer.start()
@@ -2473,6 +2478,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
                 self._refresh_recent()
                 self._start_session()
                 self._sync_ocr_pause()
+                QTimer.singleShot(0, self._keep_voice_warm)    # (a game after a break)
         self._update_ocr_button()
         self._update_stats()
 
@@ -3289,6 +3295,36 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.chars.set_sources(self.cfg.settings.presets, profiles, sapi)
         self.presets_view.set_vs_voices(profiles, self._vs_users())
         self._reload_cast()
+
+    WARM_EVERY_MS = 30000
+
+    def _keep_voice_warm(self):
+        """Reading, with VoiceStudio's voices: if its model was unloaded, load it again
+        now with one tiny quiet-time request (app/tts/voicestudio.py warm), off the UI
+        thread. A line's own request still goes first."""
+        if not self.ocr.running or self.queue.prefer_sapi or getattr(self, "_warming", False):
+            return
+        avail = getattr(self.vs, "available_nowait", None)
+        if avail is None or not avail():
+            return
+        self._warming = True
+        vs = self.vs
+
+        def work():
+            try:
+                if vs.model_loaded() is False:
+                    t0 = time.monotonic()
+                    ok = vs.warm()
+                    took = time.monotonic() - t0
+                    applog.log("voice", f"VoiceStudio had unloaded its model: loaded it again "
+                                        f"in quiet time ({took:.1f}s)" if ok else
+                               "VoiceStudio had unloaded its model: reloading it failed")
+                    from .. import profiling
+                    if profiling.ON:
+                        profiling.event("warm", ok=ok, took=took)
+            finally:
+                self._warming = False
+        threading.Thread(target=work, daemon=True, name="vs-warm").start()
 
     def _check_health(self):
         def work():

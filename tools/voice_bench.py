@@ -171,14 +171,23 @@ def worker(args) -> int:
 
     def packet(i):
         who, what = lines[i]
-        nxt = [{"who": "" if w == "(narrator)" else w, "what": t, "id": f"bench.rpy:{j}"}
-               for j, (w, t) in enumerate(lines[i + 1:i + 6], i + 1)]
+        nxt = [] if args.no_next else [
+            {"who": "" if w == "(narrator)" else w, "what": t, "id": f"bench.rpy:{j}"}
+            for j, (w, t) in enumerate(lines[i + 1:i + 6], i + 1)]
         return {"t": "say", "v": 11, "sid": sid, "seq": i + 1,
                 "who": "" if who == "(narrator)" else who, "what": what,
                 "id": f"bench.rpy:{i}", "how": "screen", "seen": False, "rollback": False,
                 "ital": False, "cmd": 0, "next": nxt}
 
     def feed():
+        if (args.unload_at is not None and state["i"] + 1 == args.unload_at
+                and not state.get("broke")):
+            # a reading break: VoiceStudio's model goes, then the reader comes back
+            state["broke"] = True
+            note = unload_model(cfg.settings.voicestudio_url, cfg.settings.voicestudio_api_key)
+            profiling.event("bench_break", at=args.unload_at, secs=args.break_s, unloaded=note)
+            QTimer.singleShot(int(args.break_s * 1000), feed)
+            return
         state["i"] += 1
         i = state["i"]
         if i >= len(lines):
@@ -333,7 +342,7 @@ def analyse(path: Path) -> dict:
         elif k in ("bench_unsaid", "bench_timeout"):
             cur[k[6:]] = True
     by_uid = {ln["uid"]: ln for ln in lines if ln["uid"] is not None}
-    reqs, health, res, end, boot = [], [], [], {}, None
+    reqs, health, res, end, boot, warms = [], [], [], {}, None, []
     for e in evs:
         k, ln = e["ev"], by_uid.get(e.get("uid"))
         if k == "q_take" and ln is not None:
@@ -362,6 +371,8 @@ def analyse(path: Path) -> dict:
                          "end_wall": base_wall + e["t"]})
         elif k == "health":
             health.append(e)
+        elif k == "warm":
+            warms.append(e)
         elif k == "res":
             res.append(e)
         elif k == "bench_end":
@@ -378,6 +389,7 @@ def analyse(path: Path) -> dict:
             if own:
                 ln["req"] = own[-1]
     return {"lines": lines, "reqs": reqs, "health": health, "res": res, "end": end,
+            "warms": warms,
             "boot_ms": boot, "t0_wall": base_wall + (evs[0]["t"] if evs else 0),
             "t1_wall": base_wall + (evs[-1]["t"] if evs else 0)}
 
@@ -474,7 +486,8 @@ def report(runs: list[tuple[str, dict, dict]], meta: dict) -> str:
            f"- Machine: {meta.get('gpu', '?')}; VoiceStudio {meta.get('vs_version', '?')} "
            f"({meta.get('vs_device', '?')})",
            f"- Script: {meta['script']} ({meta['n_lines']} lines), pause after each line "
-           f"{meta['pause']} s, heard-before policy `{meta['heard_policy']}`",
+           f"{meta['pause']} s, heard-before policy `{meta['heard_policy']}`"
+           + (", **no next lines sent** (nothing made ahead)" if meta.get("no_next") else ""),
            f"- Voices: {', '.join(f'{k}={v}' for k, v in meta['cast'].items())} "
            f"(from {meta['source_game']})",
            f"- Settings: `{json.dumps(meta['settings'])}`",
@@ -534,6 +547,18 @@ def report(runs: list[tuple[str, dict, dict]], meta: dict) -> str:
                      ("sys_ram", "system RAM GB (VoiceStudio /sysinfo)")):
         row(f"{label} (median / p95 / max)",
             lambda s, k=k: " / ".join(_f(v) for v in s["res"][k]))
+    if meta.get("unload_at") is not None:
+        k = meta["unload_at"]
+        out += ["", f"## The line after the break (line {k + 1}: model unloaded, "
+                    f"then {meta.get('break_s')} s away)", "",
+                "| run | game line → voice | first request's audio | model re-warmed in the break |",
+                "|---|---|---|---|"]
+        for n, r, _s in runs:
+            ln = next((x for x in r["lines"] if x["i"] == k), None)
+            st = stages(ln) if ln else {}
+            w = r.get("warms") or []
+            out.append(f"| {n} | {_f(st.get('total'))} | {_f(st.get('voice'))} | "
+                       + (", ".join(f"{e.get('took', 0):.1f} s" for e in w) or "no") + " |")
     out += ["", "## How each line got its voice", ""]
     for n, _r, s in runs:
         out.append(f"- **{n}**: " + " ".join({"ready": "R", "waited for prefetch": "W",
@@ -559,6 +584,11 @@ def main() -> int:
     ap.add_argument("--appdata", help=argparse.SUPPRESS)
     ap.add_argument("--cast", help=argparse.SUPPRESS)
     ap.add_argument("--out", help=argparse.SUPPRESS)
+    ap.add_argument("--no-next", action="store_true",
+                    help="send no next lines (like OCR: nothing can be made ahead)")
+    ap.add_argument("--unload-at", type=int, default=None,
+                    help="before this line: unload VoiceStudio's model, then a break")
+    ap.add_argument("--break-s", type=float, default=45.0, help="the break's length (s)")
     args = ap.parse_args()
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -587,6 +617,7 @@ def main() -> int:
     g = gpu_info()
     script = json.loads(Path(args.script).read_text("utf-8"))
     meta.update(date=time.strftime("%Y-%m-%d %H:%M"), pause=args.pause,
+                no_next=args.no_next, unload_at=args.unload_at, break_s=args.break_s,
                 script=Path(args.script).name, n_lines=len(script["lines"]),
                 vs_version=health.get("version"), vs_device=health.get("device"),
                 gpu=g[0]["name"] if g else "?", runs=[])
@@ -604,7 +635,11 @@ def main() -> int:
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "--worker",
                         "--appdata", str(appdata), "--cast", json.dumps(meta["cast"]),
                         "--script", args.script, "--pause", str(args.pause),
-                        "--out", str(out)], env=env, cwd=str(ROOT), timeout=1800)
+                        "--out", str(out)]
+                       + (["--no-next"] if args.no_next else [])
+                       + (["--unload-at", str(args.unload_at), "--break-s", str(args.break_s)]
+                          if args.unload_at is not None else []),
+                       env=env, cwd=str(ROOT), timeout=1800)
         t1 = time.time()
         server, loads = server_requests(log, t0 - 1, t1 + 1)
         (outdir / f"run{n}-{kind}.server.json").write_text(

@@ -49,3 +49,27 @@ Each change is measured with `tools/voice_bench.py` against `BASELINE.md` (same 
 **Seen while measuring (not caused by this change)**
 - The line's own first request now takes 1,500–1,889 ms on the server, against ~1,100 ms in the baseline for the same text. In the baseline a guess ran first after the idle gap between runs. Likely cause, not verified: GPU warm-up after idle, which the guess used to absorb.
 - VoiceStudio unloaded its model **during** run 1 (19:14:39, with requests every ~2 s) and reloaded it in about 6 s. Its "idle" timeout fires during active use; earlier reloads were ~15 minutes apart. This is relevant to step 3.
+
+## 3. VoiceStudio's model is loaded again while you read, not when a line needs it
+
+**Problem (found while measuring step 2).** VoiceStudio refreshes its "last used" clock only in `get_model()`. Its speech route reuses the model it already has loaded and never calls that (`tts_backend.py` `_ensure_loaded`). So the model unloads **~15 minutes after it was loaded, even while in use**: its log shows reloads ~15 minutes apart all day, including one in the middle of a benchmark run. A reload takes ~6 s. Lines made ahead hide it. Lines that aren't made ahead pay for it: the first line after a break, a line after a menu choice, and every OCR line.
+
+**Change** (VN Reader only; VoiceStudio untouched, as agreed):
+- `app/tts/voicestudio.py`:
+  - `model_loaded()`: `GET /model/loaded`, with no GPU work and without taking the request slot.
+  - `warm()`: one tiny quiet-time request (4 steps, the audio thrown away). A line's own request still goes first.
+- `app/ui/main_window.py`: `_keep_voice_warm` runs every 30 s while reading, and once when reading starts, on a background thread. It does nothing when the voices are Windows voices or VoiceStudio is offline.
+- Tests: `tests/test_keep_warm.py` (3).
+- Benchmark: `--no-next`, `--unload-at N` and `--break-s S` simulate a reading break during which the model is unloaded, with no lines made ahead.
+
+**Before and after** (no next lines, model unloaded before line 11, then a 45 s break):
+
+| | before (`opt3-before-20261217-192644`) | after (`opt3-after-20261217-193016`) |
+|---|---|---|
+| Line 11 (after the break): game line → voice | **7,684** | **1,797** |
+| Re-warmed during the break | no | yes (6.2 s, while away) |
+| Other lines: game line → voice (median) | 1,603 | 1,578 |
+| Waiting for the request slot | 0 | 0 |
+| Extra requests | – | 1 quiet-time request (the warm-up) |
+
+**Cost.** While reading is on, the model stays in VoiceStudio's memory (~2 GB VRAM), because it is re-loaded each time VoiceStudio drops it. That costs one 4-step request about every 15 minutes. When reading is off, VoiceStudio unloads the model as it did before.
