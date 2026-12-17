@@ -73,7 +73,7 @@ class AchievementsMixin:
             applog.log("achievements", f"check failed: {e!r}")
             return []
         st.save()                       # (only when something changed: unlocks, counters)
-        if quiet and not new:
+        if quiet and not new and getattr(self.cfg.settings, "ach_notify", False):
             n = len(quiet)
             what = "from your play history" if st.is_new else "that you'd already earned"
             self._toast(f"{n} achievement{'s' if n != 1 else ''} unlocked {what}",
@@ -97,7 +97,7 @@ class AchievementsMixin:
     # ---- the unlock card
     def _ach_announce(self, items: list):
         s = self.cfg.settings
-        if not getattr(s, "ach_notify", True):
+        if not getattr(s, "ach_notify", False):
             self.ach_store.mark_seen(p.key for p in items)
             return
         if self.isMinimized() and not self._ach_game_rect():

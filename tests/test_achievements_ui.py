@@ -70,6 +70,7 @@ def test_detail_opens_from_the_card_and_by_key(win, app):
 
 def test_unlock_card_queue_collapses_and_follows_reduced_motion(win, app):
     theme.set_prefs(reduce_motion=True)
+    win.cfg.settings.ach_notify = True               # (off unless turned on in Settings)
     try:
         win._ach_check()
         _play(win, lines=6000, seconds=4000)
@@ -116,3 +117,22 @@ def test_games_tab_shows_that_games_achievements(win, app):
     cards = gv.tab_stack.currentWidget().findChildren(AchCard)
     assert cards and all(c.item.game == win.game for c in cards)
     assert any(c.item.earned and c.item.key == f"game.lines.1000@{win.game}" for c in cards)
+
+
+def test_pop_ups_are_off_by_default_and_a_switch_in_settings(win, app, tmp_path):
+    import json
+    from app.config import Config, Settings
+    assert Settings().ach_notify is False
+    p = tmp_path / "s.json"                              # saved with it on by an older build
+    p.write_text(json.dumps({"schema_version": 8, "ach_notify": True}), "utf-8")
+    assert Config(p).settings.ach_notify is False
+    sv = win.settings_view
+    assert sv.cb_ach.isChecked() is False and not sv.cb_ach_game.isEnabled()
+    sv.cb_ach.setChecked(True)
+    assert win.cfg.settings.ach_notify is True and sv.cb_ach_game.isEnabled()
+    sv.cb_ach.setChecked(False)
+    win._ach_check()
+    _play(win)
+    assert win._ach_check()                              # still unlocked...
+    card = getattr(win, "_ach_unlock_card", None)
+    assert card is None or not card.isVisible()          # ...without a pop-up

@@ -117,7 +117,7 @@ class Settings:
     skip_threshold_ms: int = 700          # lines faster than this: the player is skipping
     quiet_skip: bool = True               # don't speak (or prepare) lines while skipping
     new_character_popup: bool = True      # a card over the game when someone new speaks
-    ach_notify: bool = True               # a card when an achievement unlocks
+    ach_notify: bool = False              # a card when an achievement unlocks (Settings)
     ach_over_game: bool = True            # ...over the game's corner (else VN Reader's window)
     auto_portrait: bool = False           # no portrait yet + one face on screen: use it
     portrait_min_score: int = 85          # auto portraits: quality (0-100) needed to keep one
@@ -151,7 +151,7 @@ class Settings:
     # a preset the user deleted is never brought back).
     preset_defaults_seen: list[str] = field(default_factory=lambda: [
         p["id"] for p in _default_presets()])
-    schema_version: int = 8               # see MIGRATIONS (SCHEMA); 0 in files from before it
+    schema_version: int = 9               # see MIGRATIONS (SCHEMA); 0 in files from before it
     presets_version: int = field(default_factory=lambda: _presets_version())
     whisper_fix: int = 1                  # 0 in older settings: see _whisper_fix()
     quality_v3: int = 1                   # 0 in older settings: their quality moves to Best
@@ -331,7 +331,7 @@ def _whisper_fix(s: "Settings") -> None:
 # order; to change the stored shape, append a step (next number, flag None), bump SCHEMA
 # and add a test. Steps 1-6 were separate "_v1/_v3/…" flags before there was a number:
 # a file that still has the flag set counts as having had that step.
-SCHEMA = 8
+SCHEMA = 9
 
 
 def _m_quality(s: "Settings") -> None:         # 4-8 step voices crackled: default to Best
@@ -388,6 +388,10 @@ def _m_no_moods(s: "Settings") -> None:          # moods were removed: drop what
                 rec.pop("emotion", None)
 
 
+def _m_ach_quiet(s: "Settings") -> None:       # achievement pop-ups: off unless turned on
+    s.ach_notify = False
+
+
 # (step, the legacy flag it replaces or None, function)
 MIGRATIONS = [
     (1, "quality_v3", _m_quality),
@@ -398,6 +402,7 @@ MIGRATIONS = [
     (6, "ocr_mode_v8", _m_ocr_mode),
     (7, None, _m_vs_fallback),
     (8, None, _m_no_moods),
+    (9, None, _m_ach_quiet),
 ]
 
 
