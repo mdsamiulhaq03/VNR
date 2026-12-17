@@ -86,10 +86,15 @@ def test_game_status_tags_and_filter(win):
 
 
 def test_milestone_toast_once(win):
-    info = win.cfg.settings.games.setdefault(win.game, {})
-    info["lines"] = 100
-    info["milestones_seen"] = []
-    assert "100 lines" in win._check_milestones()
+    """The every-25-lines check now unlocks achievements: once each."""
+    import time
+    from app.playtime import Session
+    win._ach_check()                                     # (what's known: nothing yet)
+    t = time.time()
+    win.playlog.put_session(win.game, Session(start=t - 600, end=t, seconds=600, lines=120,
+                                              words=600))
+    got = win._check_milestones()
+    assert "First Words" in got and "Opening Scene" in got
     assert win._check_milestones() == []                 # only once
 
 

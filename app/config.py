@@ -117,6 +117,8 @@ class Settings:
     skip_threshold_ms: int = 700          # lines faster than this: the player is skipping
     quiet_skip: bool = True               # don't speak (or prepare) lines while skipping
     new_character_popup: bool = True      # a card over the game when someone new speaks
+    ach_notify: bool = True               # a card when an achievement unlocks
+    ach_over_game: bool = True            # ...over the game's corner (else VN Reader's window)
     auto_portrait: bool = False           # no portrait yet + one face on screen: use it
     portrait_min_score: int = 85          # auto portraits: quality (0-100) needed to keep one
     portrait_segment: bool = False        # auto portraits: may cut a character out (model)

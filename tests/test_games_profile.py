@@ -48,7 +48,7 @@ def test_every_tab_builds_and_switches(win, app):
     gv.select_game(win.game)
     tabs = [b.accessibleName() for b in gv.tab_buttons.values()]
     assert tabs == ["Overview", "Statistics", "Characters", "Reading", "Sessions",
-                    "Milestones", "Notes"]
+                    "Achievements", "Notes"]
     for key in gv.tab_buttons:
         gv.show_tab(key)
         assert gv.tab_buttons[key].isChecked()

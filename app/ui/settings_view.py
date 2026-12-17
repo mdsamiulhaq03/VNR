@@ -956,6 +956,18 @@ class SettingsView(QWidget):
                                     "Main, without leaving the game")
         self.cb_new_char.toggled.connect(self._new_char_popup)
         af.addRow(self.cb_new_char)
+        self.cb_ach = QCheckBox("Show a card when an achievement unlocks")
+        self.cb_ach.setChecked(bool(getattr(s, "ach_notify", True)))
+        self.cb_ach.setToolTip("Achievements still unlock with this off: see them on the "
+                               "Achievements page")
+        self.cb_ach.toggled.connect(lambda on: self._set_flag("ach_notify", on))
+        af.addRow(self.cb_ach)
+        self.cb_ach_game = QCheckBox("Show it over the game")
+        self.cb_ach_game.setChecked(bool(getattr(s, "ach_over_game", True)))
+        self.cb_ach_game.setToolTip("Off: the card only shows over VN Reader's own window "
+                                    "(a tray notice when it's minimised)")
+        self.cb_ach_game.toggled.connect(lambda on: self._set_flag("ach_over_game", on))
+        af.addRow(self.cb_ach_game)
         self.cb_auto_face = QCheckBox("Fill in missing portraits from the speaker's face")
         self.cb_auto_face.setChecked(bool(getattr(s, "auto_portrait", False)))
         self.cb_auto_face.setToolTip("When a character with no portrait speaks, a clean "
@@ -1707,6 +1719,10 @@ class SettingsView(QWidget):
 
     def _new_char_popup(self, on: bool):
         self.cfg.settings.new_character_popup = on
+        self.cfg.save()
+
+    def _set_flag(self, name: str, on: bool):
+        setattr(self.cfg.settings, name, bool(on))
         self.cfg.save()
 
     def _float_capture(self, on: bool):

@@ -12,7 +12,7 @@ import time
 import zipfile
 from pathlib import Path
 
-FILES = ("settings.json", "playlog.json")
+FILES = ("settings.json", "playlog.json", "achievements.json")
 MARK = "vn_reader_backup.json"
 
 

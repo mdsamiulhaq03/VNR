@@ -163,6 +163,7 @@ app/
   name_colour.py            identifying speakers by the colour of their name
   audio_qa.py               pitch/voicing analysis to reject bad reference clips
   playtime.py               PlayClock, PlayLog (playlog.json), stats, streaks, milestones
+  achievements/             achievement definitions, facts, unlocking, achievements.json
   latency.py                per-line timing trace -> latency.log
   perf.py                   per-line performance entries -> applog "perf", UI stall sampler
   diagnostics.py            troubleshooting report, RAM/GPU info, log statistics, redaction
@@ -172,7 +173,7 @@ app/
   faces.py                  face finder for portraits: SCRFD-2.5g + anime YOLO (onnxruntime, CPU), bust crop
   character_capture/        automatic portraits (no Qt): sprite / game files / screenshots, UI mask, quality score
   applog.py                 in-memory ring buffer + vnreader.log writer
-  backup.py                 zip backup/restore of settings.json + playlog.json, auto-backups
+  backup.py                 zip backup/restore of settings.json, playlog.json, achievements.json; auto-backups
   export.py                 History export as txt / md / srt
   hotkeys.py                global hotkeys via RegisterHotKey
   winapi.py                 Win32/DWM helpers: windows, capture, input, overlays
@@ -388,7 +389,7 @@ The common end of every path:
 5. Counts the line (`cfg.count_line`, `clock.line`), updates the Cast card (deferred
    while skipping), prewarms a new character's voice, refreshes the cast list and stats,
    shows the line, logs it to Transcript and History (batched while skipping), schedules
-   auto-advance for unspoken lines, checks milestones every 25 lines, writes a perf
+   auto-advance for unspoken lines, checks achievements every 25 lines, writes a perf
    entry.
 
 ### 6.5 Skipping (`app/skip_gate.py`)
@@ -1092,6 +1093,7 @@ All in `%APPDATA%\VNReader\` (`config.config_dir()`):
 |---|---|
 | `settings.json` | everything in `Settings` (section 12.1), written atomically via `.tmp` + replace |
 | `playlog.json` | play history `{"version": 1, "games": {name: {...}}}` |
+| `achievements.json` | achievement unlocks and counters (section 12.5) |
 | `vnreader.log`, `vnreader.old.log` | app log (rolls at 1 MB) |
 | `latency.log`, `latency.old.log` | one line per spoken line with stage timings (rolls at 512 KB) |
 | `auto-backup-*.zip` | automatic backups before relinking a game (keeps 5); written as `.zip.part`, then renamed; a failure shows a warning |
@@ -1175,7 +1177,39 @@ new_chars, delays (voice delays s, max 500), sources {"hook"/"script"/"ocr": n},
 days {"YYYY-MM-DD": seconds}`. Saved every 30 s by `PlayClock.tick` and on session end.
 Helpers: `records()`, `per_day()`, `last_days()`, `current_streak()`, `lines_per_hour()`,
 `milestones()` / `milestone_states()` (100…50,000 lines; 1…500 hours; 500…5,000 lines
-with one character; 3/7/30-day streaks), `fmt_duration`.
+with one character; 3/7/30-day streaks; kept for compatibility, the toast now comes
+from achievements), `fmt_duration`.
+
+### 12.5 Achievements (`app/achievements/`, `achievements.json`)
+
+- `defs.py`: every achievement (`Ach`: id, category, title, desc, Lucide icon, rarity,
+  metric, goal, scope "global" | "game", hidden). Most come from `tiers(...)` (one line
+  per tier); ids are `<family>.<goal>` and must never change. Rarity sets the XP
+  (common 10, uncommon 25, rare 50, epic 100, legendary 250); level L needs
+  `25·L·(L−1)` XP. `check_registry()` is run by the tests and `--selftest`.
+- `facts.py`: `build(playlog, cfg, store)` works every metric out from recorded data
+  only: sessions (hours, lines, words, longest, start hour, voice delays), per-day
+  seconds (days, streaks, weekends, gaps), characters (met, first_seen, lines, hand-picked
+  voices, portraits, AI cast), presets, game status / rating / review / favourites,
+  story % (the Games page rule). Each metric has a timeline where history allows, so
+  the date a goal was reached is the session or day that crossed it.
+- Counted from when achievements were added (`TRACKED`, nothing to rebuild them from):
+  `voiced` (playback started: `queue.on_start`), `generated` (a fresh VoiceStudio clip:
+  `SpeechQueue.on_made`) and `presets_heard`, globally and per game. The page says
+  "Counted since <date>" for them.
+- `engine.py`: `evaluate()` gives a `Progress` per achievement (global, then each game's);
+  `check()` is the only thing that unlocks: once each, never taken back. Achievements
+  not known before (first run, or added in an update) that past play already met unlock
+  quietly with their reconstructed date, and one toast says how many.
+- `achievements.json`: `{"version", "tracked_since", "known": [ids], "unlocked":
+  {"<id>" | "<id>@<game>": {"at", "reached", "seen"}}, "counters": {"global", "games"}}`,
+  read and written like playlog.json (`jsonfile`, `.bak`, snapshots, a newer or damaged
+  file kept as a copy). Renames and merges move a game's unlocks and counters; a removed
+  game's unlocks stay.
+- Checks (`ui/window/achievements.py`): every 25 lines, once a minute, at session end and
+  when the page opens; ~10-40 ms. The unlock card (`ui/achievement_toast.py`) shows over
+  VN Reader when it's in front, else bottom-right of the game (hidden from capture), else
+  a tray notice; settings `ach_notify`, `ach_over_game`.
 
 ### 12.4 `Config` methods worth knowing
 
@@ -1335,11 +1369,17 @@ window's HWND.
   hour, streak with a "Today" chip, story % with a bar), then **Play time** history
   (`PlayTimeHistory`: any month, ‹ › 10 days at a time, keys Left/Right and
   PageUp/PageDown), heatmap, story progress (script lines seen / total), characters,
-  sessions, records, milestones, notes, hide. Menu: change folder (new version), hook
+  sessions, records, achievements (that game's), notes, hide. Menu: change folder (new version), hook
   on/off, open folder, export history to CSV, rename, merge into another game, delete,
   play (start the .exe), continue (switch + start reading).
 - Covers: "Point to new version…" when the folder is gone, double-click / Enter / hover
   "Continue", darker scrim over bright art.
+- **Achievements** (Ctrl+8, `achievements_view.py`, painted cards from `ach_widgets.py`):
+  level ring and XP, unlocked / locked / points / completion, "Almost there", rarity
+  counts, recently unlocked, then every achievement grouped by category with search,
+  status (all / unlocked / locked), scope (all / global / one game), category chips and
+  sort. Hidden ones show as "Hidden achievement" until unlocked (and can't be searched
+  for). Clicking a card opens its details: dates, exact progress, the tiers of its family.
 - **Settings** (search across every section with palette matching): sections
   (`settings_view.SECTIONS`): Appearance, General (incl. subtitles), Text
   recognition (engine, GPU, mode, colour, language, Test OCR), Hotkeys, Voice

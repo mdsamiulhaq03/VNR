@@ -145,6 +145,8 @@ class SpeechQueue:
         self.breaker.on_change = self._breaker_changed
         # first audio of a line handed to the player (playback has started)
         self.on_start: Callable[[Line], None] = lambda line: None
+        # a clip was made by an engine (not from a cache): engine -> None (any thread)
+        self.on_made: Callable[[object], None] = lambda engine: None
         # Steps for a line's FIRST sentence (e.g. 8 = fast) so the voice starts sooner;
         # None = same quality as the rest.
         self.quick_steps: Callable[[], int | None] = lambda: None
@@ -760,6 +762,10 @@ class SpeechQueue:
             else:
                 audio = self._engine_synth(engine, text, voice, speed, opts)
                 self._disk_put(engine, key, audio, voice)
+                try:
+                    self.on_made(engine)
+                except Exception:
+                    pass
             with self._cache_lock:
                 old = self._cache.pop(key, None)
                 self._cache_bytes -= len(old) if old else 0

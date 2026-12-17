@@ -78,6 +78,9 @@ class GamesMixin:
             return old
         self.playlog.rename(old, got)
         self.playlog.save()
+        if getattr(self, "ach_store", None) is not None:     # its achievements follow it
+            self.ach_store.rename(old, got)
+            self.ach_store.save()
         for mark in self.cfg.settings.bookmarks:      # saved quotes follow the game
             if mark.get("game") == old:
                 mark["game"] = got
@@ -739,6 +742,9 @@ class GamesMixin:
         self.cfg.merge_game(src, dst)
         self.playlog.merge(src, dst)
         self.playlog.save()
+        if getattr(self, "ach_store", None) is not None:
+            self.ach_store.merge(src, dst)
+            self.ach_store.save()
         if self.game == dst:
             self._load_game(dst)
             self._update_timer()

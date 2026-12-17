@@ -34,6 +34,11 @@ def selftest(out_path: str) -> int:
         icons = [f for f in os.listdir(theme.asset_dir("icons")) if f.endswith(".svg")]
         lines.append(f"ui: fonts={theme.SANS}/{theme.MONO} ({'bundled' if fonts_ok else 'fallback'})"
                      f", icons={len(icons)}, play icon ok={not theme.pixmap('play').isNull()}")
+        from app.achievements import defs as ach_defs
+        bad = ach_defs.check_registry()
+        missing = sorted({a.icon for a in ach_defs.ALL} - {f[:-4] for f in icons})
+        lines.append(f"achievements: {len(ach_defs.ALL)} defs "
+                     + ("ok" if not bad and not missing else f"PROBLEM {bad} {missing}"))
 
         from app.name_split import split_name
         from app.voices import guess_gender

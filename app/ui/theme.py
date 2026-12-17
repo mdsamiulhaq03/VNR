@@ -50,6 +50,9 @@ PALETTES: dict[str, dict[str, str]] = {
         "SIDEBAR": "#F6F4FA", "GLASS": "rgba(255, 255, 255, 0.95)",
         "SHADOW": "rgba(23, 19, 31, 0.14)", "SCRIM": "rgba(23, 19, 31, 0.28)",
         "SELECTION": "#E4D9FB", "SCROLL": "#CFC9DA", "SCROLL_HOVER": "#A9A1B8",
+        # achievement rarities (Achievements page, unlock card): 4.5:1+ on CARD
+        "RAR_COMMON": "#5B6577", "RAR_UNCOMMON": "#15803D", "RAR_RARE": "#1D4ED8",
+        "RAR_EPIC": "#7E22CE", "RAR_LEGENDARY": "#A35A00",
     },
     # The design canvas tokens (Read / Cast / Voices / Games FINAL boards).
     "dark": {
@@ -71,6 +74,8 @@ PALETTES: dict[str, dict[str, str]] = {
         "SIDEBAR": "#0B0A12", "GLASS": "rgba(16, 14, 24, 0.94)",
         "SHADOW": "rgba(0, 0, 0, 0.55)", "SCRIM": "rgba(6, 5, 10, 0.55)",
         "SELECTION": "#3B2F63", "SCROLL": "#2E2939", "SCROLL_HOVER": "#453E55",
+        "RAR_COMMON": "#A3ADBF", "RAR_UNCOMMON": "#4ADE80", "RAR_RARE": "#60A5FA",
+        "RAR_EPIC": "#C084FC", "RAR_LEGENDARY": "#FBBF24",
     },
 }
 # Roles an icon colour can stand for (first match wins when a hex value is shared).
@@ -92,6 +97,7 @@ OK = WARN = DANGER = DANGER_SOFT = FEMALE = MALE = UNKNOWN = NAME = DIALOGUE = "
 OK_TEXT = WARN_TEXT = DANGER_TEXT = OK_SOFT = WARN_SOFT = STOP = ""
 CHIP = TRACK = STATUS_BG = ""
 SIDEBAR = GLASS = SHADOW = SCRIM = SELECTION = ""
+RAR_COMMON = RAR_UNCOMMON = RAR_RARE = RAR_EPIC = RAR_LEGENDARY = ""
 WHITE = "#FFFFFF"
 
 SANS = "Inter"
@@ -202,6 +208,11 @@ def role_of(color: str) -> str:
         if PALETTES[MODE][r].lower() == c:
             return r
     return ""
+
+
+def rarity(name: str) -> str:
+    """An achievement rarity's colour ("common" ... "legendary") in this theme."""
+    return PALETTES[MODE].get("RAR_" + (name or "common").upper(), PALETTES[MODE]["TEXT_2"])
 
 
 def resolve(color_or_role: str) -> str:

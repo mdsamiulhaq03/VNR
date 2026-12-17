@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
 
 from .. import covers
 from .. import game_library as gl
-from .. import milestones as ms
 from ..config import NARRATOR
 from ..game_scripts import renpy_hook
 from ..game_scripts.detect import ENGINE_LABEL
@@ -1966,7 +1965,7 @@ def _row(*items, spacing: int = 14) -> QHBoxLayout:
 
 
 PROFILE_TABS = [("overview", "Overview"), ("stats", "Statistics"), ("cast", "Characters"),
-                ("reading", "Reading"), ("sessions", "Sessions"), ("milestones", "Milestones"),
+                ("reading", "Reading"), ("sessions", "Sessions"), ("milestones", "Achievements"),
                 ("notes", "Notes")]
 
 
@@ -3438,56 +3437,48 @@ class GamesView(QWidget):
         return page
 
     # ---- milestones
+    # Set by the main window: () -> every achievement's Progress (app/achievements).
+    achievements_provider = None
+    achievement_opened = Signal(str)          # its key: show it on the Achievements page
+
     def _milestones(self, g, rec, chars) -> list:
-        seen = self.log.seen_count(g)
-        script = int(self.log.game(g).get("script_lines") or 0)
-        first = [float(r.get("first_seen") or 0) for r in chars.values()
-                 if not r.get("unmet")]
-        top = max((int(r.get("lines", 0)) for r in chars.values()), default=0)
-        return ms.compute(self.log.sessions(g), self.log.per_day(g), first, seen, script, top)
+        """This game's achievements (the "milestones" tab)."""
+        items = None
+        if self.achievements_provider is not None:
+            try:
+                items = self.achievements_provider()
+            except Exception:
+                items = None
+        if items is None:                          # (no main window: work them out here)
+            from ..achievements import build, evaluate
+            items = evaluate(build(self.log, self.cfg, None), None)
+        return [p for p in items if p.game == g]
 
     def _tab_milestones(self, items) -> QWidget:
+        from .ach_widgets import AchCard, detail
         page = QWidget()
         v = QVBoxLayout(page)
         v.setContentsMargins(0, 4, 0, 0)
         v.setSpacing(12)
-        earned = sum(m.earned for m in items)
+        earned = sum(p.earned for p in items)
         hr = QHBoxLayout()
         hr.setSpacing(12)
-        hr.addWidget(label(f"{earned} of {len(items)} earned", "libSection"))
-        hr.addWidget(label("Worked out from your play log: lines read, hours, days in a "
-                           "row, characters met and story read", "footnote"))
+        hr.addWidget(label(f"{earned} of {len(items)} unlocked", "libSection"))
+        hr.addWidget(label("This game's achievements, from your play log: hours, lines, "
+                           "characters met and story read", "footnote"))
         hr.addStretch(1)
+        hr.addWidget(button("All achievements", "trophy", "link",
+                            slot=lambda: self.achievement_opened.emit("")))
         v.addLayout(hr)
-        grid = GridFlow(min_w=190, spacing=12)
-        for m in items:
-            t = QFrame()
-            t.setObjectName("mileEarned" if m.earned else "mileLocked")
-            tv = QVBoxLayout(t)
-            tv.setContentsMargins(14, 14, 14, 14)
-            tv.setSpacing(4)
-            ic = QLabel()
-            ic.setObjectName("mileIcon")
-            ic.setProperty("earned", m.earned)
-            ic.setFixedSize(34, 34)
-            ic.setAlignment(Qt.AlignCenter)
-            ic.setPixmap(theme.pixmap("trophy" if m.earned else "lock",
-                                      "ON_ACCENT" if m.earned else "TEXT_2", 17))
-            tv.addWidget(ic)
-            tv.addSpacing(6)
-            tv.addWidget(label(m.title, "mileTitle"))
-            if m.earned:
-                tv.addWidget(label(f"Reached {_day(m.when)}" if m.when else "Reached",
-                                   "footnote"))
-            else:
-                tv.addWidget(label(m.detail, "footnote"))
-                from .components import ValueBar
-                tv.addWidget(ValueBar(m.progress, 5, "ACCENT"))
-            t.setAccessibleName(f"{m.title}: {'reached' if m.earned else m.detail}")
-            grid.add(t)
+        grid = GridFlow(min_w=260, spacing=12)
+        order = sorted(items, key=lambda p: (not p.earned, -p.fraction))
+        for p in order:
+            c = AchCard(p, show_game=False)
+            c.clicked.connect(lambda it, c=c: detail(it, self, c))
+            grid.add(c)
         v.addWidget(grid)
         if not items:
-            v.addWidget(label("Milestones appear once you've read some of this game.",
+            v.addWidget(label("Achievements appear once you've read some of this game.",
                               "footnote"))
         return page
 

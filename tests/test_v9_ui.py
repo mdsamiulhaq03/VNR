@@ -31,15 +31,17 @@ def test_icons_and_fonts(app):
 
 
 def test_pages_and_shortcuts(win, app):
-    assert win.tabs.count() == 6                 # Screenshot and Fix-ups are tabs now
-    for key, attr in win.PAGE_KEYS[:-1]:         # the old Ctrl+1..7 still reach each one
+    assert win.tabs.count() == 7                 # Screenshot and Fix-ups are tabs now
+    for key, attr in win.PAGE_KEYS[:-1]:         # Ctrl+1..8 still reach each one
         QTest.keySequence(win, key)
         app.processEvents()
         assert win.tabs.currentWidget() is getattr(win, attr), key
     win.tabs.setCurrentWidget(win.games_view)
     assert win.tabs.currentIndex() == 4
-    win.tabs.setCurrentWidget(win.settings_view)
+    win.tabs.setCurrentWidget(win.achievements_view)
     assert win.tabs.currentIndex() == 5
+    win.tabs.setCurrentWidget(win.settings_view)
+    assert win.tabs.currentIndex() == 6
     win.tabs.setCurrentWidget(win.shots)
     assert win.tabs.currentWidget() is win.shots
     assert win.sidebar.items[0].isChecked()      # on the Read page

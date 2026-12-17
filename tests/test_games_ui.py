@@ -148,7 +148,9 @@ def test_games_view_shows_a_game(win, app, tmp_path):
              if c.lbl_caption.text() == "STORY"]
     assert story and story[0].lbl_value.text() == "1" and story[0].lbl_unit.text() == "%"
     assert story[0].ring is not None and abs(story[0].ring.value - 0.01) < 1e-9   # a ring
-    assert any("1,000 lines with one character" in t for t in texts)
+    win._ach_check()                                   # the Achievements tab: this game's
+    got = {p.key: p for p in v._milestones(g, None, None)}
+    assert got[f"game.hours.1@{g}"].earned and not got[f"game.hours.5@{g}"].earned
     out = v._export(g, str(tmp_path / "h.csv"))
     csv_text = open(out, encoding="utf-8-sig").read()
     assert "Sessions" in csv_text and "Mila,1200" in csv_text

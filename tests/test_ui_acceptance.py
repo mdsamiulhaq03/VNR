@@ -11,11 +11,12 @@ from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea
 
 from app.ui import theme
 
-PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "settings"]
+PAGES = ["read", "screenshot", "cast", "voices", "fixups", "history", "games", "achievements",
+         "settings"]
 # Screenshot is a tab of the Read page and Fix-ups a tab of Cast: reach each by its view.
 VIEW = {"read": "read_body", "screenshot": "shots", "cast": "chars", "voices": "presets_view",
         "fixups": "fixups", "history": "history", "games": "games_view",
-        "settings": "settings_view"}
+        "achievements": "achievements_view", "settings": "settings_view"}
 # Pages whose redesign phase is done (the button rules hold on them). The window chrome
 # (sidebar, status bar) is checked from phase 1 on.
 READY: set[str] = set(PAGES)                  # every page has had its phase

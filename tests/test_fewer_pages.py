@@ -9,7 +9,8 @@ from PySide6.QtWidgets import QApplication
 def test_sidebar_has_five_pages(win):
     titles = [b.accessibleName() for b in win.sidebar.items]      # icon rail: names
 
-    assert [t for t in titles if t][:5] == ["Read", "Cast", "Voices", "History", "Games"]
+    assert [t for t in titles if t][:6] == ["Read", "Cast", "Voices", "History", "Games",
+                                            "Achievements"]
     assert "Screenshot" not in titles and "Fix-ups" not in titles
 
 

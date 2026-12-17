@@ -154,10 +154,11 @@ from .window.games import GamesMixin  # noqa: E402
 from .window.reading import ReadingMixin  # noqa: E402
 from .window.voices import VoicesMixin  # noqa: E402
 from .window.ai import AiMixin  # noqa: E402
+from .window.achievements import AchievementsMixin  # noqa: E402
 
 
 class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
-                 QMainWindow):
+                 AchievementsMixin, QMainWindow):
     def __init__(self, config: Config):
         super().__init__()
         self.cfg = config
@@ -220,7 +221,8 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.queue.shape_text = lambda: self.cfg.settings.shape_prosody
         self.queue.quick_steps = self._quick_steps
         self.queue.on_done = lambda _line: self.bridge.line_done.emit()
-        self.queue.on_start = lambda line: self.playlog.mark_heard(line.game, *line.heard)
+        self.queue.on_start = self._line_started
+        self.queue.on_made = self._ach_clip_made         # (achievements: clips generated)
         self.queue.fallback_mode = lambda: self.cfg.settings.vs_fallback
         self.queue.is_pinned = self._is_main_voice
         self.queue.on_timing = lambda uid, stage, ms: perf.timing(
@@ -233,6 +235,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
 
         # Play time + per-game history (Games tab), kept next to settings.json.
         self.playlog = PlayLog(Path(self.cfg.path).parent / "playlog.json")
+        self._init_achievements()             # achievements.json, next to it
         problems = [m for m in (getattr(self.cfg, "load_problem", ""),
                                 self.playlog.load_problem) if m]
         for m in problems:                   # a damaged file: say so (a copy was kept)
@@ -325,7 +328,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         # keep their old numbers, so Ctrl+2 / Ctrl+5 still open Screenshot / Fix-ups.
         nav = [("book-open", "Read", "Ctrl+1"), ("users", "Cast", "Ctrl+3"),
                ("audio-lines", "Voices", "Ctrl+4"), ("history", "History", "Ctrl+6"),
-               ("gamepad-2", "Games", "Ctrl+7")]
+               ("gamepad-2", "Games", "Ctrl+7"), ("trophy", "Achievements", "Ctrl+8")]
         for ic, text, sc in nav:
             self.sidebar.add(ic, text, sc)
 
@@ -538,12 +541,23 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.games_view.add_requested.connect(self._choose_game_folder)
         self.games_view.rename_requested.connect(self._rename_game)
         self.games_view.merge_requested.connect(lambda g: self._merge_game(g))
+        self.games_view.achievements_provider = lambda: self._ach_provider()[0]
+        self.games_view.achievement_opened.connect(
+            lambda k: self._ach_open(k) if k else self._ach_open_page())
         games_page = Page("Games")
         games_page.set_body(self.games_view)
         games_page.header.hide()               # (the list column carries the "Games" title)
         self.games_page = games_page
 
-        pages = [self.read_page, chars_page, voices_page, hist_page, games_page, settings_page]
+        from .achievements_view import AchievementsView
+        self.achievements_view = AchievementsView(self._ach_provider)
+        ach_page = Page("Achievements")
+        ach_page.set_body(self.achievements_view)
+        ach_page.header.hide()                 # (the level card carries the title)
+        self.ach_page = ach_page
+
+        pages = [self.read_page, chars_page, voices_page, hist_page, games_page, ach_page,
+                 settings_page]
         for p in pages:
             self.stack.addWidget(p)
         self.tabs = TabsAdapter(self.stack, self.sidebar, pages, {})
@@ -556,13 +570,16 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.cast_stack.currentChanged.connect(
             lambda i: self.cast_tabs.set_value("fixups" if i == 1 else "chars"))
         for content, i in ((self.presets_view, 2), (self.history, 3), (self.games_view, 4),
-                           (self.settings_view, 5)):
+                           (self.achievements_view, 5), (self.settings_view, 6)):
             self.tabs.register(content, i)
         self.sidebar.page_requested.connect(self.tabs.setCurrentIndex)
         self.tabs.setCurrentIndex(0)
         self.tabs.currentChanged.connect(
             lambda _i: self.tabs.currentWidget() is self.games_view
             and self._games_open())
+        self.tabs.currentChanged.connect(          # opened: up to date, then a fresh check
+            lambda _i: self.tabs.currentWidget() is self.achievements_view
+            and (self.achievements_view.refresh(), self._ach_soon()))
         QTimer.singleShot(4000, lambda: self._games_open(idle=True))   # built while idle
 
         # Keyboard: pages (the old numbers), sidebar, inspector, start/stop, setup.
@@ -2631,7 +2648,13 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         if self.clock is not None:
             self.clock.flush()
             self.clock = None
+            self._ach_soon()
         self._update_timer()
+
+    def _line_started(self, line):
+        """A line began playing (the queue's thread): heard, and counted for achievements."""
+        self.playlog.mark_heard(line.game, *line.heard)
+        self._ach_line_started(line)
 
     def _update_timer(self, counting: bool | None = None):
         """counting: the play clock is running (reading, game in front, voice not paused);
@@ -2787,28 +2810,6 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         if getattr(self, "_shot_speaking", False):
             self._shot_speaking = False
             self.shots.done()
-
-    def _check_milestones(self):
-        """A milestone just reached (1,000 lines, 10 hours, 7 days in a row…): a toast,
-        once per game and milestone."""
-        from ..playtime import current_streak, milestones
-        g = self.game
-        info = self.cfg.settings.games.setdefault(g, {})
-        chars = self.cfg.characters(g)
-        top = max((int(r.get("lines", 0)) for n, r in chars.items() if n != NARRATOR),
-                  default=0)
-        hours = self.playlog.total_seconds(g) / 3600
-        got = milestones(int(info.get("lines", 0)), hours, top,
-                         current_streak(self.playlog.per_day(g)))
-        seen = set(info.get("milestones_seen") or [])
-        new = [m for m in got if m not in seen]
-        if not new:
-            return []
-        info["milestones_seen"] = sorted(seen | set(new))
-        self.cfg.save_soon()
-        if seen or len(new) == 1:             # (not the whole backlog on first run)
-            self._toast(f"🏆 Milestone: {new[-1]}")
-        return new
 
     # ======================================================== skipping
     def _init_skip_and_perf(self):
@@ -3612,6 +3613,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
              ("Fix-ups", "replace", "Ctrl+5", "fixups"),
              ("History", "history", "Ctrl+6", "history"),
              ("Games", "gamepad-2", "Ctrl+7", "games_view"),
+             ("Achievements", "trophy", "Ctrl+8", "achievements_view"),
              ("Settings", "settings", "Ctrl+,", "settings_view")]
     PAGE_KEYS = [(k, a) for _t, _i, k, a in PAGES]
 
@@ -3930,6 +3932,7 @@ class MainWindow(ReadingMixin, GamesMixin, VoicesMixin, AiMixin, FloatingMixin,
         self.prep.stop()                 # no more quiet-time voices
         self._end_session()
         self.playlog.save(force=True)
+        self._ach_close()                    # (the unlock card; achievements.json)
         self.hotkeys.clear()
         self.queue.shutdown(wait=0.5)
         self.audio_watch.stop()
